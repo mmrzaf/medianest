@@ -22,6 +22,8 @@ pub enum Destination {
     Review,
     Folders,
     Search(String),
+    Moment(medianest_service::core::MomentId),
+    Trip(medianest_service::core::TripId),
 }
 
 pub struct Ctx {

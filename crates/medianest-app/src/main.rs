@@ -9,6 +9,7 @@ mod filmstrips;
 mod grid;
 mod i18n;
 mod library_view;
+mod moment_text;
 mod pages;
 mod player;
 mod resources;

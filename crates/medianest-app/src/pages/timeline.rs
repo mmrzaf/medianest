@@ -8,13 +8,17 @@ use gtk::{gdk, gio, glib};
 use medianest_service::Event;
 use medianest_service::catalog::{TimelineItem, View, flags};
 use medianest_service::core::query::Query;
-use medianest_service::core::{AlbumId, AssetId};
+use medianest_service::core::{AlbumId, AssetId, AssetSource};
+use medianest_service::{Memory, OnThisDay};
 
 use super::Section;
 use crate::actions;
-use crate::context::Ctx;
+use crate::context::{Ctx, Destination};
 use crate::grid::{PhotoGrid, Scrubber, Sections};
 use crate::i18n::{tr, trn};
+use crate::moment_text;
+use crate::textures;
+use crate::thumb::Thumb;
 use crate::util::{self, Debounce};
 
 /// What kind of collection a page shows, which decides its actions.
@@ -39,6 +43,105 @@ pub struct TimelineOptions {
     pub empty_title: String,
     pub empty_description: String,
     pub sidebar_toggle: Option<gtk::ToggleButton>,
+}
+
+/// A trip or moment from this day in an earlier year, above the timeline.
+struct MemoryCard {
+    revealer: gtk::Revealer,
+    open: gtk::Button,
+    close: gtk::Button,
+    cover: Thumb,
+    when: gtk::Label,
+    title: gtk::Label,
+    target: Rc<RefCell<Option<Destination>>>,
+    /// The day the card was last filled for.
+    day: Cell<Option<chrono::NaiveDate>>,
+}
+
+impl MemoryCard {
+    fn new() -> Self {
+        let cover = Thumb::new(56, 8.0);
+        let when = gtk::Label::builder()
+            .xalign(0.0)
+            .css_classes(["caption", "dim-label"])
+            .build();
+        let title = gtk::Label::builder()
+            .xalign(0.0)
+            .ellipsize(gtk::pango::EllipsizeMode::End)
+            .css_classes(["heading"])
+            .build();
+        let labels = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .valign(gtk::Align::Center)
+            .spacing(2)
+            .build();
+        labels.append(&when);
+        labels.append(&title);
+        let inner = gtk::Box::builder().spacing(12).build();
+        inner.append(&cover);
+        inner.append(&labels);
+        let open = gtk::Button::builder()
+            .child(&inner)
+            .hexpand(true)
+            .css_classes(["flat", "memory-open"])
+            .build();
+        let close = gtk::Button::builder()
+            .icon_name("window-close-symbolic")
+            .valign(gtk::Align::Center)
+            .margin_end(6)
+            .css_classes(["flat", "circular"])
+            .tooltip_text(tr("Hide Until Tomorrow"))
+            .build();
+        let card = gtk::Box::builder()
+            .spacing(6)
+            .margin_top(12)
+            .margin_start(12)
+            .margin_end(12)
+            .css_classes(["card", "memory-card"])
+            .build();
+        card.append(&open);
+        card.append(&close);
+        let clamp = adw::Clamp::builder().maximum_size(720).child(&card).build();
+        let revealer = gtk::Revealer::builder()
+            .child(&clamp)
+            .transition_type(gtk::RevealerTransitionType::SlideDown)
+            .reveal_child(false)
+            .build();
+        Self {
+            revealer,
+            open,
+            close,
+            cover,
+            when,
+            title,
+            target: Rc::default(),
+            day: Cell::new(None),
+        }
+    }
+
+    fn show(&self, found: Option<OnThisDay>, cover: Option<gdk::Texture>) {
+        let Some(found) = found else {
+            self.revealer.set_reveal_child(false);
+            return;
+        };
+        let (title, target) = match &found.memory {
+            Memory::Trip(trip) => (moment_text::trip_title(trip), Destination::Trip(trip.id)),
+            Memory::Moment(moment) => (
+                moment_text::moment_title(moment),
+                Destination::Moment(moment.id),
+            ),
+        };
+        let when = moment_text::years_ago(found.years_ago);
+        self.when.set_label(&when);
+        self.title.set_label(&title);
+        self.cover.set_texture(cover.as_ref());
+        self.open
+            .update_property(&[gtk::accessible::Property::Label(&format!(
+                "{when}: {title}"
+            ))]);
+        *self.target.borrow_mut() = Some(target);
+        self.revealer.set_reveal_child(true);
+    }
 }
 
 pub struct TimelinePage {
@@ -72,6 +175,7 @@ pub struct TimelinePage {
     suggest_debounce: Debounce,
     on_selection_title: RefCell<String>,
     subtitle: RefCell<String>,
+    memory: Option<MemoryCard>,
 }
 
 impl std::fmt::Debug for TimelinePage {
@@ -145,6 +249,15 @@ impl TimelinePage {
         stack.add_named(&overlay, Some("grid"));
         stack.add_named(&empty, Some("empty"));
         stack.set_visible_child_name("loading");
+        stack.set_vexpand(true);
+        let memory = (options.kind == TimelineKind::Library).then(MemoryCard::new);
+        let content = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .build();
+        if let Some(memory) = &memory {
+            content.append(&memory.revealer);
+        }
+        content.append(&stack);
 
         // Header.
         let title = adw::WindowTitle::new(&options.title, "");
@@ -246,7 +359,7 @@ impl TimelinePage {
             .build();
         root.add_top_bar(&header);
         root.add_top_bar(&search_bar);
-        root.set_content(Some(&stack));
+        root.set_content(Some(&content));
         root.add_bottom_bar(&selection_revealer);
 
         let start_toggle = options.sidebar_toggle.clone();
@@ -285,9 +398,77 @@ impl TimelinePage {
             suggest_debounce: Debounce::new(150),
             on_selection_title: RefCell::new(options.title),
             subtitle: RefCell::default(),
+            memory,
         });
         this.setup(&select_button, &search_button);
+        this.setup_memory();
         this
+    }
+
+    fn setup_memory(self: &Rc<Self>) {
+        let Some(memory) = &self.memory else { return };
+        let ctx = Rc::clone(&self.ctx);
+        let target = Rc::clone(&memory.target);
+        memory.open.connect_clicked(move |_| {
+            if let Some(destination) = target.borrow().clone() {
+                ctx.go(destination);
+            }
+        });
+        let weak = Rc::downgrade(self);
+        memory.close.connect_clicked(move |_| {
+            let Some(this) = weak.upgrade() else { return };
+            let today = chrono::Local::now().date_naive();
+            this.ctx.config.borrow_mut().memory_closed_on = Some(today.to_string());
+            this.ctx.config_changed();
+            if let Some(memory) = &this.memory {
+                memory.revealer.set_reveal_child(false);
+            }
+        });
+        self.load_memory();
+    }
+
+    /// Fills the On This Day card, or hides it.
+    fn load_memory(self: &Rc<Self>) {
+        let Some(memory) = &self.memory else { return };
+        let today = chrono::Local::now().date_naive();
+        memory.day.set(Some(today));
+        let closed = self.ctx.config.borrow().memory_closed_on.as_deref()
+            == Some(today.to_string().as_str());
+        if closed || !self.ctx.library.settings().understand_library {
+            memory.revealer.set_reveal_child(false);
+            return;
+        }
+        let ctx = Rc::clone(&self.ctx);
+        let weak = Rc::downgrade(self);
+        util::spawn(async move {
+            let found = ctx
+                .call(move |library| {
+                    let found = library.on_this_day(today)?;
+                    let pixels = found
+                        .as_ref()
+                        .and_then(|found| found.memory.cover())
+                        .and_then(|cover| library.read(|db| db.asset(cover)).ok())
+                        .and_then(|asset| {
+                            textures::decode_jpeg(&library.thumbnail_path(asset.uuid)).ok()
+                        });
+                    Ok((found, pixels))
+                })
+                .await;
+            let Some(this) = weak.upgrade() else { return };
+            if let (Some(memory), Ok((found, pixels))) = (&this.memory, found) {
+                memory.show(found, pixels.map(textures::Pixels::texture));
+            }
+        });
+    }
+
+    /// Refills the On This Day card soon; used where only `&self` is available.
+    fn request_memory(&self) {
+        let this = self.this.clone();
+        glib::idle_add_local_once(move || {
+            if let Some(this) = this.upgrade() {
+                this.load_memory();
+            }
+        });
     }
 
     pub fn root(&self) -> &adw::ToolbarView {
@@ -896,6 +1077,13 @@ impl TimelinePage {
         }
     }
 
+    /// Whether the On This Day card was filled for an earlier day.
+    fn memory_is_old(&self) -> bool {
+        self.memory
+            .as_ref()
+            .is_some_and(|memory| memory.day.get() != Some(chrono::Local::now().date_naive()))
+    }
+
     fn suggest(self: &Rc<Self>, text: &str) {
         let word = text
             .rsplit(char::is_whitespace)
@@ -909,6 +1097,7 @@ impl TimelinePage {
         }
         let weak = Rc::downgrade(self);
         let ctx = Rc::clone(&self.ctx);
+        let understanding = self.ctx.library.settings().understand_library;
         self.suggest_debounce.call(move || {
             util::spawn(async move {
                 let prefix = word.clone();
@@ -928,7 +1117,23 @@ impl TimelinePage {
                             for facet in db.cameras(&prefix, 3)? {
                                 found.push(("camera", facet));
                             }
-                            Ok(found)
+                            if understanding {
+                                for facet in db.label_suggestions(&prefix, 3)? {
+                                    if facet.count > 0 {
+                                        found.push(("label", facet));
+                                    }
+                                }
+                            }
+                            let sources = db.source_counts()?;
+                            let in_moments = if understanding {
+                                let count = |text: &str| {
+                                    db.count(&View::library().with_query(Query::parse(text)))
+                                };
+                                Some((count("is:trip")?, count("is:dayout")?))
+                            } else {
+                                None
+                            };
+                            Ok((found, sources, in_moments))
                         })
                     })
                     .await
@@ -936,17 +1141,53 @@ impl TimelinePage {
                 let Some(this) = weak.upgrade() else {
                     return;
                 };
+                let (facets, sources, in_moments) = found;
+                // (label, words to insert, count)
+                let mut chips: Vec<(String, String, u64)> = facets
+                    .into_iter()
+                    .map(|(key, facet)| {
+                        let label = match key {
+                            "tag" => format!("{} {}", tr("Tag:"), facet.value),
+                            "place" => format!("{} {}", tr("Place:"), facet.value),
+                            "album" => format!("{} {}", tr("Album:"), facet.value),
+                            "label" => format!("{} {}", tr("Label:"), facet.value),
+                            _ => format!("{} {}", tr("Camera:"), facet.value),
+                        };
+                        let value = if facet.value.contains(char::is_whitespace) {
+                            format!("\"{}\"", facet.value)
+                        } else {
+                            facet.value.clone()
+                        };
+                        (label, format!("{key}:{value}"), facet.count)
+                    })
+                    .collect();
+                let typed = word.to_lowercase();
+                let starts = |name: &str| name.to_lowercase().starts_with(&typed);
+                for (source, count) in sources {
+                    let name = moment_text::source_name(source);
+                    if source != AssetSource::Unknown
+                        && count > 0
+                        && (starts(source.key()) || starts(&name))
+                    {
+                        let label = format!("{} {name}", tr("From:"));
+                        chips.push((label, format!("from:{}", source.key()), count));
+                    }
+                }
+                if let Some((trips, day_outs)) = in_moments {
+                    let trips_name = tr("Trips");
+                    if trips > 0 && (starts("trip") || starts(&trips_name)) {
+                        chips.push((trips_name, "is:trip".to_owned(), trips));
+                    }
+                    let day_outs_name = tr("Day outs");
+                    if day_outs > 0 && (starts("dayout") || starts(&day_outs_name)) {
+                        chips.push((day_outs_name, "is:dayout".to_owned(), day_outs));
+                    }
+                }
                 this.suggestions.remove_all();
-                this.suggestions.set_visible(!found.is_empty());
-                for (key, facet) in found {
-                    let label = match key {
-                        "tag" => format!("{} {}", tr("Tag:"), facet.value),
-                        "place" => format!("{} {}", tr("Place:"), facet.value),
-                        "album" => format!("{} {}", tr("Album:"), facet.value),
-                        _ => format!("{} {}", tr("Camera:"), facet.value),
-                    };
+                this.suggestions.set_visible(!chips.is_empty());
+                for (label, words, count) in chips {
                     let chip = gtk::Button::builder()
-                        .label(format!("{label}  {}", util::number(facet.count)))
+                        .label(format!("{label}  {}", util::number(count)))
                         .css_classes(["pill", "small", "tag-chip"])
                         .build();
                     let entry = this.search_entry.clone();
@@ -954,12 +1195,7 @@ impl TimelinePage {
                     chip.connect_clicked(move |_| {
                         let text = entry.text().to_string();
                         let base = text.strip_suffix(word.as_str()).unwrap_or(&text);
-                        let value = if facet.value.contains(char::is_whitespace) {
-                            format!("\"{}\"", facet.value)
-                        } else {
-                            facet.value.clone()
-                        };
-                        entry.set_text(&format!("{base}{key}:{value} "));
+                        entry.set_text(&format!("{base}{words} "));
                         entry.set_position(-1);
                         entry.grab_focus();
                     });
@@ -980,13 +1216,19 @@ impl Section for TimelinePage {
             // Sections are created through Rc; reload needs one.
             self.request_reload();
         }
+        if self.memory_is_old() {
+            self.request_memory();
+        }
     }
 
     fn event(&self, event: &Event, visible: bool) {
+        if matches!(event, Event::MomentsChanged) {
+            self.request_memory();
+        }
         let relevant = match event {
             Event::ContentChanged | Event::AssetsChanged(_) => true,
             Event::AlbumsChanged => matches!(self.kind, TimelineKind::Album(_)),
-            Event::TagsChanged => {
+            Event::TagsChanged | Event::LabelsChanged => {
                 !self.base_view.borrow().query.is_empty() || !self.search_query.borrow().is_empty()
             }
             _ => false,
@@ -1050,7 +1292,7 @@ fn search_help() -> gtk::Popover {
     let rows = [
         (
             "beach",
-            tr("Words in names, tags, places, cameras and captions"),
+            tr("Words in names, tags, places, cameras, captions and labels"),
         ),
         ("tag:family", tr("Items with a tag")),
         ("album:\"Summer 2023\"", tr("Items in an album")),
@@ -1066,6 +1308,12 @@ fn search_help() -> gtk::Popover {
             "has:location, is:hidden",
             tr("With a location; hidden items"),
         ),
+        (
+            "from:camera, from:chats",
+            tr("Whose photos: camera, chats, screenshot, download or scan"),
+        ),
+        ("is:trip, is:dayout", tr("Taken on a trip or a day out")),
+        ("label:dog", tr("Recognized as showing a label")),
         ("-tag:work", tr("A leading minus excludes")),
     ];
     let grid = gtk::Grid::builder()

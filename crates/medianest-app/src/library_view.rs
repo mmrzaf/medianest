@@ -14,7 +14,7 @@ use crate::context::{Ctx, Destination};
 use crate::i18n::{tr, trf};
 use crate::pages::activity::Activity;
 use crate::pages::timeline::{TimelineKind, TimelineOptions, TimelinePage};
-use crate::pages::{Section, albums, folders, health, places, review, tags};
+use crate::pages::{Section, albums, folders, health, moments, places, review, tags};
 use crate::util::{self, Debounce};
 
 const RECENT_DAYS: i64 = 30;
@@ -24,6 +24,7 @@ type Handler<T> = Box<dyn Fn(&Rc<T>)>;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SectionId {
     Photos,
+    Moments,
     Favorites,
     Videos,
     Recent,
@@ -37,8 +38,9 @@ pub enum SectionId {
 }
 
 impl SectionId {
-    const ALL: [Self; 11] = [
+    const ALL: [Self; 12] = [
         Self::Photos,
+        Self::Moments,
         Self::Favorites,
         Self::Videos,
         Self::Recent,
@@ -54,6 +56,7 @@ impl SectionId {
     fn key(self) -> &'static str {
         match self {
             Self::Photos => "photos",
+            Self::Moments => "moments",
             Self::Favorites => "favorites",
             Self::Videos => "videos",
             Self::Recent => "recent",
@@ -70,6 +73,7 @@ impl SectionId {
     fn title(self) -> String {
         match self {
             Self::Photos => tr("Photos"),
+            Self::Moments => tr("Moments"),
             Self::Favorites => tr("Favorites"),
             Self::Videos => tr("Videos"),
             Self::Recent => tr("Recently Added"),
@@ -86,6 +90,7 @@ impl SectionId {
     fn icon(self) -> &'static str {
         match self {
             Self::Photos => "image-x-generic-symbolic",
+            Self::Moments => "mn-moments-symbolic",
             Self::Favorites => "mn-heart-outline-symbolic",
             Self::Videos => "camera-video-symbolic",
             Self::Recent => "document-open-recent-symbolic",
@@ -291,7 +296,19 @@ impl LibraryView {
         this.setup(&health_button);
         this.show(SectionId::Photos);
         this.refresh_counts();
+        this.show_understanding();
         this
+    }
+
+    /// Shows the Moments section only while the library is grouped into moments.
+    fn show_understanding(self: &Rc<Self>) {
+        let understanding = self.ctx.library.settings().understand_library;
+        if let Some(row) = self.rows.get(&SectionId::Moments) {
+            row.row.set_visible(understanding);
+        }
+        if !understanding && *self.current.borrow() == SectionId::Moments {
+            self.show(SectionId::Photos);
+        }
     }
 
     pub fn ctx(&self) -> Rc<Ctx> {
@@ -354,6 +371,15 @@ impl LibraryView {
                     this.show(SectionId::Photos);
                     if let Some(section) = this.sections.borrow().get(&SectionId::Photos) {
                         section.search(&text);
+                    }
+                }
+                Destination::Moment(_) | Destination::Trip(_) => {
+                    if !this.ctx.library.settings().understand_library {
+                        return;
+                    }
+                    this.show(SectionId::Moments);
+                    if let Some(section) = this.sections.borrow().get(&SectionId::Moments) {
+                        section.open(&destination);
                     }
                 }
             }
@@ -530,6 +556,7 @@ impl LibraryView {
                     sidebar_toggle: Some(toggle),
                 },
             ),
+            SectionId::Moments => moments::MomentsPage::new(ctx, toggle),
             SectionId::Albums => albums::AlbumsPage::new(ctx, toggle),
             SectionId::Tags => tags::TagsPage::new(ctx, toggle),
             SectionId::Places => places::PlacesPage::new(ctx, toggle),
@@ -591,10 +618,8 @@ impl LibraryView {
             | Event::SourcesChanged => {
                 self.schedule_counts();
             }
-            Event::TagsChanged
-            | Event::AlbumsChanged
-            | Event::MomentsChanged
-            | Event::LabelsChanged => {}
+            Event::MomentsChanged => self.show_understanding(),
+            Event::TagsChanged | Event::AlbumsChanged | Event::LabelsChanged => {}
         }
         if !matches!(event, Event::ThumbnailReady(..) | Event::ThumbnailFailed(_)) {
             let current = *self.current.borrow();
