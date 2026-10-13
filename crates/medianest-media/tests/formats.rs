@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use medianest_core::{AssetUuid, Confidence, DateSource, Format, MediaKind};
+use medianest_core::{AssetSource, AssetUuid, Confidence, DateSource, Format, MediaKind};
 use medianest_media::{FILMSTRIP_FRAMES, MediaToolkit, Size, ThumbnailCache, ThumbnailSource};
 
 fn fixture(name: &str) -> PathBuf {
@@ -35,6 +35,7 @@ fn camera_jpeg_without_timezone_keeps_its_date_and_gains_one_from_gps() {
     assert_eq!(taken.source, DateSource::ExifWithOffset);
     assert!(taken.is_trustworthy());
     assert_eq!(metadata.camera_name().as_deref(), Some("NIKON D750"));
+    assert_eq!(metadata.source, AssetSource::Camera);
     assert_eq!(metadata.iso, Some(200));
     assert!(metadata.aperture.is_some_and(|f| (f - 5.6).abs() < 0.01));
     assert!(

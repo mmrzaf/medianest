@@ -10,6 +10,7 @@ use medianest_core::{AssetMetadata, CaptureTime, Confidence, DateSource, Format,
 use crate::decode::Decoder;
 use crate::exif::{self, ExifData};
 use crate::ffmpeg::VideoTools;
+use crate::source::{self, SourceFacts};
 use crate::{bmff, dates, geocode, jpeg, sniff};
 
 #[derive(Debug, thiserror::Error)]
@@ -88,6 +89,7 @@ impl MediaToolkit {
         if let Some(location) = metadata.location {
             metadata.place = geocode::reverse(location);
         }
+        metadata.source = source::classify(&SourceFacts::of(&name, &metadata));
         Ok(metadata)
     }
 
@@ -279,6 +281,7 @@ mod tests {
         assert_eq!(metadata.format, Format::Png);
         assert_eq!((metadata.width, metadata.height), (Some(30), Some(20)));
         assert!(metadata.is_screenshot);
+        assert_eq!(metadata.source, medianest_core::AssetSource::Screenshot);
         assert_eq!(metadata.taken.source, DateSource::FileName);
         assert_eq!(metadata.taken.confidence, Confidence::Medium);
     }

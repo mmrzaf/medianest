@@ -11,6 +11,7 @@ pub mod geocode;
 pub mod jpeg;
 pub mod probe;
 pub mod sniff;
+pub mod source;
 pub mod thumbs;
 
 pub use decode::{DecodeError, Decoder, HELPER_FLAG, Size, run_helper_if_requested};
