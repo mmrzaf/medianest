@@ -52,6 +52,33 @@ distinct photo or video) and files (one per place an asset is stored, with
 size, inode, modification and change times and a BLAKE3 hash), plus tags,
 albums, review items and a journal of file operations.
 
+The catalog's schema has a version, kept by SQLite's `user_version`.
+Opening a library brings an older catalog up to date, each step in one
+transaction, so an interrupted upgrade leaves the catalog as it was. Earlier
+versions of MediaNest refuse to open a catalog upgraded by a later one.
+Version 2 adds:
+
+- `assets.source`: whose photo an item is, judged from its original file
+  name and metadata: 0 unknown, 1 camera, 2 chats, 3 screenshot,
+  4 download, 5 scan.
+- `moments` and `trips`, and `assets.moment_id`. A moment is a run of
+  photos without a gap of more than three hours or a jump of more than
+  25 km; its `kind` is 1 everyday, 2 day out or 3 trip, and moments of a
+  trip point to it. Only items with a trustworthy date from a camera or an
+  unknown source take part. Each keeps its id while it stays mostly the same
+  group of photos, so `moment:` and `trip:` searches and links stay valid.
+  `month_day` (such as 714 for 14 July) serves On This Day. A
+  `user_title` is reserved for names you give.
+- `moments_pending`: capture times recorded by triggers when items are
+  added, changed or removed, so only the days around them are regrouped.
+- `labels` (a name and phrases, one per line, that describe it),
+  `label_examples` (pictures you marked as showing a label, `shows = 1`, or
+  not, `shows = 0`) and `asset_labels` (the labels each picture was found to
+  have, with a probability; marked pictures always agree with your marks).
+
+Where home is, and the version of the grouping, are kept in `meta`. All of
+this can be made again from the photos, except your labels and marks.
+
 An asset is identified by the hash of its content. Importing a file whose
 content is already in the library adds nothing; finding the same content in
 a linked folder adds another location to the existing asset.
@@ -113,3 +140,22 @@ side by side in one image, made the first time the pointer rests on a video)
 are cached outside the library, in `$XDG_CACHE_HOME/medianest/<library uuid>/`.
 They can be deleted at any time and are made again as needed. Filmstrips live
 in `previews/`, so they are counted and trimmed with previews.
+
+## Recognition
+
+A recognition model is installed once per computer, for every library, in
+`$XDG_DATA_HOME/medianest/models/<name>/` (usually
+`~/.local/share/medianest/models/`). It is a folder with `config.json`,
+`model.safetensors` and `spiece.model`, as published for
+`google/siglip-base-patch16-224` on Hugging Face; MediaNest checks it before
+copying it there. Without a model, nothing is recognized and nothing else
+changes.
+
+What the model saw in each picture is a vector of 768 numbers, made from its
+thumbnail. Vectors are kept in
+`$XDG_CACHE_HOME/medianest/<library uuid>.vectors.sqlite3`, beside the
+thumbnail cache rather than inside it, so that rebuilding thumbnails does not
+mean looking at every photo again. Each vector records the model that made
+it; vectors of another model, or of pictures no longer in the library, are
+forgotten. The file can be deleted at any time and is made again, which
+takes about half a second of CPU per picture.
