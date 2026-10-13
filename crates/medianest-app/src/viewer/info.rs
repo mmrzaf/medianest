@@ -6,14 +6,14 @@ use std::rc::Rc;
 use adw::prelude::*;
 use gtk::glib;
 use medianest_service::AssetDetail;
-use medianest_service::core::{AssetId, FileStatus, SourceKind};
+use medianest_service::core::{AssetId, AssetSource, FileStatus, SourceKind};
 use shumate::prelude::*;
 
 use crate::actions;
 use crate::context::{Ctx, Destination};
-use crate::dialogs::tags::TagInput;
+use crate::dialogs::tags::{Names, TagInput};
 use crate::i18n::{tr, trf};
-use crate::util;
+use crate::{moment_text, util};
 
 pub struct InfoPanel {
     ctx: Rc<Ctx>,
@@ -31,6 +31,9 @@ pub struct InfoPanel {
     tags_box: gtk::FlowBox,
     /// Kept alive for its suggestions.
     _tag_input: Rc<TagInput>,
+    labels: adw::PreferencesGroup,
+    labels_box: gtk::FlowBox,
+    _label_input: Rc<TagInput>,
     albums: adw::PreferencesGroup,
     album_rows: RefCell<Vec<gtk::Widget>>,
     files: adw::PreferencesGroup,
@@ -101,6 +104,24 @@ impl InfoPanel {
         let tags = adw::PreferencesGroup::builder().title(tr("Tags")).build();
         tags.add(&tags_content);
 
+        let labels_box = gtk::FlowBox::builder()
+            .selection_mode(gtk::SelectionMode::None)
+            .column_spacing(6)
+            .row_spacing(6)
+            .max_children_per_line(8)
+            .build();
+        let labels_content = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(9)
+            .build();
+        labels_content.append(&labels_box);
+        let labels = adw::PreferencesGroup::builder()
+            .title(tr("Labels"))
+            .description(tr("Recognized in the photo on this computer"))
+            .visible(false)
+            .build();
+        labels.add(&labels_content);
+
         let albums = adw::PreferencesGroup::builder()
             .title(tr("Albums"))
             .visible(false)
@@ -112,6 +133,7 @@ impl InfoPanel {
         page.add(&details);
         page.add(&place);
         page.add(&tags);
+        page.add(&labels);
         page.add(&albums);
         page.add(&files);
 
@@ -127,13 +149,20 @@ impl InfoPanel {
         root.add_css_class("info-panel");
 
         let this = Rc::new_cyclic(|weak: &std::rc::Weak<Self>| {
-            let weak = weak.clone();
-            let tag_input = TagInput::new(&ctx, move |name| {
-                if let Some(this) = weak.upgrade() {
+            let tag_weak = weak.clone();
+            let tag_input = TagInput::new(&ctx, Names::Tags, move |name| {
+                if let Some(this) = tag_weak.upgrade() {
                     this.add_tag(name);
                 }
             });
             tags_content.append(tag_input.widget());
+            let label_weak = weak.clone();
+            let label_input = TagInput::new(&ctx, Names::Labels, move |name| {
+                if let Some(this) = label_weak.upgrade() {
+                    this.correct_label(name, true);
+                }
+            });
+            labels_content.append(label_input.widget());
             Self {
                 ctx,
                 root,
@@ -149,6 +178,9 @@ impl InfoPanel {
                 marker: RefCell::default(),
                 tags_box,
                 _tag_input: tag_input,
+                labels,
+                labels_box,
+                _label_input: label_input,
                 albums,
                 album_rows: RefCell::default(),
                 files,
@@ -214,6 +246,12 @@ impl InfoPanel {
                 ctx.error(&tr("Could not add the tag"), &error);
             }
         });
+    }
+
+    /// Marks the photo as showing the label `name`, or not.
+    fn correct_label(&self, name: String, shows: bool) {
+        let Some(id) = self.current.get() else { return };
+        correct_label(&self.ctx, id, name, shows);
     }
 
     fn show_rating(&self, rating: u8) {
@@ -325,6 +363,9 @@ impl InfoPanel {
         if !exposure.is_empty() {
             rows.push((tr("Exposure"), exposure.join(" · ")));
         }
+        if asset.source != AssetSource::Unknown {
+            rows.push((tr("From"), moment_text::source_name(asset.source)));
+        }
         for (title, value) in rows {
             let row = adw::ActionRow::builder()
                 .title(title)
@@ -332,6 +373,28 @@ impl InfoPanel {
                 .subtitle_selectable(true)
                 .css_classes(["property"])
                 .build();
+            self.details.add(&row);
+            self.detail_rows.borrow_mut().push(row.upcast());
+        }
+        let moment = detail
+            .moment
+            .as_ref()
+            .filter(|_| self.ctx.library.settings().understand_library);
+        if let Some(moment) = moment {
+            let row = adw::ActionRow::builder()
+                .title(tr("Moment"))
+                .subtitle(glib::markup_escape_text(&moment_text::moment_title(moment)))
+                .activatable(true)
+                .tooltip_text(tr("Show the Moment"))
+                .css_classes(["property"])
+                .build();
+            row.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
+            let ctx = Rc::clone(&self.ctx);
+            let id = moment.id;
+            row.connect_activated(move |_| {
+                ctx.nav.pop();
+                ctx.go(Destination::Moment(id));
+            });
             self.details.add(&row);
             self.detail_rows.borrow_mut().push(row.upcast());
         }
@@ -405,6 +468,8 @@ impl InfoPanel {
             self.tags_box.append(&chip);
         }
 
+        self.show_labels(detail);
+
         // Albums.
         for row in self.album_rows.borrow_mut().drain(..) {
             self.albums.remove(&row);
@@ -455,6 +520,65 @@ impl InfoPanel {
         }
     }
 
+    /// Labels found in the photo, each with buttons to confirm or reject it.
+    fn show_labels(&self, detail: &AssetDetail) {
+        self.labels_box.remove_all();
+        let understanding = self.ctx.library.settings().understand_library;
+        self.labels.set_visible(
+            understanding && (!detail.labels.is_empty() || self.ctx.library.has_model()),
+        );
+        let asset = detail.asset.id;
+        for label in &detail.labels {
+            let chip = gtk::Box::builder()
+                .spacing(4)
+                .css_classes(["tag-chip"])
+                .build();
+            let percent = format!("{:.0}", label.score * 100.0);
+            let name = gtk::Button::builder()
+                .label(&label.name)
+                .css_classes(["flat", "small"])
+                .tooltip_text(if label.confirmed {
+                    tr("Marked by you")
+                } else {
+                    trf("Recognized with {}% certainty", &[&percent])
+                })
+                .build();
+            chip.append(&name);
+            let ctx = Rc::clone(&self.ctx);
+            let query = format!("label:\"{}\"", label.name);
+            name.connect_clicked(move |_| {
+                ctx.nav.pop();
+                ctx.go(Destination::Search(query.clone()));
+            });
+            if !label.confirmed {
+                chip.add_css_class("found");
+                let confirm = gtk::Button::builder()
+                    .icon_name("object-select-symbolic")
+                    .css_classes(["flat", "circular", "small"])
+                    .tooltip_text(tr("Correct"))
+                    .build();
+                let ctx = Rc::clone(&self.ctx);
+                let label_name = label.name.clone();
+                confirm.connect_clicked(move |_| {
+                    correct_label(&ctx, asset, label_name.clone(), true);
+                });
+                chip.append(&confirm);
+            }
+            let reject = gtk::Button::builder()
+                .icon_name("window-close-symbolic")
+                .css_classes(["flat", "circular", "small"])
+                .tooltip_text(tr("Not in This Photo"))
+                .build();
+            let ctx = Rc::clone(&self.ctx);
+            let label_name = label.name.clone();
+            reject.connect_clicked(move |_| {
+                correct_label(&ctx, asset, label_name.clone(), false);
+            });
+            chip.append(&reject);
+            self.labels_box.append(&chip);
+        }
+    }
+
     fn show_map(&self, latitude: f64, longitude: f64) {
         if !self.ctx.config.borrow().online_maps {
             return;
@@ -493,6 +617,19 @@ impl InfoPanel {
             }
         }
     }
+}
+
+/// Marks a photo as showing a label, or not, in the background.
+fn correct_label(ctx: &Rc<Ctx>, id: AssetId, name: String, shows: bool) {
+    let ctx = Rc::clone(ctx);
+    util::spawn(async move {
+        if let Err(error) = ctx
+            .call(move |library| library.correct_label(&[id], &name, shows))
+            .await
+        {
+            ctx.error(&tr("Could not change the label"), &error);
+        }
+    });
 }
 
 /// `2.8` instead of `2.799999952316284`, `50` instead of `50.0`.

@@ -9,7 +9,14 @@ use crate::context::Ctx;
 use crate::i18n::{tr, trf, trn};
 use crate::util::{self, Debounce};
 
-/// A text field that suggests existing tags while typing.
+/// What a [`TagInput`] adds and suggests.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Names {
+    Tags,
+    Labels,
+}
+
+/// A text field that suggests existing tags or labels while typing.
 pub struct TagInput {
     root: gtk::Box,
     entry: gtk::Entry,
@@ -18,11 +25,15 @@ pub struct TagInput {
 }
 
 impl TagInput {
-    pub fn new(ctx: &Rc<Ctx>, on_add: impl Fn(String) + 'static) -> Rc<Self> {
+    pub fn new(ctx: &Rc<Ctx>, names: Names, on_add: impl Fn(String) + 'static) -> Rc<Self> {
+        let (placeholder, tooltip) = match names {
+            Names::Tags => (tr("Add a tag…"), tr("Add Tag")),
+            Names::Labels => (tr("Add a label…"), tr("Add Label")),
+        };
         let entry = gtk::Entry::builder()
-            .placeholder_text(tr("Add a tag…"))
+            .placeholder_text(placeholder)
             .secondary_icon_name("list-add-symbolic")
-            .secondary_icon_tooltip_text(tr("Add Tag"))
+            .secondary_icon_tooltip_text(tooltip)
             .build();
         let suggestions = gtk::FlowBox::builder()
             .selection_mode(gtk::SelectionMode::None)
@@ -79,7 +90,12 @@ impl TagInput {
                 util::spawn(async move {
                     let query = prefix.clone();
                     let found = ctx
-                        .call(move |library| library.read(|db| db.tag_suggestions(&query, 6)))
+                        .call(move |library| {
+                            library.read(|db| match names {
+                                Names::Tags => db.tag_suggestions(&query, 6),
+                                Names::Labels => db.label_suggestions(&query, 6),
+                            })
+                        })
                         .await
                         .unwrap_or_default();
                     let Some(this) = weak.upgrade() else { return };
@@ -216,7 +232,7 @@ pub fn show(ctx: &Rc<Ctx>, ids: Vec<AssetId>) {
             .build(),
     });
     let weak = Rc::downgrade(&editor);
-    let input = TagInput::new(ctx, move |name| {
+    let input = TagInput::new(ctx, Names::Tags, move |name| {
         if let Some(editor) = weak.upgrade() {
             editor.add(name);
         }

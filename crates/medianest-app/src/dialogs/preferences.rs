@@ -13,7 +13,7 @@ pub fn show(ctx: &Rc<Ctx>) {
         .search_enabled(false)
         .build();
     dialog.add(&general_page(ctx));
-    dialog.add(&library_page(ctx));
+    dialog.add(&library_page(ctx, &dialog));
     dialog.present(Some(&ctx.window));
 }
 
@@ -94,7 +94,7 @@ fn general_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
     page
 }
 
-fn library_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
+fn library_page(ctx: &Rc<Ctx>, dialog: &adw::PreferencesDialog) -> adw::PreferencesPage {
     let settings = ctx.library.settings();
     let page = adw::PreferencesPage::builder()
         .title(tr("Library"))
@@ -117,6 +117,23 @@ fn library_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
     folders.add(&watch);
     folders.add(&hashing);
     page.add(&folders);
+
+    let moments = adw::PreferencesGroup::builder()
+        .title(tr("Moments"))
+        .build();
+    let understand = switch(
+        &tr("Understand my library"),
+        &tr("Group photos into moments and trips on this computer"),
+        settings.understand_library,
+    );
+    moments.add(&understand);
+    page.add(&moments);
+    let labels = super::labels::group(ctx, dialog);
+    understand
+        .bind_property("active", &labels, "sensitive")
+        .sync_create()
+        .build();
+    page.add(&labels);
 
     let safety = adw::PreferencesGroup::builder()
         .title(tr("Safety"))
@@ -171,6 +188,8 @@ fn library_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
     watch.connect_active_notify(move |row| a(&|s| s.watch_folders = row.is_active()));
     let a = apply.clone();
     hashing.connect_active_notify(move |row| a(&|s| s.background_hashing = row.is_active()));
+    let a = apply.clone();
+    understand.connect_active_notify(move |row| a(&|s| s.understand_library = row.is_active()));
     let a = apply.clone();
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     verify.connect_value_notify(move |row| a(&|s| s.verify_every_days = row.value() as u32));

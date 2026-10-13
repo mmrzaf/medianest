@@ -413,10 +413,14 @@ impl Viewer {
                 let Some(this) = weak.upgrade() else {
                     break;
                 };
-                if let medianest_service::Event::AssetsChanged(ids) = &event {
-                    if this.current().is_some_and(|item| ids.contains(&item.id)) {
-                        this.refresh_detail();
+                match &event {
+                    medianest_service::Event::AssetsChanged(ids) => {
+                        if this.current().is_some_and(|item| ids.contains(&item.id)) {
+                            this.refresh_detail();
+                        }
                     }
+                    medianest_service::Event::LabelsChanged => this.refresh_detail(),
+                    _ => {}
                 }
             }
         });
