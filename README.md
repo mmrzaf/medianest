@@ -33,6 +33,13 @@ and runs on Wayland and X11.
   `rating>=4`, `is:video`), with suggestions while you type.
 - **Places.** A map of where photos were taken. Place names come from an
   offline database; map images are optional.
+- **Moments and trips.** Photos are grouped into moments by time and place,
+  days far from home into trips, and On This Day brings back what happened a
+  year or more ago. Everything is worked out on your computer.
+- **Labels.** With an optional recognition model installed, MediaNest finds
+  what photos show (`label:motorcycle`, or just `motorcycle`) from a list of
+  labels you can change. Confirm or reject a label on a photo and the label
+  learns from it.
 - **Formats.** JPEG, PNG, WebP, GIF, TIFF, HEIC/HEIF, AVIF, JPEG XL, RAW
   previews, common video formats, Apple Live Photos and Android motion photos.
 - **Look after the library.** A review inbox for photos without dates,
@@ -143,10 +150,10 @@ cargo run -p medianest-app  # the application
 scripts/check.sh            # formatting, lints, tests and a release build
 ```
 
-The workspace has seven crates: `core` (types and the search language),
+The workspace has eight crates: `core` (types and the search language),
 `catalog` (SQLite), `media` (probing, decoding, thumbnails, place names),
-`vault` (journaled file operations), `service` (the running library),
-`cli` and `app`. See [docs/architecture.md](docs/architecture.md).
+`vault` (journaled file operations), `vision` (recognizing what pictures
+show), `service` (the running library), `cli` and `app`. See [docs/architecture.md](docs/architecture.md).
 
 Translations use gettext; see [po/README.md](po/README.md).
 
