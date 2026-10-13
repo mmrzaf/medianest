@@ -33,6 +33,7 @@ fn options(dir: &Path) -> OpenOptions {
         settings: quiet_settings(),
         toolkit: Some(MediaToolkit::in_process()),
         cache_root: Some(dir.join("cache")),
+        models_root: Some(dir.join("models")),
     }
 }
 

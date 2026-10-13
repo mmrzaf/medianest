@@ -22,6 +22,10 @@ pub enum Event {
     TagsChanged,
     AlbumsChanged,
     ReviewChanged,
+    /// Moments, trips or home were recomputed.
+    MomentsChanged,
+    /// Labels, or the labels pictures were found to have, changed.
+    LabelsChanged,
     /// A job started, progressed, paused or finished.
     Job(JobSnapshot),
 }

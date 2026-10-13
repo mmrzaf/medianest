@@ -168,6 +168,12 @@ impl JobContext {
         self.progress.update(false, |snapshot| snapshot.done += 1);
     }
 
+    /// `count` more items finished.
+    pub fn advance_by(&self, count: u64) {
+        self.progress
+            .update(false, |snapshot| snapshot.done += count);
+    }
+
     pub fn set_current(&self, label: impl Into<String>) {
         let label = label.into();
         self.progress

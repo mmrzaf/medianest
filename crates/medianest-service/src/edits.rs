@@ -1,6 +1,6 @@
 //! Changes people make: favorites, ratings, tags, albums, dates and more.
 
-use medianest_catalog::{Album, Asset, FileLocation, Tag};
+use medianest_catalog::{Album, Asset, AssetLabel, FileLocation, Moment, Tag};
 use medianest_core::{AlbumId, AlbumSort, AssetId, CaptureTime, TagId};
 use medianest_vault::{LinkedPolicy, TrashReport};
 
@@ -14,6 +14,10 @@ pub struct AssetDetail {
     pub files: Vec<FileLocation>,
     pub tags: Vec<Tag>,
     pub albums: Vec<Album>,
+    /// The moment it belongs to.
+    pub moment: Option<Moment>,
+    /// What MediaNest recognized in it, most likely first.
+    pub labels: Vec<AssetLabel>,
 }
 
 impl Library {
@@ -24,6 +28,8 @@ impl Library {
                 files: db.files_of(id)?,
                 tags: db.tags_of(id)?,
                 albums: db.albums_of(id)?,
+                moment: db.moment_of(id)?,
+                labels: db.labels_of(id)?,
             })
         })
     }

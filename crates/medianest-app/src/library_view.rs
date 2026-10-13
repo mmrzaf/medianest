@@ -591,7 +591,10 @@ impl LibraryView {
             | Event::SourcesChanged => {
                 self.schedule_counts();
             }
-            Event::TagsChanged | Event::AlbumsChanged => {}
+            Event::TagsChanged
+            | Event::AlbumsChanged
+            | Event::MomentsChanged
+            | Event::LabelsChanged => {}
         }
         if !matches!(event, Event::ThumbnailReady(..) | Event::ThumbnailFailed(_)) {
             let current = *self.current.borrow();

@@ -1609,6 +1609,7 @@ version = "1.0.0"
 dependencies = [
  "chrono",
  "medianest-core",
+ "medianest-service",
  "rusqlite",
  "serde",
  "serde_json",
@@ -1674,7 +1675,9 @@ dependencies = [
  "medianest-core",
  "medianest-media",
  "medianest-vault",
+ "medianest-vision",
  "notify",
+ "rusqlite",
  "serde",
  "serde_json",
  "tempfile",

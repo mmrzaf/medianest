@@ -12,6 +12,7 @@ medianest-catalog.workspace = true
 medianest-core.workspace = true
 medianest-media.workspace = true
 medianest-vault.workspace = true
+medianest-vision.workspace = true
 async-channel.workspace = true
 chrono.workspace = true
 crossbeam-channel.workspace = true
@@ -26,7 +27,9 @@ tracing.workspace = true
 walkdir.workspace = true
 
 [dev-dependencies]
+chrono.workspace = true
 image.workspace = true
+rusqlite.workspace = true
 tempfile.workspace = true
 
 [lints]

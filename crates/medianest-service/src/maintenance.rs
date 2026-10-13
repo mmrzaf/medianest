@@ -1,10 +1,10 @@
 //! Verification, hashing, backups and housekeeping, scheduled quietly.
 
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{Sender, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Weak};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use medianest_core::{FileId, FileStatus, SourceKind, now_ms};
 use medianest_vault::{BackupInfo, OpenedLibrary, VerifyOutcome};
@@ -17,7 +17,7 @@ use crate::{Inner, Library, Result};
 const DAY_MS: i64 = 86_400_000;
 
 /// How the library looks after itself.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     /// Rescan linked folders when their contents change.
@@ -32,6 +32,10 @@ pub struct Settings {
     pub preview_cache_mb: u64,
     /// Hash newly found files in linked folders in the background.
     pub background_hashing: bool,
+    /// Group photos into moments and trips, and tell whose photos they are.
+    pub understand_library: bool,
+    /// Home as latitude and longitude, instead of the one found in the library.
+    pub home: Option<(f64, f64)>,
 }
 
 impl Default for Settings {
@@ -43,17 +47,80 @@ impl Default for Settings {
             keep_backups: 14,
             preview_cache_mb: 1024,
             background_hashing: true,
+            understand_library: true,
+            home: None,
         }
     }
 }
 
+/// Moments are brought up to date once the library has been quiet this long
+/// and no foreground job is running, so a large import is followed by one
+/// update instead of one per file.
+const MOMENTS_QUIET: Duration = Duration::from_secs(2);
+
 pub(crate) struct Scheduler {
     stop: Sender<()>,
     thread: Option<JoinHandle<()>>,
+    moments_stop: Sender<()>,
+    moments_thread: Option<JoinHandle<()>>,
+}
+
+/// Waits for content changes and new thumbnails, and brings moments and
+/// labels up to date after them.
+fn watch_for_moments(
+    library: &Weak<Inner>,
+    events: &async_channel::Receiver<Event>,
+    stop: &Receiver<()>,
+) {
+    let mut changed_at: Option<Instant> = None;
+    loop {
+        match stop.recv_timeout(Duration::from_millis(250)) {
+            Err(RecvTimeoutError::Timeout) => {}
+            Ok(()) | Err(RecvTimeoutError::Disconnected) => return,
+        }
+        loop {
+            match events.try_recv() {
+                Ok(Event::ContentChanged | Event::ThumbnailReady(..)) => {
+                    changed_at = Some(Instant::now());
+                }
+                Ok(_) => {}
+                Err(async_channel::TryRecvError::Empty) => break,
+                Err(async_channel::TryRecvError::Closed) => return,
+            }
+        }
+        if changed_at.is_none_or(|at| at.elapsed() < MOMENTS_QUIET) {
+            continue;
+        }
+        let Some(inner) = library.upgrade() else {
+            return;
+        };
+        let library = Library { inner };
+        if library.is_closed() {
+            return;
+        }
+        // Changes made while moments are being worked on are looked at once
+        // that work is done, so one job never queues behind another.
+        let busy = library
+            .jobs()
+            .iter()
+            .any(|job| job.lane == Lane::Foreground && !job.state.is_finished())
+            || library.understanding_job().is_some();
+        if !busy {
+            changed_at = None;
+            let _job = library.schedule_understanding();
+        }
+    }
 }
 
 impl Scheduler {
     pub(crate) fn start(library: &Library) -> Self {
+        let events = library.subscribe();
+        let (moments_stop, moments_stopped) = channel::<()>();
+        let weak: Weak<Inner> = Arc::downgrade(&library.inner);
+        let moments_thread = std::thread::Builder::new()
+            .name("moments-watch".into())
+            .spawn(move || watch_for_moments(&weak, &events, &moments_stopped))
+            .ok();
         let (stop, stopped) = channel::<()>();
         let weak: Weak<Inner> = Arc::downgrade(&library.inner);
         let thread = std::thread::Builder::new()
@@ -78,12 +145,21 @@ impl Scheduler {
                 }
             })
             .ok();
-        Self { stop, thread }
+        Self {
+            stop,
+            thread,
+            moments_stop,
+            moments_thread,
+        }
     }
 
     pub(crate) fn stop(mut self) {
         let _ = self.stop.send(());
-        if let Some(thread) = self.thread.take() {
+        let _ = self.moments_stop.send(());
+        for thread in [self.thread.take(), self.moments_thread.take()]
+            .into_iter()
+            .flatten()
+        {
             if thread.thread().id() != std::thread::current().id() {
                 let _ = thread.join();
             }
@@ -135,6 +211,9 @@ impl Library {
             }
         }
         self.name_places(2_000);
+        if settings.understand_library {
+            let _job = self.schedule_understanding();
+        }
         let limit = settings.preview_cache_mb.saturating_mul(1024 * 1024);
         self.inner.cache.trim_previews(limit);
         let _ = self.write(|writer| writer.prune_operations(now_ms() - 90 * DAY_MS));
