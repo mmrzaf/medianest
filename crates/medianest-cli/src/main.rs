@@ -2,6 +2,7 @@
 
 #![allow(clippy::print_stdout, clippy::print_stderr)]
 
+mod moment_text;
 mod parse;
 
 use std::io::IsTerminal;
@@ -12,13 +13,13 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 use medianest_service::catalog::{Scope, Sort, View};
 use medianest_service::core::query::Query;
 use medianest_service::core::{
-    AlbumId, AssetId, CaptureTime, Confidence, DateSource, ReviewId, ReviewKind, SourceId,
+    AlbumId, AssetId, CaptureTime, Confidence, DateSource, LabelId, ReviewId, ReviewKind, SourceId,
     SourceKind, naive_from_local_ms,
 };
 use medianest_service::vault::{Control, ImportMode, LinkedPolicy};
 use medianest_service::{
     ExportOptions, ImportOptions, JobId, JobState, Lane, Library, ReviewAction, Settings,
-    group_digits,
+    VisionStatus, group_digits,
 };
 use serde::Serialize;
 
@@ -116,6 +117,81 @@ enum Command {
         #[arg(long)]
         failed: bool,
     },
+    /// List moments or trips, or rebuild them.
+    Moments(MomentsArgs),
+    /// Show where home is, choose it, or go back to the one found.
+    Home {
+        #[command(subcommand)]
+        action: Option<HomeCommand>,
+    },
+    /// List, add and correct labels: things recognized in photos.
+    Labels {
+        #[command(subcommand)]
+        action: Option<LabelsCommand>,
+    },
+}
+
+#[derive(Subcommand)]
+enum LabelsCommand {
+    /// Every label, with how many photos have it (the default).
+    List,
+    /// Add a label. PHRASES describe it, such as "a photo of a red car";
+    /// without any, "a photo of NAME" and "a photo of a NAME" are used.
+    Add { name: String, phrases: Vec<String> },
+    /// Rename a label or replace its phrases.
+    Edit {
+        name: String,
+        /// The new name.
+        #[arg(long = "name", value_name = "NAME")]
+        rename: Option<String>,
+        /// The new phrases; the old ones are kept when none are given.
+        phrases: Vec<String>,
+    },
+    /// Delete a label and the corrections made to it. Photos stay.
+    Remove { name: String },
+    /// Mark photos as showing a label, adding the label if needed.
+    Confirm { name: String, assets: Vec<i64> },
+    /// Mark photos as not showing a label.
+    Reject { name: String, assets: Vec<i64> },
+    /// Add the suggested labels this library does not have.
+    Suggested,
+    /// Install a recognition model from a folder holding config.json,
+    /// model.safetensors and spiece.model, and look at photos with it.
+    Model { folder: PathBuf },
+    /// Which model is installed and how many photos it has looked at.
+    Status,
+    /// Look at new photos and find their labels, and wait.
+    Update,
+}
+
+#[derive(Args)]
+#[command(args_conflicts_with_subcommands = true)]
+struct MomentsArgs {
+    #[command(subcommand)]
+    action: Option<MomentsCommand>,
+    /// List trips instead of moments.
+    #[arg(long)]
+    trips: bool,
+    /// Only those that started in this year.
+    #[arg(long, value_name = "N")]
+    year: Option<i32>,
+}
+
+#[derive(Subcommand)]
+enum MomentsCommand {
+    /// Sort sources, find home and group every photo again, and wait.
+    Rebuild,
+}
+
+#[derive(Subcommand)]
+enum HomeCommand {
+    /// Where home is (the default).
+    Show,
+    /// Choose home by latitude and longitude.
+    #[command(allow_negative_numbers = true)]
+    Set { latitude: f64, longitude: f64 },
+    /// Use the home found from where photos were taken.
+    Auto,
 }
 
 #[derive(Subcommand)]
@@ -603,6 +679,7 @@ fn dispatch(library: &Library, command: &Command, json: bool) -> Outcome {
                     "files": detail.files,
                     "tags": detail.tags,
                     "albums": detail.albums,
+                    "labels": detail.labels,
                 }));
             }
             let a = &detail.asset;
@@ -643,6 +720,21 @@ fn dispatch(library: &Library, command: &Command, json: bool) -> Outcome {
                         .albums
                         .iter()
                         .map(|al| al.name.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                );
+            }
+            if !detail.labels.is_empty() {
+                println!(
+                    "Labels    {}",
+                    detail
+                        .labels
+                        .iter()
+                        .map(|label| if label.confirmed {
+                            format!("{} ✓", label.name)
+                        } else {
+                            format!("{} {:.0}%", label.name, label.score * 100.0)
+                        })
                         .collect::<Vec<_>>()
                         .join(", ")
                 );
@@ -779,6 +871,9 @@ fn dispatch(library: &Library, command: &Command, json: bool) -> Outcome {
             }
             Ok(())
         }
+        Command::Moments(args) => moments(library, args, json),
+        Command::Home { action } => home(library, action.as_ref(), json),
+        Command::Labels { action } => labels(library, action.as_ref(), json),
         Command::Thumbnails { rebuild, failed } => {
             if *rebuild || *failed {
                 library.rebuild_thumbnails(*failed).map_err(fail)?;
@@ -1167,6 +1262,241 @@ fn review(library: &Library, command: &ReviewCommand, json: bool) -> Outcome {
             } else {
                 Err(format!("{} could not be resolved", errors.len()))
             }
+        }
+    }
+}
+
+fn year_of(local_ms: i64) -> Option<i32> {
+    use chrono::Datelike;
+    naive_from_local_ms(local_ms).map(|time| time.year())
+}
+
+fn moments(library: &Library, args: &MomentsArgs, json: bool) -> Outcome {
+    let fail = |error: medianest_service::Error| error.to_string();
+    if let Some(MomentsCommand::Rebuild) = args.action {
+        let job = library.rebuild_moments().map_err(fail)?;
+        return follow(library, job, json);
+    }
+    let in_year = |start: i64| args.year.is_none_or(|year| year_of(start) == Some(year));
+    if args.trips {
+        let trips: Vec<_> = library
+            .read(|db| db.trips())
+            .map_err(fail)?
+            .into_iter()
+            .filter(|trip| in_year(trip.start_local))
+            .collect();
+        if json {
+            return print_json(&trips);
+        }
+        if trips.is_empty() {
+            println!("No trips.");
+        }
+        for trip in &trips {
+            println!(
+                "{:>6}  {:<8}  {:<34}  {:>9}  {:<20}  {}",
+                trip.id,
+                "trip",
+                moment_text::subtitle(trip.start_local, trip.end_local, trip.item_count),
+                moment_text::distance(trip.distance_km),
+                trip.place.name().unwrap_or("—"),
+                moment_text::trip_title(trip)
+            );
+        }
+        return Ok(());
+    }
+    let moments: Vec<_> = library
+        .read(|db| db.moments())
+        .map_err(fail)?
+        .into_iter()
+        .filter(|moment| in_year(moment.start_local))
+        .collect();
+    if json {
+        return print_json(&moments);
+    }
+    if moments.is_empty() {
+        println!("No moments.");
+    }
+    for moment in &moments {
+        println!(
+            "{:>6}  {:<8}  {:<34}  {:>9}  {:<20}  {}",
+            moment.id,
+            moment_text::kind_name(moment.kind),
+            moment_text::subtitle(moment.start_local, moment.end_local, moment.item_count),
+            moment_text::distance(moment.distance_km),
+            moment.place.name().unwrap_or("—"),
+            moment_text::moment_title(moment)
+        );
+    }
+    Ok(())
+}
+
+fn home(library: &Library, action: Option<&HomeCommand>, json: bool) -> Outcome {
+    let fail = |error: medianest_service::Error| error.to_string();
+    let chosen = match action {
+        None | Some(HomeCommand::Show) => None,
+        Some(HomeCommand::Set {
+            latitude,
+            longitude,
+        }) => Some(Some((*latitude, *longitude))),
+        Some(HomeCommand::Auto) => Some(None),
+    };
+    if let Some(chosen) = chosen {
+        if let Some(job) = library.set_home(chosen).map_err(fail)? {
+            follow(library, job, json)?;
+        }
+    }
+    let status = library.home().map_err(fail)?;
+    if json {
+        return print_json(&status);
+    }
+    let place = status
+        .place
+        .as_ref()
+        .map(|place| format!("{} ", place.short()))
+        .unwrap_or_default();
+    match (status.chosen, status.found) {
+        (Some((latitude, longitude)), _) => {
+            println!("Home is {place}({latitude:.4}, {longitude:.4}), chosen by you.");
+        }
+        (None, Some(found)) => println!(
+            "Home is {place}({:.4}, {:.4}), found from photos taken there on {} days.",
+            found.latitude, found.longitude, found.days
+        ),
+        (None, None) => println!(
+            "No home found. Photos need locations on at least 10 different days near one place."
+        ),
+    }
+    Ok(())
+}
+
+fn label_named(library: &Library, name: &str) -> Result<LabelId, String> {
+    library
+        .read(|db| db.label_by_name(name))
+        .map_err(|error| error.to_string())?
+        .map(|label| label.id)
+        .ok_or_else(|| format!("there is no label named “{name}” (see `medianest-cli labels`)"))
+}
+
+fn vision_text(status: &VisionStatus) -> String {
+    match &status.model {
+        Some(model) => format!(
+            "Model {model} has looked at {} of {} photos.",
+            group_digits(status.seen),
+            group_digits(status.pictures)
+        ),
+        None => {
+            "No recognition model is installed (see `medianest-cli labels model --help`).".into()
+        }
+    }
+}
+
+fn labels(library: &Library, action: Option<&LabelsCommand>, json: bool) -> Outcome {
+    let fail = |error: medianest_service::Error| error.to_string();
+    match action {
+        None | Some(LabelsCommand::List) => {
+            let labels = library.labels().map_err(fail)?;
+            if json {
+                return print_json(&labels);
+            }
+            if labels.is_empty() {
+                println!("No labels.");
+            }
+            for label in &labels {
+                println!(
+                    "{:>7}  {:<20}  {}",
+                    group_digits(label.count),
+                    label.name,
+                    label.phrases.join("; ")
+                );
+            }
+            Ok(())
+        }
+        Some(LabelsCommand::Add { name, phrases }) => {
+            library.add_label(name, phrases).map_err(fail)?;
+            println!("Added “{name}”.");
+            Ok(())
+        }
+        Some(LabelsCommand::Edit {
+            name,
+            rename,
+            phrases,
+        }) => {
+            let id = label_named(library, name)?;
+            let phrases = if phrases.is_empty() {
+                library.read(|db| db.label(id)).map_err(fail)?.phrases
+            } else {
+                phrases.clone()
+            };
+            let new_name = rename.as_deref().unwrap_or(name);
+            library.edit_label(id, new_name, &phrases).map_err(fail)?;
+            println!("Changed “{new_name}”.");
+            Ok(())
+        }
+        Some(LabelsCommand::Remove { name }) => {
+            library
+                .remove_label(label_named(library, name)?)
+                .map_err(fail)?;
+            println!("Removed “{name}”.");
+            Ok(())
+        }
+        Some(LabelsCommand::Confirm { name, assets }) => {
+            library
+                .correct_label(&require(assets)?, name, true)
+                .map_err(fail)?;
+            println!("Marked {} as showing “{name}”.", assets.len());
+            Ok(())
+        }
+        Some(LabelsCommand::Reject { name, assets }) => {
+            label_named(library, name)?;
+            library
+                .correct_label(&require(assets)?, name, false)
+                .map_err(fail)?;
+            println!("Marked {} as not showing “{name}”.", assets.len());
+            Ok(())
+        }
+        Some(LabelsCommand::Suggested) => {
+            let added = library.add_suggested_labels().map_err(fail)?;
+            println!("Added {added} suggested labels.");
+            Ok(())
+        }
+        Some(LabelsCommand::Model { folder }) => {
+            let name = library.install_model(folder).map_err(fail)?;
+            println!("Installed {name}.");
+            match library.understanding_job() {
+                Some(job) => follow(library, job, json),
+                None => Ok(()),
+            }
+        }
+        Some(LabelsCommand::Status) => {
+            let status = library.vision_status().map_err(fail)?;
+            if json {
+                return print_json(&status);
+            }
+            println!("{}", vision_text(&status));
+            Ok(())
+        }
+        Some(LabelsCommand::Update) => {
+            let status = library.vision_status().map_err(fail)?;
+            if status.model.is_none() {
+                return Err(vision_text(&status));
+            }
+            if let Some(job) = library
+                .schedule_understanding()
+                .or_else(|| library.understanding_job())
+            {
+                follow(library, job, json)?;
+            }
+            let status = library.vision_status().map_err(fail)?;
+            if json {
+                return print_json(&status);
+            }
+            println!("{}", vision_text(&status));
+            if status.seen < status.pictures {
+                println!(
+                    "Photos without thumbnails are looked at once they have one (see `medianest-cli thumbnails`)."
+                );
+            }
+            Ok(())
         }
     }
 }
