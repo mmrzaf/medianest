@@ -1,0 +1,51 @@
+# Labels MediaNest suggests when recognizing photos is first set up.
+# One label per line: its name, a colon, then one or more phrases describing
+# it, separated by semicolons. Every label can be renamed, rephrased or
+# removed in the application; this list is only a starting point.
+
+people: a photo of a person standing outdoors; a photo of people together
+group: a photo of a group of people
+selfie: a selfie
+child: a photo of a small child
+baby: a photo of a baby
+dog: a photo of a dog
+cat: a photo of a cat
+bird: a photo of a bird
+horse: a photo of a horse
+food: a photo of food; a photo of a meal
+drink: a photo of a drink; a photo of a cup of coffee
+cake: a photo of a cake
+party: a photo of a party; a photo of a celebration
+wedding: a photo of a wedding
+car: a photo of a car
+motorcycle: a photo of a motorcycle; a photo of a motorbike
+bicycle: a photo of a bicycle with pedals and a chain
+train: a photo of a train
+airplane: a photo of an airplane; a photo taken from an airplane window
+boat: a photo of a boat
+road: a photo of an asphalt road; a photo of a highway
+street: a photo of a city street
+building: a photo of a building
+home: a photo of a living room; a photo of a room in a house
+office: a photo of an office; a photo of a desk at work
+screen: a photo of a computer screen
+document: a photo of a document; a photo of a printed page
+receipt: a photo of a receipt
+book: a photo of a book
+beach: a photo of a beach
+sea: a photo of the sea
+lake: a photo of a lake; a photo of a river
+mountain: a photo of mountains
+forest: a photo of a forest
+garden: a photo of a garden; a photo of a park
+flowers: a photo of flowers
+snow: a photo of a snowy landscape; a photo of snow covered ground
+desert: a photo of a desert
+sky: a photo of the sky; a photo of clouds
+sunset: a photo of a sunset; a photo of a sunrise
+night: a night photo with lights in the dark
+fireworks: a photo of fireworks
+concert: a photo of a concert
+sport: a photo of people playing sport
+museum: a photo of a museum
+shop: a photo of a shop; a photo of a market

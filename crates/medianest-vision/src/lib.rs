@@ -1,0 +1,239 @@
+//! Recognizing what is in photos, on this computer.
+//!
+//! A [`Model`] turns pictures and short English phrases into vectors in one
+//! space, so a picture can be compared with any phrase. It runs SigLIP on the
+//! CPU from a model folder in the Hugging Face layout (`config.json`,
+//! `model.safetensors`, `spiece.model`). [`labels`] decides from those vectors
+//! which labels a picture has. Nothing here reaches the network.
+
+pub mod labels;
+mod model;
+pub mod tokenizer;
+
+use std::path::Path;
+
+use candle_core::{DType, Device, Module, Tensor};
+use candle_nn::VarBuilder;
+use image::RgbImage;
+use image::imageops::FilterType;
+
+pub use labels::Classifier;
+pub use tokenizer::Tokenizer;
+
+/// The files a model folder holds.
+pub const MODEL_FILES: [&str; 3] = ["config.json", "model.safetensors", "spiece.model"];
+
+/// Phrases the model can read, offered as a starting vocabulary: one label
+/// per line, its name, a colon, and phrases separated by semicolons.
+pub const SUGGESTED_LABELS: &str = include_str!("../data/labels.txt");
+
+#[derive(Debug, thiserror::Error)]
+pub enum VisionError {
+    #[error("the model folder has no {0}")]
+    Missing(&'static str),
+    #[error("could not read the model: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("the model is not usable: {0}")]
+    Format(String),
+    #[error("the model failed: {0}")]
+    Compute(#[from] candle_core::Error),
+}
+
+pub type Result<T, E = VisionError> = std::result::Result<T, E>;
+
+/// A label of the suggested vocabulary.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SuggestedLabel {
+    pub name: String,
+    pub phrases: Vec<String>,
+}
+
+/// The labels of [`SUGGESTED_LABELS`].
+#[must_use]
+pub fn suggested_labels() -> Vec<SuggestedLabel> {
+    SUGGESTED_LABELS
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .filter_map(|line| {
+            let (name, phrases) = line.split_once(':')?;
+            Some(SuggestedLabel {
+                name: name.trim().to_owned(),
+                phrases: phrases
+                    .split(';')
+                    .map(str::trim)
+                    .filter(|phrase| !phrase.is_empty())
+                    .map(str::to_owned)
+                    .collect(),
+            })
+        })
+        .collect()
+}
+
+/// A loaded model.
+pub struct Model {
+    vision: model::VisionTower,
+    text: model::TextTower,
+    tokenizer: Tokenizer,
+    logit_scale: f32,
+    logit_bias: f32,
+    threads: rayon::ThreadPool,
+}
+
+impl std::fmt::Debug for Model {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Model").finish_non_exhaustive()
+    }
+}
+
+fn scalar(tensors: &std::collections::HashMap<String, Tensor>, name: &str) -> Result<f32> {
+    let value = tensors
+        .get(name)
+        .ok_or_else(|| VisionError::Format(format!("no {name}")))?;
+    Ok(value
+        .flatten_all()?
+        .to_vec1::<f32>()?
+        .first()
+        .copied()
+        .unwrap_or(0.0))
+}
+
+impl Model {
+    /// Loads a model folder. Computation uses at most `threads` threads.
+    pub fn load(folder: &Path, threads: usize) -> Result<Self> {
+        for file in MODEL_FILES {
+            if !folder.join(file).is_file() {
+                return Err(VisionError::Missing(file));
+            }
+        }
+        let config: model::Config =
+            serde_json::from_slice(&std::fs::read(folder.join("config.json"))?)
+                .map_err(|error| VisionError::Format(error.to_string()))?;
+        for tower in [&config.text_config, &config.vision_config] {
+            if tower.hidden_act != "gelu_pytorch_tanh" {
+                return Err(VisionError::Format(format!(
+                    "unsupported activation {}",
+                    tower.hidden_act
+                )));
+            }
+        }
+        let device = Device::Cpu;
+        let tensors = candle_core::safetensors::load(folder.join("model.safetensors"), &device)?;
+        let logit_scale = scalar(&tensors, "logit_scale")?.exp();
+        let logit_bias = scalar(&tensors, "logit_bias")?;
+        let vb = VarBuilder::from_tensors(tensors, DType::F32, &device);
+        let tokenizer = Tokenizer::from_bytes(&std::fs::read(folder.join("spiece.model"))?)?;
+        Ok(Self {
+            vision: model::VisionTower::new(&config.vision_config, &vb.pp("vision_model"))?,
+            text: model::TextTower::new(&config.text_config, &vb.pp("text_model"))?,
+            tokenizer,
+            logit_scale,
+            logit_bias,
+            threads: rayon::ThreadPoolBuilder::new()
+                .num_threads(threads.max(1))
+                .thread_name(|index| format!("vision-{index}"))
+                .build()
+                .map_err(|error| VisionError::Format(error.to_string()))?,
+        })
+    }
+
+    /// How much a unit logit of similarity counts: `exp(t)` of SigLIP.
+    #[must_use]
+    pub const fn logit_scale(&self) -> f32 {
+        self.logit_scale
+    }
+
+    #[must_use]
+    pub const fn logit_bias(&self) -> f32 {
+        self.logit_bias
+    }
+
+    /// Width and height of the pictures the model looks at.
+    #[must_use]
+    pub const fn image_size(&self) -> usize {
+        self.vision.image_size
+    }
+
+    /// The model's input for a picture: resized to a square without
+    /// cropping, channels first, values in `[-1, 1]`.
+    fn pixels(&self, picture: &RgbImage) -> Vec<f32> {
+        let size = u32::try_from(self.image_size()).unwrap_or(224);
+        let resized = image::imageops::resize(picture, size, size, FilterType::Triangle);
+        let plane = resized.as_raw().len() / 3;
+        let mut pixels = vec![0.0f32; resized.as_raw().len()];
+        for (index, value) in resized.as_raw().iter().enumerate() {
+            pixels[(index % 3) * plane + index / 3] = f32::from(*value) / 127.5 - 1.0;
+        }
+        pixels
+    }
+
+    fn rows(tensor: &Tensor) -> Result<Vec<Vec<f32>>> {
+        Ok(model::normalize(tensor)?.to_vec2::<f32>()?)
+    }
+
+    /// Unit-length vectors of pictures.
+    pub fn embed_pictures(&self, pictures: &[RgbImage]) -> Result<Vec<Vec<f32>>> {
+        if pictures.is_empty() {
+            return Ok(Vec::new());
+        }
+        let size = self.image_size();
+        let pixels: Vec<f32> = pictures
+            .iter()
+            .flat_map(|picture| self.pixels(picture))
+            .collect();
+        self.threads.install(|| {
+            let input = Tensor::from_vec(pixels, (pictures.len(), 3, size, size), &Device::Cpu)?;
+            Self::rows(&self.vision.forward(&input)?)
+        })
+    }
+
+    /// Unit-length vectors of phrases.
+    pub fn embed_phrases(&self, phrases: &[&str]) -> Result<Vec<Vec<f32>>> {
+        if phrases.is_empty() {
+            return Ok(Vec::new());
+        }
+        let length = self.text.length;
+        let ids: Vec<u32> = phrases
+            .iter()
+            .flat_map(|phrase| self.tokenizer.encode_padded(phrase, length))
+            .collect();
+        self.threads.install(|| {
+            let input = Tensor::from_vec(ids, (phrases.len(), length), &Device::Cpu)?;
+            Self::rows(&self.text.forward(&input)?)
+        })
+    }
+
+    /// The tokenizer, for checking how phrases are read.
+    #[must_use]
+    pub const fn tokenizer(&self) -> &Tokenizer {
+        &self.tokenizer
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn suggested_labels_are_well_formed() {
+        let labels = suggested_labels();
+        assert!(labels.len() >= 30, "{}", labels.len());
+        let mut names: Vec<&str> = labels.iter().map(|label| label.name.as_str()).collect();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), labels.len(), "names are unique");
+        for label in &labels {
+            assert!(!label.phrases.is_empty(), "{} has phrases", label.name);
+            assert_eq!(label.name, label.name.to_lowercase());
+        }
+    }
+
+    #[test]
+    fn missing_files_are_reported() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        assert!(matches!(
+            Model::load(dir.path(), 1),
+            Err(VisionError::Missing("config.json"))
+        ));
+    }
+}
