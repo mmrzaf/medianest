@@ -9,6 +9,7 @@
     <file preprocess="xml-stripblanks">icons/scalable/actions/mn-library-symbolic.svg</file>
     <file preprocess="xml-stripblanks">icons/scalable/actions/mn-live-symbolic.svg</file>
     <file preprocess="xml-stripblanks">icons/scalable/actions/mn-map-symbolic.svg</file>
+    <file preprocess="xml-stripblanks">icons/scalable/actions/mn-moments-symbolic.svg</file>
     <file preprocess="xml-stripblanks">icons/scalable/actions/mn-tag-symbolic.svg</file>
     <file preprocess="xml-stripblanks">icons/scalable/apps/io.github.mmrzaf.MediaNest.svg</file>
     <file preprocess="xml-stripblanks">icons/scalable/apps/io.github.mmrzaf.MediaNest-symbolic.svg</file>
