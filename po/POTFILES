@@ -6,6 +6,7 @@ crates/medianest-app/src/dialogs/albums.rs
 crates/medianest-app/src/dialogs/date.rs
 crates/medianest-app/src/dialogs/export.rs
 crates/medianest-app/src/dialogs/import.rs
+crates/medianest-app/src/dialogs/labels.rs
 crates/medianest-app/src/dialogs/mod.rs
 crates/medianest-app/src/dialogs/new_library.rs
 crates/medianest-app/src/dialogs/preferences.rs
@@ -19,11 +20,13 @@ crates/medianest-app/src/grid/scrubber.rs
 crates/medianest-app/src/i18n.rs
 crates/medianest-app/src/library_view.rs
 crates/medianest-app/src/main.rs
+crates/medianest-app/src/moment_text.rs
 crates/medianest-app/src/pages/activity.rs
 crates/medianest-app/src/pages/albums.rs
 crates/medianest-app/src/pages/folders.rs
 crates/medianest-app/src/pages/health.rs
 crates/medianest-app/src/pages/mod.rs
+crates/medianest-app/src/pages/moments.rs
 crates/medianest-app/src/pages/places.rs
 crates/medianest-app/src/pages/review.rs
 crates/medianest-app/src/pages/similar.rs
