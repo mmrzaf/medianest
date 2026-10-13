@@ -1,10 +1,10 @@
 //! Conversions between catalog rows and domain types.
 
 use medianest_core::{
-    AlbumSort, AssetId, AssetUuid, CaptureTime, Confidence, DateSource, FileId, FileStamp,
-    FileStatus, Format, GeoPoint, MediaKind, OperationKind, OperationState, OperationUuid,
-    PathBytes, Place, ReviewKind, ReviewState, SourceId, SourceKind, SourceStatus, ThumbState,
-    UnknownValue,
+    AlbumSort, AssetId, AssetSource, AssetUuid, CaptureTime, Confidence, DateSource, FileId,
+    FileStamp, FileStatus, Format, GeoPoint, MediaKind, MomentId, OperationKind, OperationState,
+    OperationUuid, PathBytes, Place, ReviewKind, ReviewState, SourceId, SourceKind, SourceStatus,
+    ThumbState, UnknownValue,
 };
 use rusqlite::Row;
 use rusqlite::types::Type;
@@ -72,7 +72,8 @@ pub(crate) const ASSET_COLUMNS: &str = "a.id, a.uuid, a.kind, a.format, a.name, 
     a.camera_make, a.camera_model, a.lens, a.focal_mm, a.focal35_mm, a.aperture, a.exposure_s, a.iso, \
     a.latitude, a.longitude, a.altitude, a.place_city, a.place_region, a.place_country, a.place_cc, \
     a.favorite, a.rating, a.hidden, a.caption, a.trashed_ms, a.screenshot, a.content_id, a.motion_offset, \
-    a.live_video_id, a.live_component, a.color, a.phash, a.thumb_state, a.file_state, a.added_ms, a.updated_ms";
+    a.live_video_id, a.live_component, a.color, a.phash, a.thumb_state, a.file_state, a.added_ms, a.updated_ms, \
+    a.source, a.moment_id";
 
 fn opt_u32(value: Option<i64>) -> Option<u32> {
     value.and_then(|value| u32::try_from(value).ok())
@@ -142,6 +143,8 @@ pub(crate) fn asset_from_row(row: &Row<'_>) -> rusqlite::Result<Asset> {
         file_state: code(48, FileStatus::from_code(row.get(48)?))?,
         added_ms: row.get(49)?,
         updated_ms: row.get(50)?,
+        source: AssetSource::from_code(row.get(51)?).unwrap_or_default(),
+        moment: row.get::<_, Option<i64>>(52)?.map(MomentId),
     })
 }
 

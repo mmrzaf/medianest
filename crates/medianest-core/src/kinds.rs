@@ -147,6 +147,94 @@ int_enum!(
     }
 );
 
+int_enum!(
+    /// Whose photo or video an asset is, judged from its name and metadata.
+    #[derive(Default)]
+    AssetSource {
+        /// Nothing points anywhere in particular.
+        #[default]
+        Unknown = 0,
+        /// Taken with a camera or phone that recorded its make or model.
+        Camera = 1,
+        /// Received through a messaging app such as WhatsApp, Telegram or Signal.
+        Chats = 2,
+        Screenshot = 3,
+        /// Saved from the web.
+        Download = 4,
+        /// A scanned print or document.
+        Scan = 5,
+    }
+);
+
+impl AssetSource {
+    /// Stable lowercase name used by the search language: `from:chats`.
+    #[must_use]
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Unknown => "unknown",
+            Self::Camera => "camera",
+            Self::Chats => "chats",
+            Self::Screenshot => "screenshot",
+            Self::Download => "download",
+            Self::Scan => "scan",
+        }
+    }
+
+    /// The source named by a search word, singular or plural, in any case.
+    #[must_use]
+    pub fn from_key(key: &str) -> Option<Self> {
+        let lower = key.trim().to_lowercase();
+        let singular = lower.strip_suffix('s').unwrap_or(&lower);
+        Self::ALL.iter().copied().find(|source| {
+            let name = source.key();
+            name == lower || name.strip_suffix('s').unwrap_or(name) == singular
+        })
+    }
+
+    /// Human-readable name for the info panel.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Unknown => "Unknown",
+            Self::Camera => "Camera",
+            Self::Chats => "Chats",
+            Self::Screenshot => "Screenshot",
+            Self::Download => "Download",
+            Self::Scan => "Scan",
+        }
+    }
+
+    /// Photos of one's own life: these are grouped into moments.
+    #[must_use]
+    pub const fn takes_part_in_moments(self) -> bool {
+        matches!(self, Self::Unknown | Self::Camera)
+    }
+}
+
+int_enum!(
+    /// What kind of time a moment was.
+    MomentKind {
+        /// Close to home, or anywhere when no home is known.
+        Everyday = 1,
+        /// Some way from home, but not part of a trip.
+        DayOut = 2,
+        /// Part of several days far from home.
+        Trip = 3,
+    }
+);
+
+impl MomentKind {
+    /// Stable lowercase name used by the search language and the command line.
+    #[must_use]
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Everyday => "everyday",
+            Self::DayOut => "dayout",
+            Self::Trip => "trip",
+        }
+    }
+}
+
 impl ReviewKind {
     /// Short plural heading used by the review inbox.
     #[must_use]
@@ -441,6 +529,36 @@ mod tests {
             assert_eq!(ReviewKind::from_code(kind.code()), Ok(*kind));
         }
         assert!(FileStatus::from_code(99).is_err());
+        for source in AssetSource::ALL {
+            assert_eq!(AssetSource::from_code(source.code()), Ok(*source));
+            assert_eq!(AssetSource::from_key(source.key()), Some(*source));
+        }
+        for kind in MomentKind::ALL {
+            assert_eq!(MomentKind::from_code(kind.code()), Ok(*kind));
+        }
+    }
+
+    #[test]
+    fn stored_codes_never_change() {
+        let sources: Vec<i64> = AssetSource::ALL.iter().map(|s| s.code()).collect();
+        assert_eq!(sources, vec![0, 1, 2, 3, 4, 5]);
+        assert_eq!(AssetSource::default(), AssetSource::Unknown);
+        let kinds: Vec<i64> = MomentKind::ALL.iter().map(|k| k.code()).collect();
+        assert_eq!(kinds, vec![1, 2, 3]);
+    }
+
+    #[test]
+    fn source_keys_accept_plurals() {
+        assert_eq!(AssetSource::from_key("Chats"), Some(AssetSource::Chats));
+        assert_eq!(AssetSource::from_key("chat"), Some(AssetSource::Chats));
+        assert_eq!(
+            AssetSource::from_key("screenshots"),
+            Some(AssetSource::Screenshot)
+        );
+        assert_eq!(AssetSource::from_key("scans"), Some(AssetSource::Scan));
+        assert_eq!(AssetSource::from_key("phone"), None);
+        assert!(AssetSource::Camera.takes_part_in_moments());
+        assert!(!AssetSource::Chats.takes_part_in_moments());
     }
 
     #[test]

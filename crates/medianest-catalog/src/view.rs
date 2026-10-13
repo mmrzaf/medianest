@@ -1,7 +1,7 @@
 //! Translates search queries and browsing scopes into SQL.
 
 use medianest_core::query::{Filter, Query, Term};
-use medianest_core::{AlbumId, FileStatus, Format, PathBytes, SourceId, normalize_tag};
+use medianest_core::{AlbumId, FileStatus, Format, MomentKind, PathBytes, SourceId, normalize_tag};
 use rusqlite::types::Value;
 use serde::{Deserialize, Serialize};
 
@@ -118,7 +118,13 @@ fn term_sql(term: &Term, params: &mut Vec<Value>) -> Option<String> {
         Filter::Text(text) => {
             let matcher = fts_match(text)?;
             let placeholder = push(Value::Text(matcher));
-            format!("a.id IN (SELECT rowid FROM assets_fts WHERE assets_fts MATCH {placeholder})")
+            let label = push(Value::Text(normalize_tag(text)));
+            // A word also finds pictures recognized as showing a label of that name.
+            format!(
+                "(a.id IN (SELECT rowid FROM assets_fts WHERE assets_fts MATCH {placeholder}) \
+                 OR EXISTS (SELECT 1 FROM asset_labels al JOIN labels l ON l.id = al.label_id \
+                 WHERE al.asset_id = a.id AND l.norm = {label}))"
+            )
         }
         Filter::Tag(name) => {
             let placeholder = push(Value::Text(normalize_tag(name)));
@@ -198,6 +204,30 @@ fn term_sql(term: &Term, params: &mut Vec<Value>) -> Option<String> {
             FileStatus::Missing.code(),
             FileStatus::Changed.code()
         ),
+        Filter::Source(source) => format!("a.source = {}", source.code()),
+        Filter::Trip => format!(
+            "a.moment_id IN (SELECT id FROM moments WHERE kind = {})",
+            MomentKind::Trip.code()
+        ),
+        Filter::DayOut => format!(
+            "a.moment_id IN (SELECT id FROM moments WHERE kind = {})",
+            MomentKind::DayOut.code()
+        ),
+        Filter::InMoment(moment) => {
+            let placeholder = push(Value::Integer(moment.get()));
+            format!("a.moment_id = {placeholder}")
+        }
+        Filter::InTrip(trip) => {
+            let placeholder = push(Value::Integer(trip.get()));
+            format!("a.moment_id IN (SELECT id FROM moments WHERE trip_id = {placeholder})")
+        }
+        Filter::Label(name) => {
+            let placeholder = push(Value::Text(normalize_tag(name)));
+            format!(
+                "EXISTS (SELECT 1 FROM asset_labels al JOIN labels l ON l.id = al.label_id \
+                 WHERE al.asset_id = a.id AND l.norm = {placeholder})"
+            )
+        }
     };
     Some(if term.negated {
         format!("NOT coalesce(({sql}), 0)")
@@ -287,6 +317,30 @@ mod tests {
         );
         assert_eq!(fts_match("say \"hi\"").as_deref(), Some("\"say\"* \"hi\"*"));
         assert_eq!(fts_match(" - "), None);
+    }
+
+    #[test]
+    fn sources_moments_and_trips_compile_to_sql() {
+        let view = View::library().with_query(Query::parse_with_today(
+            "from:chats -from:camera is:trip -is:dayout moment:12 trip:3",
+            chrono::NaiveDate::from_ymd_opt(2026, 10, 12).expect("date"),
+        ));
+        let compiled = compile(&view);
+        for fragment in [
+            "a.source = 2",
+            "NOT coalesce((a.source = 1), 0)",
+            "a.moment_id IN (SELECT id FROM moments WHERE kind = 3)",
+            "NOT coalesce((a.moment_id IN (SELECT id FROM moments WHERE kind = 2)), 0)",
+            "a.moment_id = ?",
+            "a.moment_id IN (SELECT id FROM moments WHERE trip_id = ?)",
+        ] {
+            assert!(
+                compiled.from_where.contains(fragment),
+                "{fragment} in {}",
+                compiled.from_where
+            );
+        }
+        assert_eq!(compiled.params, vec![Value::Integer(12), Value::Integer(3)]);
     }
 
     #[test]

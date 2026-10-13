@@ -1,10 +1,10 @@
 //! Plain data returned by catalog queries.
 
 use medianest_core::{
-    AlbumId, AlbumSort, AssetId, AssetUuid, CaptureTime, FileId, FileStamp, FileStatus, Format,
-    GeoPoint, JobId, MediaKind, OperationKind, OperationState, OperationUuid, PathBytes, Place,
-    ReviewId, ReviewKind, ReviewState, SourceId, SourceKind, SourceStatus, TagId, ThumbState,
-    camera_name, orientation_swaps_axes,
+    AlbumId, AlbumSort, AssetId, AssetSource, AssetUuid, CaptureTime, FileId, FileStamp,
+    FileStatus, Format, GeoPoint, JobId, MediaKind, MomentId, OperationKind, OperationState,
+    OperationUuid, PathBytes, Place, ReviewId, ReviewKind, ReviewState, SourceId, SourceKind,
+    SourceStatus, TagId, ThumbState, camera_name, orientation_swaps_axes,
 };
 use serde::{Deserialize, Serialize};
 
@@ -74,6 +74,10 @@ pub struct Asset {
     pub file_state: FileStatus,
     pub added_ms: i64,
     pub updated_ms: i64,
+    /// Whose photo this is.
+    pub source: AssetSource,
+    /// The moment it belongs to, if it takes part in one.
+    pub moment: Option<MomentId>,
 }
 
 impl Asset {

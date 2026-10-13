@@ -4,7 +4,7 @@ use std::time::UNIX_EPOCH;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{CaptureTime, Format, MediaKind};
+use crate::{AssetSource, CaptureTime, Format, MediaKind};
 
 /// A point on Earth in WGS84 degrees.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -80,6 +80,9 @@ pub struct AssetMetadata {
     /// Byte offset from the end of the file where an embedded motion video starts.
     pub motion_video_offset: Option<u64>,
     pub is_screenshot: bool,
+    /// Whose photo this is, judged when the file is read.
+    #[serde(default)]
+    pub source: AssetSource,
 }
 
 impl AssetMetadata {
@@ -107,6 +110,7 @@ impl AssetMetadata {
             content_identifier: None,
             motion_video_offset: None,
             is_screenshot: false,
+            source: AssetSource::Unknown,
         }
     }
 

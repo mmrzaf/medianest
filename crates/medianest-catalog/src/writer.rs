@@ -112,8 +112,12 @@ impl Writer {
         Ok(Self { db })
     }
 
-    fn tx(&mut self) -> Result<Transaction<'_>> {
+    pub(crate) fn tx(&mut self) -> Result<Transaction<'_>> {
         Ok(self.db.conn.transaction()?)
+    }
+
+    pub(crate) fn conn(&self) -> &Connection {
+        &self.db.conn
     }
 
     /// Writes the WAL back into the main file.
@@ -1446,9 +1450,9 @@ fn insert_asset(
          probed_local, probed_offset, probed_source, probed_confidence, \
          camera_make, camera_model, lens, focal_mm, focal35_mm, aperture, exposure_s, iso, \
          latitude, longitude, altitude, place_city, place_region, place_country, place_cc, \
-         screenshot, content_id, motion_offset, file_state, added_ms, updated_ms) \
+         screenshot, content_id, motion_offset, source, file_state, added_ms, updated_ms) \
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?11, ?12, ?13, ?14, \
-         ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, 1, ?33, ?33)",
+         ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?34, 1, ?33, ?33)",
         params![
             uuid.as_bytes().as_slice(),
             metadata.kind.code(),
@@ -1483,6 +1487,7 @@ fn insert_asset(
             metadata.content_identifier.as_deref(),
             metadata.motion_video_offset.map(i64_of),
             now,
+            metadata.source.code(),
         ],
     )?;
     Ok((AssetId(transaction.last_insert_rowid()), uuid))
@@ -1508,7 +1513,7 @@ fn update_probed(
          exposure_s = ?18, iso = ?19, latitude = ?20, longitude = ?21, altitude = ?22, \
          place_city = coalesce(?23, place_city), place_region = coalesce(?24, place_region), \
          place_country = coalesce(?25, place_country), place_cc = coalesce(?26, place_cc), \
-         screenshot = ?27, content_id = ?28, motion_offset = ?29, updated_ms = ?30 WHERE id = ?1",
+         screenshot = ?27, content_id = ?28, motion_offset = ?29, updated_ms = ?30, source = ?31 WHERE id = ?1",
         params![
             asset.get(),
             metadata.kind.code(),
@@ -1540,6 +1545,7 @@ fn update_probed(
             metadata.content_identifier.as_deref(),
             metadata.motion_video_offset.map(i64_of),
             now_ms(),
+            metadata.source.code(),
         ],
     )?;
     fts_refresh(transaction, asset)
@@ -1753,6 +1759,11 @@ fn merge_into(transaction: &Transaction<'_>, keep: AssetId, other: AssetId) -> R
     transaction.execute(
         "INSERT OR IGNORE INTO album_assets (album_id, asset_id, position, added_ms) \
          SELECT album_id, ?1, position, added_ms FROM album_assets WHERE asset_id = ?2",
+        params![k, o],
+    )?;
+    transaction.execute(
+        "INSERT OR IGNORE INTO label_examples (label_id, asset_id, shows, added_ms) \
+         SELECT label_id, ?1, shows, added_ms FROM label_examples WHERE asset_id = ?2",
         params![k, o],
     )?;
     transaction.execute(

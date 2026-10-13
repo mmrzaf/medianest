@@ -5,6 +5,7 @@
 //!
 //! ```text
 //! beach tag:family -tag:work is:fav rating>=4 date:2023-07 place:"New York"
+//! from:camera -from:chats is:trip is:dayout moment:12 trip:3 label:dog
 //! ```
 //!
 //! Bare years (`2023`) and month names (`july`, `july 2023`) are understood as
@@ -16,7 +17,7 @@ use std::fmt;
 use chrono::{Datelike, Months, NaiveDate};
 use serde::{Deserialize, Serialize};
 
-use crate::{Format, MediaKind};
+use crate::{AssetSource, Format, MediaKind, MomentId, TripId};
 
 /// A parsed query. All terms must match.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -61,6 +62,18 @@ pub enum Filter {
     Hidden,
     /// At least one file is missing or changed.
     Problem,
+    /// Whose photo it is: a camera's, a chat's, a screenshot and so on.
+    Source(AssetSource),
+    /// Part of a trip.
+    Trip,
+    /// Part of a day out.
+    DayOut,
+    /// In this moment.
+    InMoment(MomentId),
+    /// In one of this trip's moments.
+    InTrip(TripId),
+    /// Recognized as showing this label.
+    Label(String),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -406,6 +419,12 @@ impl fmt::Display for Term {
             Filter::Screenshot => f.write_str("is:screenshot"),
             Filter::Hidden => f.write_str("is:hidden"),
             Filter::Problem => f.write_str("is:problem"),
+            Filter::Source(source) => write!(f, "from:{}", source.key()),
+            Filter::Trip => f.write_str("is:trip"),
+            Filter::DayOut => f.write_str("is:dayout"),
+            Filter::InMoment(id) => write!(f, "moment:{id}"),
+            Filter::InTrip(id) => write!(f, "trip:{id}"),
+            Filter::Label(value) => write!(f, "label:{}", quote_if_needed(value)),
         }
     }
 }
@@ -443,6 +462,12 @@ impl Term {
             Filter::Screenshot => "Screenshots".to_owned(),
             Filter::Hidden => "Hidden".to_owned(),
             Filter::Problem => "Has problems".to_owned(),
+            Filter::Source(source) => format!("From: {}", source.label()),
+            Filter::Trip => "Trips".to_owned(),
+            Filter::DayOut => "Day outs".to_owned(),
+            Filter::InMoment(_) => "Moment".to_owned(),
+            Filter::InTrip(_) => "Trip".to_owned(),
+            Filter::Label(value) => format!("Label: {value}"),
         };
         if self.negated {
             format!("Not {base}")
@@ -604,6 +629,7 @@ fn token_to_term(token: &Token, today: NaiveDate) -> Option<Term> {
     }
     let filter = match key {
         "tag" | "tags" | "#" => Filter::Tag(value.to_owned()),
+        "label" | "labels" => Filter::Label(value.to_owned()),
         "album" => Filter::Album(value.to_owned()),
         "in" | "folder" | "path" => Filter::Folder(value.to_owned()),
         "camera" | "device" => Filter::Camera(value.to_owned()),
@@ -635,7 +661,21 @@ fn token_to_term(token: &Token, today: NaiveDate) -> Option<Term> {
             "screenshot" | "screenshots" => Filter::Screenshot,
             "hidden" => Filter::Hidden,
             "problem" | "problems" | "missing" | "broken" => Filter::Problem,
+            "trip" | "trips" => Filter::Trip,
+            "dayout" | "dayouts" | "day-out" | "day-outs" => Filter::DayOut,
             _ => return as_text(),
+        },
+        "from" | "source" => match AssetSource::from_key(&lower) {
+            Some(source) => Filter::Source(source),
+            None => return as_text(),
+        },
+        "moment" => match lower.parse() {
+            Ok(id) => Filter::InMoment(MomentId(id)),
+            Err(_) => return as_text(),
+        },
+        "trip" => match lower.parse() {
+            Ok(id) => Filter::InTrip(TripId(id)),
+            Err(_) => return as_text(),
         },
         "has" => match lower.as_str() {
             "location" | "gps" | "place" | "geo" => Filter::HasLocation,
@@ -746,6 +786,9 @@ mod tests {
             "is:video -is:live has:location -has:tags in:Pictures/Trips camera:Pixel",
             "month:july date:unknown date:uncertain is:raw format:heic is:hidden is:problem",
             "\"2023\" \"tag:literal\" album:\"Summer 2024\"",
+            "from:camera -from:chats from:screenshot from:download from:scan from:unknown",
+            "is:trip -is:dayout moment:12 -trip:3 from:camera 2024 place:Rome",
+            "label:dog -label:\"night sky\" tag:dog",
         ];
         for sample in samples {
             let first = parse(sample);
@@ -760,12 +803,63 @@ mod tests {
     }
 
     #[test]
+    fn understands_sources_moments_and_trips() {
+        assert_eq!(
+            filters("from:camera -from:Chats from:screenshots is:trip is:dayout moment:12 trip:3"),
+            vec![
+                (false, Filter::Source(AssetSource::Camera)),
+                (true, Filter::Source(AssetSource::Chats)),
+                (false, Filter::Source(AssetSource::Screenshot)),
+                (false, Filter::Trip),
+                (false, Filter::DayOut),
+                (false, Filter::InMoment(MomentId(12))),
+                (false, Filter::InTrip(TripId(3))),
+            ]
+        );
+        for source in AssetSource::ALL {
+            assert_eq!(
+                filters(&format!("from:{}", source.key())),
+                vec![(false, Filter::Source(*source))]
+            );
+        }
+        assert_eq!(
+            filters("from:phone"),
+            vec![(false, Filter::Text("from:phone".into()))]
+        );
+        assert_eq!(
+            filters("label:Dog -label:\"night sky\""),
+            vec![
+                (false, Filter::Label("Dog".into())),
+                (true, Filter::Label("night sky".into())),
+            ]
+        );
+        assert_eq!(
+            filters("moment:latest"),
+            vec![(false, Filter::Text("moment:latest".into()))]
+        );
+        assert_eq!(
+            filters("is:trip 2024 tag:family"),
+            vec![
+                (false, Filter::Trip),
+                (false, Filter::Date(DateRange::year(2024).expect("year"))),
+                (false, Filter::Tag("family".into())),
+            ]
+        );
+    }
+
+    #[test]
     fn labels_are_human_readable() {
         let query = parse("-tag:work date:2021-07 rating:5+ is:video");
         let labels: Vec<String> = query.terms.iter().map(Term::label).collect();
         assert_eq!(
             labels,
             vec!["Not Tag: work", "July 2021", "5+ stars", "Videos"]
+        );
+        let query = parse("-from:chats is:trip is:dayout label:dog");
+        let labels: Vec<String> = query.terms.iter().map(Term::label).collect();
+        assert_eq!(
+            labels,
+            vec!["Not From: Chats", "Trips", "Day outs", "Label: dog"]
         );
     }
 

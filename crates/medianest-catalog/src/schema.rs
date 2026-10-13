@@ -8,7 +8,7 @@ use crate::{CatalogError, Result};
 pub const APPLICATION_ID: i32 = 0x4D4E_5354;
 
 /// Ordered migrations. Index `n` upgrades `user_version` from `n` to `n + 1`.
-const MIGRATIONS: &[&str] = &[V1];
+const MIGRATIONS: &[&str] = &[V1, V2];
 
 /// Current schema version written by this build.
 #[must_use]
@@ -233,8 +233,137 @@ CREATE VIRTUAL TABLE assets_fts USING fts5 (
 );
 "#;
 
+/// Sources, moments, trips and labels.
+///
+/// Every asset gets a `source` (an [`medianest_core::AssetSource`] code) and
+/// the moment it belongs to. Moments and trips store structured fields only;
+/// titles are made from them when shown. `month_day` is `month * 100 + day`
+/// of `start_local`, for finding what happened on a day in earlier years.
+///
+/// Inserting, re-dating, hiding, trashing or deleting an asset records its
+/// old and new capture times in `moments_pending`, so the moments around
+/// them can be brought up to date without rereading the whole library.
+///
+/// Labels are things MediaNest recognizes in pictures, each described by
+/// phrases (one per line). `label_examples` holds the user's corrections:
+/// pictures that show a label or do not. `asset_labels` holds the labels
+/// each picture was found to have, with their probability.
+const V2: &str = r#"
+CREATE TABLE trips (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    start_local   INTEGER NOT NULL,
+    end_local     INTEGER NOT NULL CHECK (end_local >= start_local),
+    month_day     INTEGER NOT NULL,
+    cover_id      INTEGER REFERENCES assets (id) ON DELETE SET NULL,
+    item_count    INTEGER NOT NULL CHECK (item_count >= 0),
+    place_city    TEXT,
+    place_region  TEXT,
+    place_country TEXT,
+    place_cc      TEXT,
+    distance_km   REAL,
+    user_title    TEXT,
+    updated_ms    INTEGER NOT NULL
+) STRICT;
+
+CREATE INDEX trips_start ON trips (start_local DESC);
+CREATE INDEX trips_month_day ON trips (month_day, start_local);
+
+CREATE TABLE moments (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    start_local   INTEGER NOT NULL,
+    end_local     INTEGER NOT NULL CHECK (end_local >= start_local),
+    month_day     INTEGER NOT NULL,
+    kind          INTEGER NOT NULL,
+    trip_id       INTEGER REFERENCES trips (id) ON DELETE SET NULL,
+    cover_id      INTEGER REFERENCES assets (id) ON DELETE SET NULL,
+    item_count    INTEGER NOT NULL CHECK (item_count >= 0),
+    place_city    TEXT,
+    place_region  TEXT,
+    place_country TEXT,
+    place_cc      TEXT,
+    distance_km   REAL,
+    user_title    TEXT,
+    updated_ms    INTEGER NOT NULL
+) STRICT;
+
+CREATE INDEX moments_start ON moments (start_local DESC);
+CREATE INDEX moments_month_day ON moments (month_day, start_local);
+CREATE INDEX moments_trip ON moments (trip_id) WHERE trip_id IS NOT NULL;
+CREATE INDEX moments_kind ON moments (kind, start_local);
+
+ALTER TABLE assets ADD COLUMN source INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE assets ADD COLUMN moment_id INTEGER REFERENCES moments (id) ON DELETE SET NULL;
+
+CREATE INDEX assets_moment ON assets (moment_id) WHERE moment_id IS NOT NULL;
+
+CREATE TABLE moments_pending (
+    id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    local_ms INTEGER NOT NULL
+) STRICT;
+
+CREATE TRIGGER assets_moments_insert AFTER INSERT ON assets
+WHEN NEW.taken_local IS NOT NULL
+BEGIN
+    INSERT INTO moments_pending (local_ms) VALUES (NEW.taken_local);
+END;
+
+CREATE TRIGGER assets_moments_update
+AFTER UPDATE OF taken_local, taken_confidence, source, hidden, trashed_ms, live_component ON assets
+WHEN OLD.taken_local IS NOT NEW.taken_local
+    OR OLD.taken_confidence IS NOT NEW.taken_confidence
+    OR OLD.source IS NOT NEW.source
+    OR OLD.hidden IS NOT NEW.hidden
+    OR OLD.trashed_ms IS NOT NEW.trashed_ms
+    OR OLD.live_component IS NOT NEW.live_component
+BEGIN
+    INSERT INTO moments_pending (local_ms) SELECT OLD.taken_local WHERE OLD.taken_local IS NOT NULL;
+    INSERT INTO moments_pending (local_ms) SELECT NEW.taken_local
+        WHERE NEW.taken_local IS NOT NULL AND NEW.taken_local IS NOT OLD.taken_local;
+END;
+
+CREATE TRIGGER assets_moments_delete AFTER DELETE ON assets
+WHEN OLD.taken_local IS NOT NULL
+BEGIN
+    INSERT INTO moments_pending (local_ms) VALUES (OLD.taken_local);
+END;
+
+CREATE TABLE labels (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    name       TEXT NOT NULL,
+    norm       TEXT NOT NULL UNIQUE,
+    phrases    TEXT NOT NULL,
+    created_ms INTEGER NOT NULL,
+    updated_ms INTEGER NOT NULL
+) STRICT;
+
+CREATE TABLE label_examples (
+    label_id INTEGER NOT NULL REFERENCES labels (id) ON DELETE CASCADE,
+    asset_id INTEGER NOT NULL REFERENCES assets (id) ON DELETE CASCADE,
+    shows    INTEGER NOT NULL CHECK (shows IN (0, 1)),
+    added_ms INTEGER NOT NULL,
+    PRIMARY KEY (label_id, asset_id)
+) STRICT, WITHOUT ROWID;
+
+CREATE INDEX label_examples_asset ON label_examples (asset_id);
+
+CREATE TABLE asset_labels (
+    asset_id INTEGER NOT NULL REFERENCES assets (id) ON DELETE CASCADE,
+    label_id INTEGER NOT NULL REFERENCES labels (id) ON DELETE CASCADE,
+    score    REAL NOT NULL,
+    PRIMARY KEY (asset_id, label_id)
+) STRICT, WITHOUT ROWID;
+
+CREATE INDEX asset_labels_label ON asset_labels (label_id, asset_id);
+"#;
+
 /// Applies pending migrations. Fails for catalogs written by a newer build.
 pub fn migrate(connection: &mut Connection) -> Result<()> {
+    migrate_to(connection, latest_version())
+}
+
+/// Applies migrations up to schema `target`, which may be older than the
+/// latest, for example to write a catalog as an earlier version did.
+pub fn migrate_to(connection: &mut Connection, target: i32) -> Result<()> {
     let application_id: i32 =
         connection.query_row("PRAGMA application_id", [], |row| row.get(0))?;
     let version: i32 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
@@ -259,6 +388,7 @@ pub fn migrate(connection: &mut Connection) -> Result<()> {
     for (index, sql) in MIGRATIONS
         .iter()
         .enumerate()
+        .take(usize::try_from(target).unwrap_or(0))
         .skip(usize::try_from(version).unwrap_or(0))
     {
         let target = i32::try_from(index + 1).unwrap_or(i32::MAX);
@@ -275,4 +405,118 @@ pub fn migrate(connection: &mut Connection) -> Result<()> {
 /// Reads the schema version without changing anything.
 pub fn version(connection: &Connection) -> Result<i32> {
     Ok(connection.query_row("PRAGMA user_version", params![], |row| row.get(0))?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A catalog as version 1.0.0 wrote it, with one source and two assets.
+    fn version_one() -> Connection {
+        let mut connection = Connection::open_in_memory().expect("open");
+        connection
+            .pragma_update(None, "foreign_keys", true)
+            .expect("foreign keys");
+        let transaction = connection.transaction().expect("transaction");
+        transaction.execute_batch(V1).expect("v1");
+        transaction
+            .pragma_update(None, "application_id", APPLICATION_ID)
+            .expect("application id");
+        transaction
+            .pragma_update(None, "user_version", 1)
+            .expect("version");
+        transaction
+            .execute_batch(
+                "INSERT INTO sources (kind, path, name, added_ms) VALUES (1, x'2f6d', 'Library', 1);
+                 INSERT INTO assets (uuid, kind, format, name, size, taken_local, taken_confidence, added_ms, updated_ms)
+                 VALUES (zeroblob(16), 1, 'jpeg', 'IMG_1.jpg', 10, 1688205300000, 2, 1, 1),
+                        (x'01000000000000000000000000000000', 1, 'jpeg', 'IMG_2.jpg', 10, NULL, 0, 1, 1);",
+            )
+            .expect("data");
+        transaction.commit().expect("commit");
+        connection
+    }
+
+    fn count(connection: &Connection, sql: &str) -> i64 {
+        connection
+            .query_row(sql, [], |row| row.get(0))
+            .expect("count")
+    }
+
+    #[test]
+    fn version_two_keeps_existing_assets_and_gives_them_a_source() {
+        let mut connection = version_one();
+        migrate(&mut connection).expect("migrate");
+        assert_eq!(version(&connection).expect("version"), latest_version());
+        assert_eq!(count(&connection, "SELECT count(*) FROM assets"), 2);
+        assert_eq!(
+            count(
+                &connection,
+                "SELECT count(*) FROM assets WHERE source = 0 AND moment_id IS NULL"
+            ),
+            2
+        );
+        assert_eq!(count(&connection, "SELECT count(*) FROM moments"), 0);
+        assert_eq!(count(&connection, "SELECT count(*) FROM trips"), 0);
+        assert_eq!(
+            count(&connection, "SELECT count(*) FROM moments_pending"),
+            0
+        );
+        // Migrating again changes nothing.
+        migrate(&mut connection).expect("migrate again");
+        assert_eq!(version(&connection).expect("version"), latest_version());
+    }
+
+    #[test]
+    fn changes_that_move_moments_are_recorded() {
+        let mut connection = version_one();
+        migrate(&mut connection).expect("migrate");
+        let pending = |connection: &Connection| -> Vec<i64> {
+            let mut statement = connection
+                .prepare("SELECT local_ms FROM moments_pending ORDER BY id")
+                .expect("prepare");
+            statement
+                .query_map([], |row| row.get(0))
+                .expect("query")
+                .collect::<rusqlite::Result<_>>()
+                .expect("rows")
+        };
+        // Favorites and ratings do not change moments.
+        connection
+            .execute(
+                "UPDATE assets SET favorite = 1, rating = 4 WHERE id = 1",
+                [],
+            )
+            .expect("favorite");
+        assert!(pending(&connection).is_empty());
+        // Re-dating records both the old and the new time.
+        connection
+            .execute(
+                "UPDATE assets SET taken_local = 1688291700000 WHERE id = 1",
+                [],
+            )
+            .expect("re-date");
+        assert_eq!(
+            pending(&connection),
+            vec![1_688_205_300_000, 1_688_291_700_000]
+        );
+        connection
+            .execute("DELETE FROM moments_pending", [])
+            .expect("clear");
+        connection
+            .execute("UPDATE assets SET hidden = 1 WHERE id = 1", [])
+            .expect("hide");
+        connection
+            .execute("UPDATE assets SET source = 2 WHERE id = 1", [])
+            .expect("source");
+        connection
+            .execute("DELETE FROM assets WHERE id = 1", [])
+            .expect("delete");
+        assert_eq!(pending(&connection), vec![1_688_291_700_000; 3]);
+        // Assets without a date are never pending.
+        connection
+            .execute("UPDATE assets SET hidden = 1 WHERE id = 2", [])
+            .expect("hide undated");
+        assert_eq!(pending(&connection).len(), 3);
+    }
 }

@@ -62,6 +62,18 @@ row_id!(
     /// A background job recorded in the job history.
     JobId
 );
+row_id!(
+    /// A run of photos taken close together in time and place.
+    MomentId
+);
+row_id!(
+    /// Consecutive moments spent far from home.
+    TripId
+);
+row_id!(
+    /// Something MediaNest recognizes in photos, such as a dog or a beach.
+    LabelId
+);
 
 macro_rules! uuid_id {
     ($(#[$meta:meta])* $name:ident) => {
