@@ -2927,6 +2927,32 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
+        "url": "https://static.crates.io/crates/soup3/soup3-0.8.0.crate",
+        "sha256": "d44d8fc55afd18491c0cce8a5c66e48f6d4b2db8a68c90a0e3c1b50665eaac74",
+        "dest": "cargo/vendor/soup3-0.8.0"
+    },
+    {
+        "type": "inline",
+        "contents": "{\"package\": \"d44d8fc55afd18491c0cce8a5c66e48f6d4b2db8a68c90a0e3c1b50665eaac74\", \"files\": {}}",
+        "dest": "cargo/vendor/soup3-0.8.0",
+        "dest-filename": ".cargo-checksum.json"
+    },
+    {
+        "type": "archive",
+        "archive-type": "tar-gzip",
+        "url": "https://static.crates.io/crates/soup3-sys/soup3-sys-0.8.0.crate",
+        "sha256": "5e018383cf56cc1e2f5f9a5b7b6c46531767aa58be8788dc5b3a338380a920f7",
+        "dest": "cargo/vendor/soup3-sys-0.8.0"
+    },
+    {
+        "type": "inline",
+        "contents": "{\"package\": \"5e018383cf56cc1e2f5f9a5b7b6c46531767aa58be8788dc5b3a338380a920f7\", \"files\": {}}",
+        "dest": "cargo/vendor/soup3-sys-0.8.0",
+        "dest-filename": ".cargo-checksum.json"
+    },
+    {
+        "type": "archive",
+        "archive-type": "tar-gzip",
         "url": "https://static.crates.io/crates/stable_deref_trait/stable_deref_trait-1.2.1.crate",
         "sha256": "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596",
         "dest": "cargo/vendor/stable_deref_trait-1.2.1"

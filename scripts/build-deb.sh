@@ -37,7 +37,7 @@ Homepage: https://github.com/mmrzaf/medianest
 Description: photo and video library for GNOME
  MediaNest copies photos and videos from cameras, phones and folders into
  one library, sorted by date, and verifies every copy before anything else
- happens. Albums, tags, search, places, a review inbox, regular integrity
+ happens. Tags, search, places, a review inbox, regular integrity
  checks and catalog backups.
 CONTROL
 
