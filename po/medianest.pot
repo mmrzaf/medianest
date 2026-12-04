@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: medianest 1.0.0\n"
 "Report-Msgid-Bugs-To: https://github.com/mmrzaf/medianest/issues\n"
-"POT-Creation-Date: 2026-10-13 12:30+0330\n"
+"POT-Creation-Date: 2026-12-04 01:16+0100\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -32,7 +32,7 @@ msgid "Keep your photos and videos safe and organised"
 msgstr ""
 
 #: data/io.github.mmrzaf.MediaNest.desktop:10
-msgid "photo;picture;image;video;library;album;gallery;import;camera;"
+msgid "photo;picture;image;video;library;tag;gallery;import;camera;"
 msgstr ""
 
 #: crates/medianest-app/src/actions.rs:27
@@ -99,16 +99,16 @@ msgstr ""
 #: crates/medianest-app/src/dialogs/date.rs:135
 #: crates/medianest-app/src/dialogs/export.rs:53
 #: crates/medianest-app/src/dialogs/new_library.rs:50
-#: crates/medianest-app/src/pages/albums.rs:533
+#: crates/medianest-app/src/dialogs/recognition.rs:68
 #: crates/medianest-app/src/pages/folders.rs:259
-#: crates/medianest-app/src/pages/tags.rs:192
-#: crates/medianest-app/src/pages/tags.rs:234
-#: crates/medianest-app/src/pages/timeline.rs:269
+#: crates/medianest-app/src/pages/tags.rs:465
+#: crates/medianest-app/src/pages/tags.rs:517
+#: crates/medianest-app/src/pages/timeline.rs:288
 msgid "_Cancel"
 msgstr ""
 
 #: crates/medianest-app/src/actions.rs:147
-#: crates/medianest-app/src/pages/timeline.rs:822
+#: crates/medianest-app/src/pages/timeline.rs:772
 msgid "_Remove From Library"
 msgstr ""
 
@@ -178,71 +178,130 @@ msgid "Could not remove"
 msgstr ""
 
 #: crates/medianest-app/src/actions.rs:250
-msgid "{} added to “{}”"
+#: crates/medianest-app/src/dialogs/tags.rs:175
+msgid "Could not remove the tag"
 msgstr ""
 
-#: crates/medianest-app/src/actions.rs:255
-msgid "Could not add to the album"
-msgstr ""
-
-#: crates/medianest-app/src/actions.rs:268
-msgid "Could not remove from the album"
-msgstr ""
-
-#: crates/medianest-app/src/actions.rs:275
-msgid "{} item removed from the album"
-msgid_plural "{} items removed from the album"
+#: crates/medianest-app/src/actions.rs:256
+msgid "Tag removed from {} item"
+msgid_plural "Tag removed from {} items"
 msgstr[0] ""
 msgstr[1] ""
 
-#: crates/medianest-app/src/actions.rs:299
-msgid "Album cover changed"
-msgstr ""
-
-#: crates/medianest-app/src/actions.rs:300
-msgid "Could not change the cover"
-msgstr ""
-
-#: crates/medianest-app/src/actions.rs:312
-#: crates/medianest-app/src/actions.rs:323
+#: crates/medianest-app/src/actions.rs:279
+#: crates/medianest-app/src/actions.rs:290
 msgid "Could not show the file"
 msgstr ""
 
-#: crates/medianest-app/src/actions.rs:336
-#: crates/medianest-app/src/actions.rs:344
+#: crates/medianest-app/src/actions.rs:303
+#: crates/medianest-app/src/actions.rs:311
 msgid "Could not open the file"
 msgstr ""
 
-#: crates/medianest-app/src/actions.rs:365
+#: crates/medianest-app/src/actions.rs:332
 msgid "The files are not available"
 msgstr ""
 
-#: crates/medianest-app/src/actions.rs:384
+#: crates/medianest-app/src/actions.rs:351
 msgid "{} file copied"
 msgid_plural "{} files copied"
 msgstr[0] ""
 msgstr[1] ""
 
-#: crates/medianest-app/src/application.rs:158
+#: crates/medianest-app/src/application.rs:161
 msgid ""
 "A calm home for your photos and videos. MediaNest keeps your originals "
 "safe,                  organises them by date, and never changes a file "
 "without a verified copy."
 msgstr ""
 
-#: crates/medianest-app/src/application.rs:164
+#: crates/medianest-app/src/application.rs:167
 msgid "Place names"
 msgstr ""
 
-#: crates/medianest-app/src/application.rs:168
+#: crates/medianest-app/src/application.rs:171
 #: crates/medianest-app/src/dialogs/preferences.rs:63
 msgid "Maps"
 msgstr ""
 
-#: crates/medianest-app/src/application.rs:176
+#: crates/medianest-app/src/application.rs:179
 msgid ""
 "Offline place names are derived from GeoNames data, licensed under "
 "the                  Creative Commons Attribution 4.0 License."
+msgstr ""
+
+#: crates/medianest-app/src/chrome.rs:23
+#: crates/medianest-app/src/dialogs/preferences.rs:100
+#: crates/medianest-app/src/library_view.rs:382
+#: crates/medianest-app/src/pages/folders.rs:65
+msgid "Library"
+msgstr ""
+
+#: crates/medianest-app/src/chrome.rs:25
+#: crates/medianest-app/src/pages/river.rs:229
+#: crates/medianest-app/src/pages/timeline.rs:222
+msgid "_Import…"
+msgstr ""
+
+#: crates/medianest-app/src/chrome.rs:26
+msgid "_Add Folder…"
+msgstr ""
+
+#: crates/medianest-app/src/chrome.rs:29
+msgid "_New Library…"
+msgstr ""
+
+#: crates/medianest-app/src/chrome.rs:30
+msgid "_Open Library…"
+msgstr ""
+
+#: crates/medianest-app/src/chrome.rs:31
+msgid "_Close Library"
+msgstr ""
+
+#: crates/medianest-app/src/chrome.rs:34
+#: crates/medianest-app/src/pages/river.rs:235
+msgid "_Preferences"
+msgstr ""
+
+#: crates/medianest-app/src/chrome.rs:35 crates/medianest-app/src/welcome.rs:34
+msgid "_Keyboard Shortcuts"
+msgstr ""
+
+#: crates/medianest-app/src/chrome.rs:36 crates/medianest-app/src/welcome.rs:35
+msgid "_About MediaNest"
+msgstr ""
+
+#: crates/medianest-app/src/chrome.rs:54
+msgid "Import Photos and Videos"
+msgstr ""
+
+#: crates/medianest-app/src/chrome.rs:61 crates/medianest-app/src/welcome.rs:41
+msgid "Main Menu"
+msgstr ""
+
+#: crates/medianest-app/src/chrome.rs:78
+msgid "Back"
+msgstr ""
+
+#: crates/medianest-app/src/chrome.rs:92
+msgid "_Tags"
+msgstr ""
+
+#: crates/medianest-app/src/chrome.rs:94
+msgid "_Folders"
+msgstr ""
+
+#: crates/medianest-app/src/chrome.rs:96
+msgid "_Review"
+msgstr ""
+
+#: crates/medianest-app/src/chrome.rs:100
+msgid "T_rash"
+msgstr ""
+
+#: crates/medianest-app/src/chrome.rs:104
+msgid "Library _Health"
 msgstr ""
 
 #: crates/medianest-app/src/context.rs:83
@@ -251,35 +310,6 @@ msgstr ""
 
 #: crates/medianest-app/src/context.rs:111
 msgid "_Undo"
-msgstr ""
-
-#: crates/medianest-app/src/dialogs/albums.rs:17
-#: crates/medianest-app/src/pages/albums.rs:41
-#: crates/medianest-app/src/pages/albums.rs:504
-msgid "New Album"
-msgstr ""
-
-#: crates/medianest-app/src/dialogs/albums.rs:28
-msgid "Find an album"
-msgstr ""
-
-#: crates/medianest-app/src/dialogs/albums.rs:30
-#: crates/medianest-app/src/dialogs/shortcuts.rs:56
-#: crates/medianest-app/src/library_view.rs:80
-#: crates/medianest-app/src/pages/albums.rs:88
-#: crates/medianest-app/src/viewer/info.rs:126
-msgid "Albums"
-msgstr ""
-
-#: crates/medianest-app/src/dialogs/albums.rs:46
-msgid "Add {} Item to Album"
-msgid_plural "Add {} Items to Album"
-msgstr[0] ""
-msgstr[1] ""
-
-#: crates/medianest-app/src/dialogs/albums.rs:72
-#: crates/medianest-app/src/pages/albums.rs:147
-msgid "Could not create the album"
 msgstr ""
 
 #: crates/medianest-app/src/dialogs/date.rs:59
@@ -442,7 +472,7 @@ msgid "Import Files"
 msgstr ""
 
 #: crates/medianest-app/src/dialogs/import.rs:213
-#: crates/medianest-app/src/pages/health.rs:137
+#: crates/medianest-app/src/pages/health.rs:135
 msgid "Photos and Videos"
 msgstr ""
 
@@ -609,7 +639,7 @@ msgid "Ready to Import"
 msgstr ""
 
 #: crates/medianest-app/src/dialogs/import.rs:663
-#: crates/medianest-app/src/pages/folders.rs:36
+#: crates/medianest-app/src/pages/folders.rs:37
 msgid "Could not add the folder"
 msgstr ""
 
@@ -617,162 +647,15 @@ msgstr ""
 msgid "Import started. You can keep working while it runs."
 msgstr ""
 
-#: crates/medianest-app/src/dialogs/labels.rs:19
-#: crates/medianest-app/src/dialogs/labels.rs:37
-#: crates/medianest-app/src/dialogs/labels.rs:260
-#: crates/medianest-app/src/viewer/info.rs:119
-msgid "Labels"
-msgstr ""
-
-#: crates/medianest-app/src/dialogs/labels.rs:21
-msgid ""
-"A recognition model on this computer finds what photos show. Nothing is sent "
-"anywhere."
-msgstr ""
-
-#: crates/medianest-app/src/dialogs/labels.rs:25
-msgid "Recognition Model"
-msgstr ""
-
-#: crates/medianest-app/src/dialogs/labels.rs:28
-msgid "_Choose Folder…"
-msgstr ""
-
-#: crates/medianest-app/src/dialogs/labels.rs:32
-msgid "A folder with config.json, model.safetensors and spiece.model"
-msgstr ""
-
-#: crates/medianest-app/src/dialogs/labels.rs:60
-msgid "{} label"
-msgid_plural "{} labels"
-msgstr[0] ""
-msgstr[1] ""
-
-#: crates/medianest-app/src/dialogs/labels.rs:73
-msgid "Choose the Model Folder"
-msgstr ""
-
-#: crates/medianest-app/src/dialogs/labels.rs:104
-msgid "{} · looked at {} of {} photos"
-msgstr ""
-
-#: crates/medianest-app/src/dialogs/labels.rs:111
-msgid "None. Download google/siglip-base-patch16-224 and choose its folder."
-msgstr ""
-
-#: crates/medianest-app/src/dialogs/labels.rs:123
-msgid "Checking the model…"
-msgstr ""
-
-#: crates/medianest-app/src/dialogs/labels.rs:132
-msgid "Installed {}"
-msgstr ""
-
-#: crates/medianest-app/src/dialogs/labels.rs:133
-msgid "Could not install the model"
-msgstr ""
-
-#: crates/medianest-app/src/dialogs/labels.rs:161
-msgid "No labels yet"
-msgstr ""
-
-#: crates/medianest-app/src/dialogs/labels.rs:194
-msgid "Could not add the label"
-msgstr ""
-
-#: crates/medianest-app/src/dialogs/labels.rs:208
-msgid "Every suggested label is here already"
-msgstr ""
-
-#: crates/medianest-app/src/dialogs/labels.rs:211
-msgid "Added {} label"
-msgid_plural "Added {} labels"
-msgstr[0] ""
-msgstr[1] ""
-
-#: crates/medianest-app/src/dialogs/labels.rs:213
-msgid "Could not add the labels"
-msgstr ""
-
-#: crates/medianest-app/src/dialogs/labels.rs:233
-msgid "New Label"
-msgstr ""
-
-#: crates/medianest-app/src/dialogs/labels.rs:237
-msgid "Add Suggested Labels"
-msgstr ""
-
-#: crates/medianest-app/src/dialogs/labels.rs:242
-msgid "Mark photos in their information to teach a label what it looks like."
-msgstr ""
-
-#: crates/medianest-app/src/dialogs/labels.rs:285
-#: crates/medianest-app/src/util.rs:136 crates/medianest-app/src/util.rs:141
-msgid "{} photo"
-msgid_plural "{} photos"
-msgstr[0] ""
-msgstr[1] ""
-
-#: crates/medianest-app/src/dialogs/labels.rs:287
-msgid "{} marked"
-msgid_plural "{} marked"
-msgstr[0] ""
-msgstr[1] ""
-
-#: crates/medianest-app/src/dialogs/labels.rs:295
 #: crates/medianest-app/src/dialogs/new_library.rs:17
-#: crates/medianest-app/src/pages/albums.rs:516
 #: crates/medianest-app/src/pages/folders.rs:252
-#: crates/medianest-app/src/pages/tags.rs:185
-#: crates/medianest-app/src/viewer/info.rs:317
+#: crates/medianest-app/src/pages/tags.rs:413
+#: crates/medianest-app/src/viewer/info.rs:271
 msgid "Name"
 msgstr ""
 
-#: crates/medianest-app/src/dialogs/labels.rs:311
-msgid "Phrases"
-msgstr ""
-
-#: crates/medianest-app/src/dialogs/labels.rs:313
-msgid ""
-"One per line, such as “a photo of a red car”. A photo has the label when "
-"it              looks like what these describe."
-msgstr ""
-
-#: crates/medianest-app/src/dialogs/labels.rs:320
-msgid "_Delete Label"
-msgstr ""
-
-#: crates/medianest-app/src/dialogs/labels.rs:333
-#: crates/medianest-app/src/pages/albums.rs:534
-msgid "_Save"
-msgstr ""
-
-#: crates/medianest-app/src/dialogs/labels.rs:370
-#: crates/medianest-app/src/viewer/info.rs:630
-msgid "Could not change the label"
-msgstr ""
-
-#: crates/medianest-app/src/dialogs/labels.rs:379
-#: crates/medianest-app/src/pages/albums.rs:449
-msgid "Delete “{}”?"
-msgstr ""
-
-#: crates/medianest-app/src/dialogs/labels.rs:380
-msgid "Photos stay. Marks made for this label are forgotten."
-msgstr ""
-
-#: crates/medianest-app/src/dialogs/labels.rs:381
-#: crates/medianest-app/src/pages/albums.rs:451
-#: crates/medianest-app/src/pages/tags.rs:262
-msgid "_Delete"
-msgstr ""
-
-#: crates/medianest-app/src/dialogs/labels.rs:391
-msgid "Could not delete the label"
-msgstr ""
-
 #: crates/medianest-app/src/dialogs/new_library.rs:21
-#: crates/medianest-app/src/viewer/info.rs:88
+#: crates/medianest-app/src/viewer/info.rs:84
 msgid "Location"
 msgstr ""
 
@@ -784,7 +667,6 @@ msgid ""
 msgstr ""
 
 #: crates/medianest-app/src/dialogs/new_library.rs:45
-#: crates/medianest-app/src/pages/albums.rs:534
 msgid "_Create"
 msgstr ""
 
@@ -826,10 +708,8 @@ msgid "Skip the welcome screen on start"
 msgstr ""
 
 #: crates/medianest-app/src/dialogs/preferences.rs:46
-#: crates/medianest-app/src/dialogs/shortcuts.rs:55
-#: crates/medianest-app/src/dialogs/shortcuts.rs:62
+#: crates/medianest-app/src/dialogs/shortcuts.rs:61
 #: crates/medianest-app/src/grid/imp.rs:161
-#: crates/medianest-app/src/library_view.rs:75
 msgid "Photos"
 msgstr ""
 
@@ -868,12 +748,6 @@ msgstr ""
 msgid "Applies the next time the library is opened"
 msgstr ""
 
-#: crates/medianest-app/src/dialogs/preferences.rs:100
-#: crates/medianest-app/src/library_view.rs:707
-#: crates/medianest-app/src/pages/folders.rs:65
-msgid "Library"
-msgstr ""
-
 #: crates/medianest-app/src/dialogs/preferences.rs:105
 #: crates/medianest-app/src/pages/folders.rs:69
 msgid "Linked Folders"
@@ -896,8 +770,6 @@ msgid "Find duplicates and prepare files for verification"
 msgstr ""
 
 #: crates/medianest-app/src/dialogs/preferences.rs:122
-#: crates/medianest-app/src/library_view.rs:76
-#: crates/medianest-app/src/pages/moments.rs:119
 msgid "Moments"
 msgstr ""
 
@@ -977,8 +849,95 @@ msgstr ""
 msgid "Could not rebuild thumbnails"
 msgstr ""
 
+#: crates/medianest-app/src/dialogs/recognition.rs:35
+msgid "Tag Your Photos Automatically?"
+msgstr ""
+
+#: crates/medianest-app/src/dialogs/recognition.rs:37
+msgid ""
+"MediaNest can tag every photo by what it shows, such as dog, beach or "
+"document, so              you can find photos by typing a word. This happens "
+"on this computer; no photo              leaves it.\n"
+"\n"
+"It needs a recognition model, about {} from Hugging Face. This is "
+"the              only download, and it happens once."
+msgstr ""
+
+#: crates/medianest-app/src/dialogs/recognition.rs:44
+msgid "_Not Now"
+msgstr ""
+
+#: crates/medianest-app/src/dialogs/recognition.rs:44
+msgid "_Download"
+msgstr ""
+
+#: crates/medianest-app/src/dialogs/recognition.rs:64
+msgid "Downloading the Recognition Model"
+msgstr ""
+
+#: crates/medianest-app/src/dialogs/recognition.rs:65
+msgid "Photos are tagged as soon as it is ready."
+msgstr ""
+
+#: crates/medianest-app/src/dialogs/recognition.rs:85
+msgid "Checking the model…"
+msgstr ""
+
+#: crates/medianest-app/src/dialogs/recognition.rs:100
+msgid "Recognition model ready. MediaNest is tagging your photos."
+msgstr ""
+
+#: crates/medianest-app/src/dialogs/recognition.rs:103
+msgid "Could not get the recognition model"
+msgstr ""
+
+#: crates/medianest-app/src/dialogs/recognition.rs:214
+msgid "Recognition"
+msgstr ""
+
+#: crates/medianest-app/src/dialogs/recognition.rs:216
+msgid ""
+"A recognition model on this computer tags photos by what they show. Only "
+"its              one-time download uses the internet; no photo leaves this "
+"computer."
+msgstr ""
+
+#: crates/medianest-app/src/dialogs/recognition.rs:221
+msgid "Recognition Model"
+msgstr ""
+
+#: crates/medianest-app/src/dialogs/recognition.rs:224
+msgid "_Download…"
+msgstr ""
+
+#: crates/medianest-app/src/dialogs/recognition.rs:232
+msgid "Look for Suggested Tags"
+msgstr ""
+
+#: crates/medianest-app/src/dialogs/recognition.rs:274
+msgid "MediaNest looks for every suggested tag already"
+msgstr ""
+
+#: crates/medianest-app/src/dialogs/recognition.rs:276
+msgid "MediaNest now looks for {} more tag"
+msgid_plural "MediaNest now looks for {} more tags"
+msgstr[0] ""
+msgstr[1] ""
+
+#: crates/medianest-app/src/dialogs/recognition.rs:280
+msgid "Could not add the tags"
+msgstr ""
+
+#: crates/medianest-app/src/dialogs/recognition.rs:291
+msgid "{} · looked at {} of {} photos"
+msgstr ""
+
+#: crates/medianest-app/src/dialogs/recognition.rs:298
+msgid "Not downloaded yet · about {}"
+msgstr ""
+
 #: crates/medianest-app/src/dialogs/shortcuts.rs:42
-#: crates/medianest-app/src/pages/timeline.rs:296
+#: crates/medianest-app/src/pages/timeline.rs:315
 msgid "Search"
 msgstr ""
 
@@ -991,216 +950,209 @@ msgid "Undo"
 msgstr ""
 
 #: crates/medianest-app/src/dialogs/shortcuts.rs:45
-msgid "Show or hide the sidebar"
-msgstr ""
-
-#: crates/medianest-app/src/dialogs/shortcuts.rs:46
 msgid "Preferences"
 msgstr ""
 
-#: crates/medianest-app/src/dialogs/shortcuts.rs:47
+#: crates/medianest-app/src/dialogs/shortcuts.rs:46
 msgid "Keyboard shortcuts"
 msgstr ""
 
-#: crates/medianest-app/src/dialogs/shortcuts.rs:48
+#: crates/medianest-app/src/dialogs/shortcuts.rs:47
 msgid "Close window"
 msgstr ""
 
-#: crates/medianest-app/src/dialogs/shortcuts.rs:49
+#: crates/medianest-app/src/dialogs/shortcuts.rs:48
 msgid "Quit"
 msgstr ""
 
-#: crates/medianest-app/src/dialogs/shortcuts.rs:53
+#: crates/medianest-app/src/dialogs/shortcuts.rs:52
 msgid "Navigation"
 msgstr ""
 
-#: crates/medianest-app/src/dialogs/shortcuts.rs:57
-#: crates/medianest-app/src/library_view.rs:82
-#: crates/medianest-app/src/pages/places.rs:163
+#: crates/medianest-app/src/dialogs/shortcuts.rs:54
+#: crates/medianest-app/src/library_view.rs:67
+#: crates/medianest-app/src/pages/river.rs:163
+msgid "Home"
+msgstr ""
+
+#: crates/medianest-app/src/dialogs/shortcuts.rs:55
+#: crates/medianest-app/src/library_view.rs:68
+#: crates/medianest-app/src/pages/timeline.rs:74
+msgid "Gallery"
+msgstr ""
+
+#: crates/medianest-app/src/dialogs/shortcuts.rs:56
+#: crates/medianest-app/src/library_view.rs:69
+#: crates/medianest-app/src/pages/places.rs:71
+#: crates/medianest-app/src/pages/places.rs:195
 msgid "Places"
 msgstr ""
 
-#: crates/medianest-app/src/dialogs/shortcuts.rs:58
-#: crates/medianest-app/src/library_view.rs:84
-#: crates/medianest-app/src/pages/review.rs:102
-msgid "Review"
+#: crates/medianest-app/src/dialogs/shortcuts.rs:57
+#: crates/medianest-app/src/dialogs/shortcuts.rs:71
+#: crates/medianest-app/src/library_view.rs:70
+#: crates/medianest-app/src/pages/tags.rs:52
+#: crates/medianest-app/src/pages/tags.rs:93
+#: crates/medianest-app/src/pages/timeline.rs:783
+#: crates/medianest-app/src/viewer/info.rs:100
+msgid "Tags"
 msgstr ""
 
-#: crates/medianest-app/src/dialogs/shortcuts.rs:64
+#: crates/medianest-app/src/dialogs/shortcuts.rs:63
 msgid "Open"
 msgstr ""
 
-#: crates/medianest-app/src/dialogs/shortcuts.rs:65
+#: crates/medianest-app/src/dialogs/shortcuts.rs:64
 msgid "Select or deselect"
 msgstr ""
 
-#: crates/medianest-app/src/dialogs/shortcuts.rs:66
+#: crates/medianest-app/src/dialogs/shortcuts.rs:65
 msgid "Select all"
 msgstr ""
 
-#: crates/medianest-app/src/dialogs/shortcuts.rs:67
+#: crates/medianest-app/src/dialogs/shortcuts.rs:66
 msgid "Extend the selection"
 msgstr ""
 
-#: crates/medianest-app/src/dialogs/shortcuts.rs:68
+#: crates/medianest-app/src/dialogs/shortcuts.rs:67
 msgid "Stop selecting"
 msgstr ""
 
-#: crates/medianest-app/src/dialogs/shortcuts.rs:69
+#: crates/medianest-app/src/dialogs/shortcuts.rs:68
 msgid "Larger tiles"
 msgstr ""
 
-#: crates/medianest-app/src/dialogs/shortcuts.rs:70
+#: crates/medianest-app/src/dialogs/shortcuts.rs:69
 msgid "Smaller tiles"
 msgstr ""
 
-#: crates/medianest-app/src/dialogs/shortcuts.rs:71
-#: crates/medianest-app/src/pages/timeline.rs:349
+#: crates/medianest-app/src/dialogs/shortcuts.rs:70
+#: crates/medianest-app/src/pages/timeline.rs:368
 msgid "Favorite"
 msgstr ""
 
 #: crates/medianest-app/src/dialogs/shortcuts.rs:72
-#: crates/medianest-app/src/library_view.rs:81
-#: crates/medianest-app/src/pages/tags.rs:75
-#: crates/medianest-app/src/pages/timeline.rs:838
-#: crates/medianest-app/src/viewer/info.rs:104
-msgid "Tags"
-msgstr ""
-
-#: crates/medianest-app/src/dialogs/shortcuts.rs:73
-#: crates/medianest-app/src/viewer/info.rs:72
+#: crates/medianest-app/src/viewer/info.rs:68
 msgid "Rating"
 msgstr ""
 
-#: crates/medianest-app/src/dialogs/shortcuts.rs:74
+#: crates/medianest-app/src/dialogs/shortcuts.rs:73
 msgid "Change date"
 msgstr ""
 
-#: crates/medianest-app/src/dialogs/shortcuts.rs:75
+#: crates/medianest-app/src/dialogs/shortcuts.rs:74
 msgid "Rotate clockwise"
 msgstr ""
 
-#: crates/medianest-app/src/dialogs/shortcuts.rs:76
+#: crates/medianest-app/src/dialogs/shortcuts.rs:75
 msgid "Rotate counterclockwise"
 msgstr ""
 
-#: crates/medianest-app/src/dialogs/shortcuts.rs:77
+#: crates/medianest-app/src/dialogs/shortcuts.rs:76
 msgid "Hide"
 msgstr ""
 
-#: crates/medianest-app/src/dialogs/shortcuts.rs:78
+#: crates/medianest-app/src/dialogs/shortcuts.rs:77
 msgid "Copy files"
 msgstr ""
 
-#: crates/medianest-app/src/dialogs/shortcuts.rs:79
-#: crates/medianest-app/src/pages/timeline.rs:840
+#: crates/medianest-app/src/dialogs/shortcuts.rs:78
+#: crates/medianest-app/src/pages/timeline.rs:785
 msgid "Export"
 msgstr ""
 
-#: crates/medianest-app/src/dialogs/shortcuts.rs:80
+#: crates/medianest-app/src/dialogs/shortcuts.rs:79
 msgid "Move to trash"
 msgstr ""
 
-#: crates/medianest-app/src/dialogs/shortcuts.rs:81
+#: crates/medianest-app/src/dialogs/shortcuts.rs:80
 msgid "Show information"
 msgstr ""
 
-#: crates/medianest-app/src/dialogs/shortcuts.rs:85
+#: crates/medianest-app/src/dialogs/shortcuts.rs:84
 msgid "Viewer"
 msgstr ""
 
-#: crates/medianest-app/src/dialogs/shortcuts.rs:87
-#: crates/medianest-app/src/viewer/mod.rs:139
+#: crates/medianest-app/src/dialogs/shortcuts.rs:86
+#: crates/medianest-app/src/viewer/mod.rs:132
 msgid "Previous"
 msgstr ""
 
-#: crates/medianest-app/src/dialogs/shortcuts.rs:88
-#: crates/medianest-app/src/viewer/mod.rs:140
+#: crates/medianest-app/src/dialogs/shortcuts.rs:87
+#: crates/medianest-app/src/viewer/mod.rs:133
 msgid "Next"
 msgstr ""
 
-#: crates/medianest-app/src/dialogs/shortcuts.rs:89
+#: crates/medianest-app/src/dialogs/shortcuts.rs:88
 msgid "Zoom in"
 msgstr ""
 
-#: crates/medianest-app/src/dialogs/shortcuts.rs:90
+#: crates/medianest-app/src/dialogs/shortcuts.rs:89
 msgid "Zoom out"
 msgstr ""
 
-#: crates/medianest-app/src/dialogs/shortcuts.rs:91
+#: crates/medianest-app/src/dialogs/shortcuts.rs:90
 msgid "Best fit"
 msgstr ""
 
-#: crates/medianest-app/src/dialogs/shortcuts.rs:92
+#: crates/medianest-app/src/dialogs/shortcuts.rs:91
 msgid "Original size"
 msgstr ""
 
-#: crates/medianest-app/src/dialogs/shortcuts.rs:93
-#: crates/medianest-app/src/viewer/info.rs:144
-#: crates/medianest-app/src/viewer/mod.rs:220
+#: crates/medianest-app/src/dialogs/shortcuts.rs:92
+#: crates/medianest-app/src/viewer/info.rs:116
+#: crates/medianest-app/src/viewer/mod.rs:213
 msgid "Information"
 msgstr ""
 
-#: crates/medianest-app/src/dialogs/shortcuts.rs:94
+#: crates/medianest-app/src/dialogs/shortcuts.rs:93
 msgid "Play or pause"
 msgstr ""
 
-#: crates/medianest-app/src/dialogs/shortcuts.rs:95
+#: crates/medianest-app/src/dialogs/shortcuts.rs:94
 msgid "Fullscreen"
 msgstr ""
 
-#: crates/medianest-app/src/dialogs/shortcuts.rs:96
+#: crates/medianest-app/src/dialogs/shortcuts.rs:95
 msgid "Slideshow"
 msgstr ""
 
-#: crates/medianest-app/src/dialogs/shortcuts.rs:97
+#: crates/medianest-app/src/dialogs/shortcuts.rs:96
 msgid "Back to the grid"
 msgstr ""
 
-#: crates/medianest-app/src/dialogs/shortcuts.rs:115
+#: crates/medianest-app/src/dialogs/shortcuts.rs:114
 msgid "Keyboard Shortcuts"
 msgstr ""
 
-#: crates/medianest-app/src/dialogs/tags.rs:30
+#: crates/medianest-app/src/dialogs/tags.rs:23
 msgid "Add a tag…"
 msgstr ""
 
-#: crates/medianest-app/src/dialogs/tags.rs:30
+#: crates/medianest-app/src/dialogs/tags.rs:25
 msgid "Add Tag"
 msgstr ""
 
-#: crates/medianest-app/src/dialogs/tags.rs:31
-msgid "Add a label…"
-msgstr ""
-
-#: crates/medianest-app/src/dialogs/tags.rs:31
-msgid "Add Label"
-msgstr ""
-
-#: crates/medianest-app/src/dialogs/tags.rs:163
+#: crates/medianest-app/src/dialogs/tags.rs:147
 msgid "{} ({} of {})"
 msgstr ""
 
-#: crates/medianest-app/src/dialogs/tags.rs:176
-#: crates/medianest-app/src/viewer/info.rs:445
+#: crates/medianest-app/src/dialogs/tags.rs:160
+#: crates/medianest-app/src/viewer/info.rs:468
 msgid "Remove Tag"
 msgstr ""
 
-#: crates/medianest-app/src/dialogs/tags.rs:191
-#: crates/medianest-app/src/viewer/info.rs:464
-msgid "Could not remove the tag"
-msgstr ""
-
-#: crates/medianest-app/src/dialogs/tags.rs:210
-#: crates/medianest-app/src/viewer/info.rs:246
+#: crates/medianest-app/src/dialogs/tags.rs:194
+#: crates/medianest-app/src/pages/tags.rs:154
+#: crates/medianest-app/src/viewer/info.rs:206
 msgid "Could not add the tag"
 msgstr ""
 
-#: crates/medianest-app/src/dialogs/tags.rs:229
+#: crates/medianest-app/src/dialogs/tags.rs:213
 msgid "No tags yet"
 msgstr ""
 
-#: crates/medianest-app/src/dialogs/tags.rs:256
+#: crates/medianest-app/src/dialogs/tags.rs:240
 msgid "Tags of {} Item"
 msgid_plural "Tags of {} Items"
 msgstr[0] ""
@@ -1208,7 +1160,7 @@ msgstr[1] ""
 
 #: crates/medianest-app/src/grid/imp.rs:239
 #: crates/medianest-app/src/grid/imp.rs:764
-#: crates/medianest-app/src/viewer/info.rs:293
+#: crates/medianest-app/src/viewer/info.rs:247
 msgid "Unknown date"
 msgstr ""
 
@@ -1242,238 +1194,113 @@ msgstr ""
 msgid "selected"
 msgstr ""
 
-#: crates/medianest-app/src/library_view.rs:77
-msgid "Favorites"
-msgstr ""
-
-#: crates/medianest-app/src/library_view.rs:78
-msgid "Videos"
-msgstr ""
-
-#: crates/medianest-app/src/library_view.rs:79
-msgid "Recently Added"
-msgstr ""
-
-#: crates/medianest-app/src/library_view.rs:83
+#: crates/medianest-app/src/library_view.rs:71
+#: crates/medianest-app/src/pages/folders.rs:56
 #: crates/medianest-app/src/pages/folders.rs:92
-#: crates/medianest-app/src/pages/folders.rs:413
+#: crates/medianest-app/src/pages/folders.rs:412
 msgid "Folders"
 msgstr ""
 
-#: crates/medianest-app/src/library_view.rs:85
+#: crates/medianest-app/src/library_view.rs:72
+#: crates/medianest-app/src/pages/review.rs:79
+#: crates/medianest-app/src/pages/review.rs:102
+msgid "Review"
+msgstr ""
+
+#: crates/medianest-app/src/library_view.rs:73
+msgid "Trash"
+msgstr ""
+
+#: crates/medianest-app/src/library_view.rs:74
 #: crates/medianest-app/src/pages/health.rs:30
 msgid "Library Health"
 msgstr ""
 
-#: crates/medianest-app/src/library_view.rs:86
-msgid "Trash"
-msgstr ""
-
-#: crates/medianest-app/src/library_view.rs:110
-msgid "Collections"
-msgstr ""
-
-#: crates/medianest-app/src/library_view.rs:111
-msgid "Care"
-msgstr ""
-
-#: crates/medianest-app/src/library_view.rs:203
-#: crates/medianest-app/src/pages/timeline.rs:217
-msgid "_Import…"
-msgstr ""
-
-#: crates/medianest-app/src/library_view.rs:204
-msgid "_Add Folder…"
-msgstr ""
-
-#: crates/medianest-app/src/library_view.rs:207
-msgid "_New Library…"
-msgstr ""
-
-#: crates/medianest-app/src/library_view.rs:208
-msgid "_Open Library…"
-msgstr ""
-
-#: crates/medianest-app/src/library_view.rs:209
-msgid "_Close Library"
-msgstr ""
-
-#: crates/medianest-app/src/library_view.rs:212
-msgid "_Preferences"
-msgstr ""
-
-#: crates/medianest-app/src/library_view.rs:213
-#: crates/medianest-app/src/welcome.rs:34
-msgid "_Keyboard Shortcuts"
-msgstr ""
-
-#: crates/medianest-app/src/library_view.rs:214
-#: crates/medianest-app/src/welcome.rs:35
-msgid "_About MediaNest"
-msgstr ""
-
-#: crates/medianest-app/src/library_view.rs:220
-#: crates/medianest-app/src/welcome.rs:41
-msgid "Main Menu"
-msgstr ""
-
-#: crates/medianest-app/src/library_view.rs:225
-msgid "Import Photos and Videos"
-msgstr ""
-
-#: crates/medianest-app/src/library_view.rs:242
-msgid "Show Library Health"
-msgstr ""
-
-#: crates/medianest-app/src/library_view.rs:486
-msgid "No Photos Yet"
-msgstr ""
-
-#: crates/medianest-app/src/library_view.rs:488
-msgid "Import photos and videos from a camera, phone or folder to get started."
-msgstr ""
-
-#: crates/medianest-app/src/library_view.rs:501
-msgid "No Favorites"
-msgstr ""
-
-#: crates/medianest-app/src/library_view.rs:503
-msgid "Mark photos with the heart button or press F to find them here."
-msgstr ""
-
-#: crates/medianest-app/src/library_view.rs:516
-msgid "No Videos"
-msgstr ""
-
-#: crates/medianest-app/src/library_view.rs:517
-msgid "Videos you import appear here."
-msgstr ""
-
-#: crates/medianest-app/src/library_view.rs:535
-msgid "Nothing Added Recently"
-msgstr ""
-
-#: crates/medianest-app/src/library_view.rs:536
-msgid "Items added in the last 30 days appear here."
-msgstr ""
-
-#: crates/medianest-app/src/library_view.rs:552
+#: crates/medianest-app/src/library_view.rs:286
 msgid "Trash Is Empty"
 msgstr ""
 
-#: crates/medianest-app/src/library_view.rs:554
+#: crates/medianest-app/src/library_view.rs:288
 msgid ""
 "Deleted items move to the system trash. You can restore them from here until "
 "the trash is emptied."
 msgstr ""
 
-#: crates/medianest-app/src/library_view.rs:576
-msgid "Show Sidebar"
-msgstr ""
-
-#: crates/medianest-app/src/library_view.rs:637
+#: crates/medianest-app/src/library_view.rs:341
 msgid "something went wrong"
 msgstr ""
 
-#: crates/medianest-app/src/library_view.rs:684
-#: crates/medianest-app/src/moment_text.rs:48
-#: crates/medianest-app/src/moment_text.rs:66
-#: crates/medianest-app/src/moment_text.rs:111
-#: crates/medianest-app/src/pages/health.rs:143
-#: crates/medianest-app/src/pages/health.rs:153
-#: crates/medianest-app/src/pages/health.rs:277
-msgid "{} · {}"
-msgstr ""
-
-#: crates/medianest-app/src/library_view.rs:693
-msgid "{} item needs attention"
-msgid_plural "{} items need attention"
-msgstr[0] ""
-msgstr[1] ""
-
-#: crates/medianest-app/src/moment_text.rs:32
-msgid "{} morning"
-msgstr ""
-
-#: crates/medianest-app/src/moment_text.rs:33
-msgid "{} afternoon"
-msgstr ""
-
-#: crates/medianest-app/src/moment_text.rs:34
-msgid "{} evening"
-msgstr ""
-
-#: crates/medianest-app/src/moment_text.rs:35
-msgid "{} night"
-msgstr ""
-
-#: crates/medianest-app/src/moment_text.rs:46
-#: crates/medianest-app/src/pages/moments.rs:382
+#: crates/medianest-app/src/moment_text.rs:29
 msgid "Trip"
 msgstr ""
 
-#: crates/medianest-app/src/moment_text.rs:47
+#: crates/medianest-app/src/moment_text.rs:30
 msgid "{} day"
 msgid_plural "{} days"
 msgstr[0] ""
 msgstr[1] ""
 
-#: crates/medianest-app/src/moment_text.rs:65
-msgid "Day out"
+#: crates/medianest-app/src/moment_text.rs:31
+#: crates/medianest-app/src/moment_text.rs:90
+#: crates/medianest-app/src/pages/health.rs:141
+#: crates/medianest-app/src/pages/health.rs:151
+#: crates/medianest-app/src/pages/health.rs:275
+msgid "{} · {}"
 msgstr ""
 
-#: crates/medianest-app/src/moment_text.rs:80
-#: crates/medianest-app/src/moment_text.rs:86
-#: crates/medianest-app/src/moment_text.rs:94
-#: crates/medianest-app/src/moment_text.rs:101
-#: crates/medianest-app/src/moment_text.rs:102
-#: crates/medianest-app/src/util.rs:97
-msgid "%-e %b %Y"
-msgstr ""
-
-#: crates/medianest-app/src/moment_text.rs:83
-msgid "{}–{}"
-msgstr ""
-
-#: crates/medianest-app/src/moment_text.rs:93
+#: crates/medianest-app/src/moment_text.rs:47
+#: crates/medianest-app/src/moment_text.rs:72
 #, c-format
 msgid "%-e %b"
 msgstr ""
 
-#: crates/medianest-app/src/moment_text.rs:91
-#: crates/medianest-app/src/moment_text.rs:99
+#: crates/medianest-app/src/moment_text.rs:59
+#: crates/medianest-app/src/moment_text.rs:65
+#: crates/medianest-app/src/moment_text.rs:73
+#: crates/medianest-app/src/moment_text.rs:80
+#: crates/medianest-app/src/moment_text.rs:81
+#: crates/medianest-app/src/util.rs:97
+msgid "%-e %b %Y"
+msgstr ""
+
+#: crates/medianest-app/src/moment_text.rs:62
+msgid "{}–{}"
+msgstr ""
+
+#: crates/medianest-app/src/moment_text.rs:70
+#: crates/medianest-app/src/moment_text.rs:78
 msgid "{} – {}"
 msgstr ""
 
-#: crates/medianest-app/src/moment_text.rs:119
+#: crates/medianest-app/src/moment_text.rs:98
 msgid "{} year ago"
 msgid_plural "{} years ago"
 msgstr[0] ""
 msgstr[1] ""
 
-#: crates/medianest-app/src/moment_text.rs:128
-#: crates/medianest-app/src/pages/places.rs:249
+#: crates/medianest-app/src/moment_text.rs:107
+#: crates/medianest-app/src/pages/places.rs:375
 msgid "Unknown"
 msgstr ""
 
-#: crates/medianest-app/src/moment_text.rs:129
-#: crates/medianest-app/src/viewer/info.rs:332
+#: crates/medianest-app/src/moment_text.rs:108
+#: crates/medianest-app/src/viewer/info.rs:286
 msgid "Camera"
 msgstr ""
 
-#: crates/medianest-app/src/moment_text.rs:130
+#: crates/medianest-app/src/moment_text.rs:109
 msgid "Chats"
 msgstr ""
 
-#: crates/medianest-app/src/moment_text.rs:131
+#: crates/medianest-app/src/moment_text.rs:110
 msgid "Screenshot"
 msgstr ""
 
-#: crates/medianest-app/src/moment_text.rs:132
+#: crates/medianest-app/src/moment_text.rs:111
 msgid "Download"
 msgstr ""
 
-#: crates/medianest-app/src/moment_text.rs:133
+#: crates/medianest-app/src/moment_text.rs:112
 msgid "Scan"
 msgstr ""
 
@@ -1521,131 +1348,17 @@ msgstr ""
 msgid "less than a minute left"
 msgstr ""
 
-#: crates/medianest-app/src/pages/albums.rs:36
-#: crates/medianest-app/src/pages/albums.rs:65
-msgid "_New Album…"
-msgstr ""
-
-#: crates/medianest-app/src/pages/albums.rs:37
-msgid "New _Smart Album…"
-msgstr ""
-
-#: crates/medianest-app/src/pages/albums.rs:73
-msgid "No Albums"
-msgstr ""
-
-#: crates/medianest-app/src/pages/albums.rs:75
-msgid ""
-"Albums collect photos you choose. Smart albums fill themselves from a "
-"search,                  such as “tag:family 2023”."
-msgstr ""
-
-#: crates/medianest-app/src/pages/albums.rs:197
-msgid "Could not load albums"
-msgstr ""
-
-#: crates/medianest-app/src/pages/albums.rs:227
-msgid "Smart Album"
-msgstr ""
-
-#: crates/medianest-app/src/pages/albums.rs:294
-msgid "Empty Album"
-msgstr ""
-
-#: crates/medianest-app/src/pages/albums.rs:296
-msgid "Nothing matches this album’s search yet."
-msgstr ""
-
-#: crates/medianest-app/src/pages/albums.rs:298
-msgid "Select photos anywhere and choose “Add to Album”."
-msgstr ""
-
-#: crates/medianest-app/src/pages/albums.rs:309
-#: crates/medianest-app/src/pages/folders.rs:181
-#: crates/medianest-app/src/pages/tags.rs:136
-msgid "_Rename…"
-msgstr ""
-
-#: crates/medianest-app/src/pages/albums.rs:311
-msgid "Edit _Search…"
-msgstr ""
-
-#: crates/medianest-app/src/pages/albums.rs:314
-msgid "_Custom Order"
-msgstr ""
-
-#: crates/medianest-app/src/pages/albums.rs:315
-msgid "_Newest First"
-msgstr ""
-
-#: crates/medianest-app/src/pages/albums.rs:316
-msgid "_Oldest First"
-msgstr ""
-
-#: crates/medianest-app/src/pages/albums.rs:317
-msgid "Order"
-msgstr ""
-
-#: crates/medianest-app/src/pages/albums.rs:320
-msgid "_Delete Album…"
-msgstr ""
-
-#: crates/medianest-app/src/pages/albums.rs:325
-msgid "Album"
-msgstr ""
-
-#: crates/medianest-app/src/pages/albums.rs:354
-msgid "Could not rename the album"
-msgstr ""
-
-#: crates/medianest-app/src/pages/albums.rs:396
-msgid "Could not change the album"
-msgstr ""
-
-#: crates/medianest-app/src/pages/albums.rs:437
-msgid "Could not change the order"
-msgstr ""
-
-#: crates/medianest-app/src/pages/albums.rs:450
-msgid "Only the album is deleted. The photos stay in your library."
-msgstr ""
-
-#: crates/medianest-app/src/pages/albums.rs:461
-msgid "Could not delete the album"
-msgstr ""
-
-#: crates/medianest-app/src/pages/albums.rs:505
-msgid "New Smart Album"
-msgstr ""
-
-#: crates/medianest-app/src/pages/albums.rs:506
-msgid "Rename Album"
-msgstr ""
-
-#: crates/medianest-app/src/pages/albums.rs:507
-msgid "Edit Smart Album"
-msgstr ""
-
-#: crates/medianest-app/src/pages/albums.rs:510
-msgid ""
-"A smart album shows everything that matches its search, now and in the "
-"future."
-msgstr ""
-
-#: crates/medianest-app/src/pages/albums.rs:521
-msgid "Search, e.g. tag:family place:Paris 2023"
-msgstr ""
-
-#: crates/medianest-app/src/pages/folders.rs:23
+#: crates/medianest-app/src/pages/folders.rs:24
 #: crates/medianest-app/src/pages/folders.rs:60
 msgid "Add a Folder"
 msgstr ""
 
-#: crates/medianest-app/src/pages/folders.rs:24
+#: crates/medianest-app/src/pages/folders.rs:25
+#: crates/medianest-app/src/pages/tags.rs:466
 msgid "_Add"
 msgstr ""
 
-#: crates/medianest-app/src/pages/folders.rs:35
+#: crates/medianest-app/src/pages/folders.rs:36
 msgid "Folder added. Its photos appear as they are found."
 msgstr ""
 
@@ -1661,7 +1374,8 @@ msgid ""
 msgstr ""
 
 #: crates/medianest-app/src/pages/folders.rs:76
-#: crates/medianest-app/src/pages/timeline.rs:224
+#: crates/medianest-app/src/pages/river.rs:229
+#: crates/medianest-app/src/pages/timeline.rs:229
 msgid "_Add a Folder…"
 msgstr ""
 
@@ -1695,13 +1409,17 @@ msgstr ""
 msgid "_Watch for Changes"
 msgstr ""
 
+#: crates/medianest-app/src/pages/folders.rs:181
+msgid "_Rename…"
+msgstr ""
+
 #: crates/medianest-app/src/pages/folders.rs:183
 msgid "_Moved to Another Place…"
 msgstr ""
 
 #: crates/medianest-app/src/pages/folders.rs:186
-#: crates/medianest-app/src/pages/timeline.rs:914
-#: crates/medianest-app/src/viewer/mod.rs:332
+#: crates/medianest-app/src/pages/timeline.rs:854
+#: crates/medianest-app/src/viewer/mod.rs:314
 msgid "Show in _Files"
 msgstr ""
 
@@ -1726,7 +1444,6 @@ msgid "The name is only used in MediaNest; the folder on disk keeps its name."
 msgstr ""
 
 #: crates/medianest-app/src/pages/folders.rs:259
-#: crates/medianest-app/src/pages/tags.rs:192
 msgid "_Rename"
 msgstr ""
 
@@ -1752,7 +1469,7 @@ msgstr ""
 
 #: crates/medianest-app/src/pages/folders.rs:319
 msgid ""
-"{} found there will no longer be shown, with their tags and albums. "
+"{} found there will no longer be shown, with their tags. "
 "The                      files themselves are not touched."
 msgstr ""
 
@@ -1772,303 +1489,254 @@ msgstr ""
 msgid "Empty Folder"
 msgstr ""
 
-#: crates/medianest-app/src/pages/health.rs:68
+#: crates/medianest-app/src/pages/health.rs:66
 msgid "Could not check the library"
 msgstr ""
 
-#: crates/medianest-app/src/pages/health.rs:97
+#: crates/medianest-app/src/pages/health.rs:95
 msgid "Your photos and videos are safe. MediaNest keeps checking them quietly."
 msgstr ""
 
-#: crates/medianest-app/src/pages/health.rs:99
+#: crates/medianest-app/src/pages/health.rs:97
 msgid "A few things need a look. Nothing has been changed or deleted."
 msgstr ""
 
-#: crates/medianest-app/src/pages/health.rs:105
+#: crates/medianest-app/src/pages/health.rs:103
 msgid "Needs Attention"
 msgstr ""
 
-#: crates/medianest-app/src/pages/health.rs:133
+#: crates/medianest-app/src/pages/health.rs:131
 msgid "Contents"
 msgstr ""
 
-#: crates/medianest-app/src/pages/health.rs:141
+#: crates/medianest-app/src/pages/health.rs:139
 msgid "In the Library Folder"
 msgstr ""
 
-#: crates/medianest-app/src/pages/health.rs:145
-#: crates/medianest-app/src/pages/health.rs:155
+#: crates/medianest-app/src/pages/health.rs:143
+#: crates/medianest-app/src/pages/health.rs:153
 msgid "{} file"
 msgid_plural "{} files"
 msgstr[0] ""
 msgstr[1] ""
 
-#: crates/medianest-app/src/pages/health.rs:151
+#: crates/medianest-app/src/pages/health.rs:149
 msgid "In Linked Folders"
 msgstr ""
 
-#: crates/medianest-app/src/pages/health.rs:160
+#: crates/medianest-app/src/pages/health.rs:158
 msgid "With a Location"
 msgstr ""
 
-#: crates/medianest-app/src/pages/health.rs:161
+#: crates/medianest-app/src/pages/health.rs:159
 msgid "Hidden"
 msgstr ""
 
-#: crates/medianest-app/src/pages/health.rs:162
+#: crates/medianest-app/src/pages/health.rs:160
 msgid "In the Trash"
 msgstr ""
 
-#: crates/medianest-app/src/pages/health.rs:176
+#: crates/medianest-app/src/pages/health.rs:174
 msgid "Checks"
 msgstr ""
 
-#: crates/medianest-app/src/pages/health.rs:178
+#: crates/medianest-app/src/pages/health.rs:176
 msgid ""
 "Every file is read again now and then and compared with what was imported."
 msgstr ""
 
-#: crates/medianest-app/src/pages/health.rs:182
+#: crates/medianest-app/src/pages/health.rs:180
 msgid "Files Verified"
 msgstr ""
 
-#: crates/medianest-app/src/pages/health.rs:184
+#: crates/medianest-app/src/pages/health.rs:182
 msgid "Oldest check {}"
 msgstr ""
 
-#: crates/medianest-app/src/pages/health.rs:185
-#: crates/medianest-app/src/viewer/info.rs:502
+#: crates/medianest-app/src/pages/health.rs:183
+#: crates/medianest-app/src/viewer/info.rs:405
 msgid "Not checked yet"
 msgstr ""
 
-#: crates/medianest-app/src/pages/health.rs:189
+#: crates/medianest-app/src/pages/health.rs:187
 msgid "_Verify Now"
 msgstr ""
 
-#: crates/medianest-app/src/pages/health.rs:200
+#: crates/medianest-app/src/pages/health.rs:198
 msgid "Catalog"
 msgstr ""
 
-#: crates/medianest-app/src/pages/health.rs:202
+#: crates/medianest-app/src/pages/health.rs:200
 msgid "No problems found"
 msgstr ""
 
-#: crates/medianest-app/src/pages/health.rs:209
+#: crates/medianest-app/src/pages/health.rs:207
 msgid "Video Support"
 msgstr ""
 
-#: crates/medianest-app/src/pages/health.rs:211
+#: crates/medianest-app/src/pages/health.rs:209
 msgid "Available"
 msgstr ""
 
-#: crates/medianest-app/src/pages/health.rs:213
+#: crates/medianest-app/src/pages/health.rs:211
 msgid "FFmpeg is not installed; videos are kept safe but show no thumbnails."
 msgstr ""
 
-#: crates/medianest-app/src/pages/health.rs:220
+#: crates/medianest-app/src/pages/health.rs:218
 msgid "Catalog Backups"
 msgstr ""
 
-#: crates/medianest-app/src/pages/health.rs:222
+#: crates/medianest-app/src/pages/health.rs:220
 msgid ""
-"Backups keep your tags, albums, dates and other edits. Your photos "
-"themselves are                  files in the library folder; back that "
-"folder up with your usual backup tool."
+"Backups keep your tags, dates and other edits. Your photos themselves "
+"are                  files in the library folder; back that folder up with "
+"your usual backup tool."
 msgstr ""
 
-#: crates/medianest-app/src/pages/health.rs:230
+#: crates/medianest-app/src/pages/health.rs:228
 msgid "No backups yet"
 msgstr ""
 
-#: crates/medianest-app/src/pages/health.rs:240
+#: crates/medianest-app/src/pages/health.rs:238
 msgid "_Restore…"
 msgstr ""
 
-#: crates/medianest-app/src/pages/health.rs:251
+#: crates/medianest-app/src/pages/health.rs:249
 msgid "Restore This Backup?"
 msgstr ""
 
-#: crates/medianest-app/src/pages/health.rs:253
+#: crates/medianest-app/src/pages/health.rs:251
 msgid ""
 "The library closes and reopens with the catalog from this backup. "
 "Changes                          made since then are lost, but the current "
 "catalog is saved first."
 msgstr ""
 
-#: crates/medianest-app/src/pages/health.rs:256
-#: crates/medianest-app/src/pages/timeline.rs:816
-#: crates/medianest-app/src/pages/timeline.rs:867
-#: crates/medianest-app/src/viewer/mod.rs:237
+#: crates/medianest-app/src/pages/health.rs:254
+#: crates/medianest-app/src/pages/timeline.rs:766
+#: crates/medianest-app/src/pages/timeline.rs:812
+#: crates/medianest-app/src/viewer/mod.rs:230
 msgid "_Restore"
 msgstr ""
 
-#: crates/medianest-app/src/pages/health.rs:272
+#: crates/medianest-app/src/pages/health.rs:270
 msgid "Cache"
 msgstr ""
 
-#: crates/medianest-app/src/pages/health.rs:275
+#: crates/medianest-app/src/pages/health.rs:273
 msgid "Thumbnails and Previews"
 msgstr ""
 
-#: crates/medianest-app/src/pages/health.rs:290
+#: crates/medianest-app/src/pages/health.rs:288
 msgid "{} thumbnail could not be made"
 msgid_plural "{} thumbnails could not be made"
 msgstr[0] ""
 msgstr[1] ""
 
-#: crates/medianest-app/src/pages/health.rs:296
+#: crates/medianest-app/src/pages/health.rs:294
 msgid "Try _Again"
 msgstr ""
 
-#: crates/medianest-app/src/pages/health.rs:307
+#: crates/medianest-app/src/pages/health.rs:305
 msgid "Retrying {} thumbnail"
 msgid_plural "Retrying {} thumbnails"
 msgstr[0] ""
 msgstr[1] ""
 
-#: crates/medianest-app/src/pages/health.rs:327
+#: crates/medianest-app/src/pages/health.rs:325
 msgid "{} linked folder"
 msgid_plural "{} linked folders"
 msgstr[0] ""
 msgstr[1] ""
 
-#: crates/medianest-app/src/pages/health.rs:340
+#: crates/medianest-app/src/pages/health.rs:338
 msgid "_Back Up Now"
 msgstr ""
 
-#: crates/medianest-app/src/pages/health.rs:351
+#: crates/medianest-app/src/pages/health.rs:349
 msgid "Catalog backed up"
 msgstr ""
 
-#: crates/medianest-app/src/pages/health.rs:352
+#: crates/medianest-app/src/pages/health.rs:350
 msgid "Could not back up"
 msgstr ""
 
-#: crates/medianest-app/src/pages/moments.rs:72
-msgid "Show _All"
-msgstr ""
-
-#: crates/medianest-app/src/pages/moments.rs:74
-msgid "Show moments with only a few photos too"
-msgstr ""
-
-#: crates/medianest-app/src/pages/moments.rs:250
-msgid "Could not load moments"
-msgstr ""
-
-#: crates/medianest-app/src/pages/moments.rs:295
-msgid "Show {} moment with only a few photos"
-msgid_plural "Show {} moments with only a few photos"
-msgstr[0] ""
-msgstr[1] ""
-
-#: crates/medianest-app/src/pages/moments.rs:308
-msgid "Getting to Know Your Library"
-msgstr ""
-
-#: crates/medianest-app/src/pages/moments.rs:310
-msgid ""
-"Photos are being grouped into moments and trips on this "
-"computer.                  This takes a while the first time."
-msgstr ""
-
-#: crates/medianest-app/src/pages/moments.rs:316
-msgid "No Moments Yet"
-msgstr ""
-
-#: crates/medianest-app/src/pages/moments.rs:318
-msgid "Photos and videos with a date are grouped into moments as they arrive."
-msgstr ""
-
-#: crates/medianest-app/src/pages/moments.rs:320
-msgid ""
-"So far every moment has only a few photos. Choose “Show All” to see them."
-msgstr ""
-
-#: crates/medianest-app/src/pages/moments.rs:523
-msgid "Nothing Here Anymore"
-msgstr ""
-
-#: crates/medianest-app/src/pages/moments.rs:525
-msgid "The photos of this moment were moved to another day, hidden or deleted."
-msgstr ""
-
-#: crates/medianest-app/src/pages/places.rs:77
+#: crates/medianest-app/src/pages/places.rs:91
 msgid "Countries"
 msgstr ""
 
-#: crates/medianest-app/src/pages/places.rs:85
+#: crates/medianest-app/src/pages/places.rs:99
 msgid "Cities"
 msgstr ""
 
-#: crates/medianest-app/src/pages/places.rs:123
+#: crates/medianest-app/src/pages/places.rs:160
 msgid "Maps Are Off"
 msgstr ""
 
-#: crates/medianest-app/src/pages/places.rs:124
+#: crates/medianest-app/src/pages/places.rs:162
 msgid ""
 "Turn on online maps in Preferences to see photos on a map. The list of "
 "places works offline."
 msgstr ""
 
-#: crates/medianest-app/src/pages/places.rs:137
+#: crates/medianest-app/src/pages/places.rs:171
 msgid "Show List"
 msgstr ""
 
-#: crates/medianest-app/src/pages/places.rs:148
+#: crates/medianest-app/src/pages/places.rs:182
 msgid "No Places Yet"
 msgstr ""
 
-#: crates/medianest-app/src/pages/places.rs:150
+#: crates/medianest-app/src/pages/places.rs:183
 msgid ""
 "Photos with a location appear here. Most phones record where a photo was "
 "taken."
 msgstr ""
 
-#: crates/medianest-app/src/pages/places.rs:238
+#: crates/medianest-app/src/pages/places.rs:289
 msgid "Could not load places"
 msgstr ""
 
-#: crates/medianest-app/src/pages/places.rs:293
+#: crates/medianest-app/src/pages/places.rs:419
 msgid "No Photos Here"
 msgstr ""
 
-#: crates/medianest-app/src/pages/review.rs:27
+#: crates/medianest-app/src/pages/review.rs:28
 msgid ""
 "These have no reliable date, so they may appear on the wrong day. Set the "
 "date              and they move to the right place."
 msgstr ""
 
-#: crates/medianest-app/src/pages/review.rs:31
+#: crates/medianest-app/src/pages/review.rs:32
 msgid ""
 "These files were moved or deleted outside MediaNest, or their disk is not "
 "connected."
 msgstr ""
 
-#: crates/medianest-app/src/pages/review.rs:34
+#: crates/medianest-app/src/pages/review.rs:35
 msgid ""
 "The content of these files changed since they were checked. If you edited "
 "them on              purpose, use the new version. Otherwise the file may be "
 "damaged; restore it from a              backup."
 msgstr ""
 
-#: crates/medianest-app/src/pages/review.rs:39
+#: crates/medianest-app/src/pages/review.rs:40
 msgid "These could not be imported. Try again once the problem is fixed."
 msgstr ""
 
-#: crates/medianest-app/src/pages/review.rs:42
+#: crates/medianest-app/src/pages/review.rs:43
 msgid ""
 "These were copied into the library, but the originals could not be removed "
 "safely.              Remove them or keep them."
 msgstr ""
 
-#: crates/medianest-app/src/pages/review.rs:46
+#: crates/medianest-app/src/pages/review.rs:47
 msgid ""
 "MediaNest was stopped while working on these. Nothing was lost; check them "
 "again to finish."
 msgstr ""
 
-#: crates/medianest-app/src/pages/review.rs:49
+#: crates/medianest-app/src/pages/review.rs:50
 msgid "These files could not be read. They may be damaged or unsupported."
 msgstr ""
 
@@ -2123,7 +1791,7 @@ msgid "Tidy Up"
 msgstr ""
 
 #: crates/medianest-app/src/pages/review.rs:234
-#: crates/medianest-app/src/pages/similar.rs:90
+#: crates/medianest-app/src/pages/similar.rs:83
 msgid "Similar Photos"
 msgstr ""
 
@@ -2139,55 +1807,127 @@ msgstr ""
 msgid "Every item has a date now."
 msgstr ""
 
-#: crates/medianest-app/src/pages/review.rs:280
+#: crates/medianest-app/src/pages/review.rs:279
 msgid "Select items and press Ctrl+D to set their date"
 msgstr ""
 
-#: crates/medianest-app/src/pages/review.rs:335
-#: crates/medianest-app/src/pages/review.rs:382
+#: crates/medianest-app/src/pages/review.rs:334
+#: crates/medianest-app/src/pages/review.rs:381
 msgid "Could not do that"
 msgstr ""
 
-#: crates/medianest-app/src/pages/review.rs:343
+#: crates/medianest-app/src/pages/review.rs:342
 msgid "Dismiss"
 msgstr ""
 
-#: crates/medianest-app/src/pages/review.rs:365
+#: crates/medianest-app/src/pages/review.rs:364
 msgid "{} for All?"
 msgstr ""
 
-#: crates/medianest-app/src/pages/review.rs:377
+#: crates/medianest-app/src/pages/review.rs:376
 msgid "{} item done"
 msgid_plural "{} items done"
 msgstr[0] ""
 msgstr[1] ""
 
-#: crates/medianest-app/src/pages/review.rs:379
+#: crates/medianest-app/src/pages/review.rs:378
 msgid "Some items could not be handled"
 msgstr ""
 
-#: crates/medianest-app/src/pages/similar.rs:38
-#: crates/medianest-app/src/pages/similar.rs:303
+#: crates/medianest-app/src/pages/river.rs:209
+#: crates/medianest-app/src/pages/river.rs:323
+msgid "Could not load the library"
+msgstr ""
+
+#: crates/medianest-app/src/pages/river.rs:227
+#: crates/medianest-app/src/pages/timeline.rs:106
+msgid "No Photos Yet"
+msgstr ""
+
+#: crates/medianest-app/src/pages/river.rs:228
+#: crates/medianest-app/src/pages/timeline.rs:107
+msgid "Import photos and videos from a camera, phone or folder to get started."
+msgstr ""
+
+#: crates/medianest-app/src/pages/river.rs:233
+msgid "Your Life, as Moments"
+msgstr ""
+
+#: crates/medianest-app/src/pages/river.rs:234
+msgid ""
+"Turn on Understand my library in Preferences and MediaNest groups your "
+"photos into trips and moments here."
+msgstr ""
+
+#: crates/medianest-app/src/pages/river.rs:235
+#: crates/medianest-app/src/pages/river.rs:241
+msgid "Open the _Gallery"
+msgstr ""
+
+#: crates/medianest-app/src/pages/river.rs:239
+msgid "Getting to Know Your Library"
+msgstr ""
+
+#: crates/medianest-app/src/pages/river.rs:240
+msgid ""
+"Moments appear here once MediaNest has looked at where and when your photos "
+"were taken."
+msgstr ""
+
+#: crates/medianest-app/src/pages/river.rs:382
+msgid "Undated"
+msgstr ""
+
+#: crates/medianest-app/src/pages/river.rs:440
+msgid "Nothing Here Anymore"
+msgstr ""
+
+#: crates/medianest-app/src/pages/river.rs:442
+msgid "The photos of this moment were moved to another day, hidden or deleted."
+msgstr ""
+
+#: crates/medianest-app/src/pages/river.rs:462
+msgid "Map"
+msgstr ""
+
+#: crates/medianest-app/src/pages/river.rs:466
+msgid "Gallery and Search"
+msgstr ""
+
+#: crates/medianest-app/src/pages/river.rs:608
+msgid "On this day"
+msgstr ""
+
+#: crates/medianest-app/src/pages/river.rs:622
+msgid "Your latest trip"
+msgstr ""
+
+#: crates/medianest-app/src/pages/river.rs:624
+msgid "Your latest moment"
+msgstr ""
+
+#: crates/medianest-app/src/pages/similar.rs:39
+#: crates/medianest-app/src/pages/similar.rs:296
 msgid "_Trash Selected"
 msgstr ""
 
-#: crates/medianest-app/src/pages/similar.rs:60
+#: crates/medianest-app/src/pages/similar.rs:53
 msgid "Comparing Photos…"
 msgstr ""
 
-#: crates/medianest-app/src/pages/similar.rs:142
+#: crates/medianest-app/src/pages/similar.rs:135
 msgid "Could not compare photos"
 msgstr ""
 
-#: crates/medianest-app/src/pages/similar.rs:155
+#: crates/medianest-app/src/pages/similar.rs:148
 msgid "No Similar Photos"
 msgstr ""
 
-#: crates/medianest-app/src/pages/similar.rs:157
+#: crates/medianest-app/src/pages/similar.rs:150
 msgid "Nothing in your library looks like a near-duplicate."
 msgstr ""
 
-#: crates/medianest-app/src/pages/similar.rs:166
+#: crates/medianest-app/src/pages/similar.rs:159
 msgid ""
 "{} group of similar photos. The best of each is kept; the others are "
 "selected for the trash. Showing the first 60."
@@ -2197,7 +1937,7 @@ msgid_plural ""
 msgstr[0] ""
 msgstr[1] ""
 
-#: crates/medianest-app/src/pages/similar.rs:172
+#: crates/medianest-app/src/pages/similar.rs:165
 msgid ""
 "{} group of similar photos. The best of each is kept; the others are "
 "selected for the trash."
@@ -2207,341 +1947,394 @@ msgid_plural ""
 msgstr[0] ""
 msgstr[1] ""
 
-#: crates/medianest-app/src/pages/similar.rs:198
-#: crates/medianest-app/src/pages/timeline.rs:851
-#: crates/medianest-app/src/viewer/mod.rs:248
+#: crates/medianest-app/src/pages/similar.rs:191
+#: crates/medianest-app/src/pages/timeline.rs:796
+#: crates/medianest-app/src/viewer/mod.rs:241
 msgid "Move to Trash"
 msgstr ""
 
-#: crates/medianest-app/src/pages/similar.rs:220
+#: crates/medianest-app/src/pages/similar.rs:213
 msgid "Best"
 msgstr ""
 
-#: crates/medianest-app/src/pages/similar.rs:250
+#: crates/medianest-app/src/pages/similar.rs:243
 msgid "_Not Similar"
 msgstr ""
 
-#: crates/medianest-app/src/pages/similar.rs:301
+#: crates/medianest-app/src/pages/similar.rs:294
 msgid "_Trash {} Photo"
 msgid_plural "_Trash {} Photos"
 msgstr[0] ""
 msgstr[1] ""
 
-#: crates/medianest-app/src/pages/tags.rs:34
+#: crates/medianest-app/src/pages/tags.rs:50
+#: crates/medianest-app/src/pages/tags.rs:405
+msgid "New Tag"
+msgstr ""
+
+#: crates/medianest-app/src/pages/tags.rs:56
 msgid "Filter tags"
 msgstr ""
 
-#: crates/medianest-app/src/pages/tags.rs:61
+#: crates/medianest-app/src/pages/tags.rs:77
 msgid "No Tags"
 msgstr ""
 
-#: crates/medianest-app/src/pages/tags.rs:63
-msgid "Select photos and press T to tag them. Tags make photos easy to find."
+#: crates/medianest-app/src/pages/tags.rs:79
+msgid ""
+"Select photos and press T to tag them. Once a recognition model is "
+"installed,                  MediaNest also tags every photo by what it shows."
 msgstr ""
 
-#: crates/medianest-app/src/pages/tags.rs:115
+#: crates/medianest-app/src/pages/tags.rs:202
 msgid "Could not load tags"
 msgstr ""
 
-#: crates/medianest-app/src/pages/tags.rs:137
-msgid "_Merge Into…"
+#: crates/medianest-app/src/pages/tags.rs:226
+msgid "No photos yet"
 msgstr ""
 
-#: crates/medianest-app/src/pages/tags.rs:138
-msgid "_Delete…"
+#: crates/medianest-app/src/pages/tags.rs:239
+msgid "MediaNest finds this in your photos"
 msgstr ""
 
-#: crates/medianest-app/src/pages/tags.rs:144
-msgid "Tag Actions"
-msgstr ""
-
-#: crates/medianest-app/src/pages/tags.rs:170
+#: crates/medianest-app/src/pages/tags.rs:270
 msgid "Nothing Tagged"
 msgstr ""
 
-#: crates/medianest-app/src/pages/tags.rs:183
-msgid "Rename Tag"
+#: crates/medianest-app/src/pages/tags.rs:271
+msgid "Select photos anywhere and press T to give them this tag."
 msgstr ""
 
-#: crates/medianest-app/src/pages/tags.rs:205
-msgid "Could not rename the tag"
+#: crates/medianest-app/src/pages/tags.rs:282
+msgid "_Edit…"
 msgstr ""
 
-#: crates/medianest-app/src/pages/tags.rs:221
-msgid "Merge “{}” Into…"
+#: crates/medianest-app/src/pages/tags.rs:283
+msgid "_Merge Into…"
 msgstr ""
 
-#: crates/medianest-app/src/pages/tags.rs:222
-msgid "Photos keep the other tag; this one is removed."
+#: crates/medianest-app/src/pages/tags.rs:285
+msgid "_Delete Tag…"
 msgstr ""
 
-#: crates/medianest-app/src/pages/tags.rs:227
+#: crates/medianest-app/src/pages/tags.rs:290
+#: crates/medianest-app/src/pages/tags.rs:510
 msgid "Tag"
 msgstr ""
 
-#: crates/medianest-app/src/pages/tags.rs:234
-msgid "_Merge"
+#: crates/medianest-app/src/pages/tags.rs:334
+#: crates/medianest-app/src/viewer/info.rs:526
+msgid "Could not change the tag"
 msgstr ""
 
-#: crates/medianest-app/src/pages/tags.rs:247
-msgid "Could not merge the tags"
-msgstr ""
-
-#: crates/medianest-app/src/pages/tags.rs:260
+#: crates/medianest-app/src/pages/tags.rs:365
 msgid "Delete the Tag “{}”?"
 msgstr ""
 
-#: crates/medianest-app/src/pages/tags.rs:261
+#: crates/medianest-app/src/pages/tags.rs:366
 msgid "The tag is removed from every photo. The photos stay in your library."
 msgstr ""
 
-#: crates/medianest-app/src/pages/tags.rs:268
+#: crates/medianest-app/src/pages/tags.rs:367
+msgid "_Delete"
+msgstr ""
+
+#: crates/medianest-app/src/pages/tags.rs:376
 msgid "Could not delete the tag"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:93
-msgid "Hide Until Tomorrow"
+#: crates/medianest-app/src/pages/tags.rs:403
+msgid "Edit Tag"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:275
+#: crates/medianest-app/src/pages/tags.rs:408
+msgid ""
+"MediaNest can look for a tag in every photo, on this computer, and add it "
+"where it              finds it. Mark photos in their information to teach it "
+"what the tag looks like."
+msgstr ""
+
+#: crates/medianest-app/src/pages/tags.rs:418
+msgid "Find in Photos"
+msgstr ""
+
+#: crates/medianest-app/src/pages/tags.rs:440
+msgid "What it looks like, one phrase per line, such as “a photo of a red car”"
+msgstr ""
+
+#: crates/medianest-app/src/pages/tags.rs:466
+msgid "_Save"
+msgstr ""
+
+#: crates/medianest-app/src/pages/tags.rs:501
+msgid "There is no other tag to merge into"
+msgstr ""
+
+#: crates/medianest-app/src/pages/tags.rs:505
+msgid "Merge “{}” Into…"
+msgstr ""
+
+#: crates/medianest-app/src/pages/tags.rs:506
+msgid "Photos keep the other tag; this one is removed."
+msgstr ""
+
+#: crates/medianest-app/src/pages/tags.rs:517
+msgid "_Merge"
+msgstr ""
+
+#: crates/medianest-app/src/pages/tags.rs:537
+msgid "Could not merge the tags"
+msgstr ""
+
+#: crates/medianest-app/src/pages/timeline.rs:65
+msgid "All"
+msgstr ""
+
+#: crates/medianest-app/src/pages/timeline.rs:66
+msgid "Favorites"
+msgstr ""
+
+#: crates/medianest-app/src/pages/timeline.rs:67
+msgid "Videos"
+msgstr ""
+
+#: crates/medianest-app/src/pages/timeline.rs:68
+msgid "Recently Added"
+msgstr ""
+
+#: crates/medianest-app/src/pages/timeline.rs:111
+msgid "No Favorites"
+msgstr ""
+
+#: crates/medianest-app/src/pages/timeline.rs:112
+msgid "Mark photos with the heart button or press F to find them here."
+msgstr ""
+
+#: crates/medianest-app/src/pages/timeline.rs:116
+msgid "No Videos"
+msgstr ""
+
+#: crates/medianest-app/src/pages/timeline.rs:117
+msgid "Videos you import appear here."
+msgstr ""
+
+#: crates/medianest-app/src/pages/timeline.rs:121
+msgid "Nothing Added Recently"
+msgstr ""
+
+#: crates/medianest-app/src/pages/timeline.rs:122
+msgid "Items added in the last 30 days appear here."
+msgstr ""
+
+#: crates/medianest-app/src/pages/timeline.rs:294
 msgid "Select _All"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:286
+#: crates/medianest-app/src/pages/timeline.rs:305
 msgid "View Options"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:290
-#: crates/medianest-app/src/pages/timeline.rs:967
+#: crates/medianest-app/src/pages/timeline.rs:309
+#: crates/medianest-app/src/pages/timeline.rs:904
 msgid "Select Items"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:304
+#: crates/medianest-app/src/pages/timeline.rs:323
 msgid "Search tags, places, cameras, dates…"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:309
+#: crates/medianest-app/src/pages/timeline.rs:328
 msgid "Search Tips"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:835
-msgid "Add to Album"
-msgstr ""
-
-#: crates/medianest-app/src/pages/timeline.rs:844
-#: crates/medianest-app/src/viewer/mod.rs:216
+#: crates/medianest-app/src/pages/timeline.rs:789
+#: crates/medianest-app/src/viewer/mod.rs:209
 msgid "More"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:857
-msgid "Remove From Album"
+#: crates/medianest-app/src/pages/timeline.rs:802
+msgid "Not This Tag"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:869
+#: crates/medianest-app/src/pages/timeline.rs:814
 msgid "_Remove From Library…"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:876
+#: crates/medianest-app/src/pages/timeline.rs:821
 msgid "_Open"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:877
+#: crates/medianest-app/src/pages/timeline.rs:822
 msgid "_Favorite"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:878
-#: crates/medianest-app/src/viewer/mod.rs:315
-msgid "Add to _Album…"
-msgstr ""
-
-#: crates/medianest-app/src/pages/timeline.rs:879
-#: crates/medianest-app/src/viewer/mod.rs:316
+#: crates/medianest-app/src/pages/timeline.rs:823
+#: crates/medianest-app/src/viewer/mod.rs:307
 msgid "_Tags…"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:883
-#: crates/medianest-app/src/viewer/mod.rs:312
+#: crates/medianest-app/src/pages/timeline.rs:827
+#: crates/medianest-app/src/viewer/mod.rs:304
 msgid "Rotate _Left"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:884
-#: crates/medianest-app/src/viewer/mod.rs:313
+#: crates/medianest-app/src/pages/timeline.rs:828
+#: crates/medianest-app/src/viewer/mod.rs:305
 msgid "Rotate _Right"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:885
-#: crates/medianest-app/src/viewer/mod.rs:314
+#: crates/medianest-app/src/pages/timeline.rs:829
+#: crates/medianest-app/src/viewer/mod.rs:306
 msgid "Change _Date…"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:887
+#: crates/medianest-app/src/pages/timeline.rs:831
 msgid "No Rating"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:894
+#: crates/medianest-app/src/pages/timeline.rs:838
 msgid "Rati_ng"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:896
+#: crates/medianest-app/src/pages/timeline.rs:840
 msgid "_Unhide"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:898
-#: crates/medianest-app/src/viewer/mod.rs:317
+#: crates/medianest-app/src/pages/timeline.rs:842
+#: crates/medianest-app/src/viewer/mod.rs:308
 msgid "_Hide"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:904
-#: crates/medianest-app/src/viewer/mod.rs:321
-msgid "Use as Album _Cover"
+#: crates/medianest-app/src/pages/timeline.rs:848
+msgid "_Not This Tag"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:906
-#: crates/medianest-app/src/viewer/mod.rs:323
-msgid "Re_move From Album"
-msgstr ""
-
-#: crates/medianest-app/src/pages/timeline.rs:912
-#: crates/medianest-app/src/viewer/mod.rs:330
+#: crates/medianest-app/src/pages/timeline.rs:852
+#: crates/medianest-app/src/viewer/mod.rs:312
 msgid "_Copy"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:913
-#: crates/medianest-app/src/viewer/mod.rs:331
+#: crates/medianest-app/src/pages/timeline.rs:853
+#: crates/medianest-app/src/viewer/mod.rs:313
 msgid "_Export…"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:915
-#: crates/medianest-app/src/viewer/mod.rs:333
+#: crates/medianest-app/src/pages/timeline.rs:855
+#: crates/medianest-app/src/viewer/mod.rs:315
 msgid "Open _With…"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:919
+#: crates/medianest-app/src/pages/timeline.rs:859
 msgid "Move to _Trash"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:969
+#: crates/medianest-app/src/pages/timeline.rs:906
 msgid "{} Selected"
 msgid_plural "{} Selected"
 msgstr[0] ""
 msgstr[1] ""
 
-#: crates/medianest-app/src/pages/timeline.rs:991
-#: crates/medianest-app/src/viewer/mod.rs:913
+#: crates/medianest-app/src/pages/timeline.rs:928
+#: crates/medianest-app/src/viewer/mod.rs:878
 msgid "Remove From Favorites"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:993
-#: crates/medianest-app/src/viewer/mod.rs:230
-#: crates/medianest-app/src/viewer/mod.rs:915
+#: crates/medianest-app/src/pages/timeline.rs:930
+#: crates/medianest-app/src/viewer/mod.rs:223
+#: crates/medianest-app/src/viewer/mod.rs:880
 msgid "Add to Favorites"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:1024
+#: crates/medianest-app/src/pages/timeline.rs:961
 msgid "Could not load photos"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:1046
+#: crates/medianest-app/src/pages/timeline.rs:983
 msgid "No Results"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:1048
+#: crates/medianest-app/src/pages/timeline.rs:985
 msgid "Try other words, or remove a filter."
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:1150
+#: crates/medianest-app/src/pages/timeline.rs:1075
 msgid "Tag:"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:1151
+#: crates/medianest-app/src/pages/timeline.rs:1076
 msgid "Place:"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:1152
-msgid "Album:"
-msgstr ""
-
-#: crates/medianest-app/src/pages/timeline.rs:1153
-msgid "Label:"
-msgstr ""
-
-#: crates/medianest-app/src/pages/timeline.rs:1154
+#: crates/medianest-app/src/pages/timeline.rs:1077
 msgid "Camera:"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:1172
+#: crates/medianest-app/src/pages/timeline.rs:1095
 msgid "From:"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:1177
+#: crates/medianest-app/src/pages/timeline.rs:1100
 msgid "Trips"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:1181
+#: crates/medianest-app/src/pages/timeline.rs:1104
 msgid "Day outs"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:1282
+#: crates/medianest-app/src/pages/timeline.rs:1203
 msgid "Zoom _In"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:1283
+#: crates/medianest-app/src/pages/timeline.rs:1204
 msgid "Zoom _Out"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:1286
+#: crates/medianest-app/src/pages/timeline.rs:1207
 msgid "_Square Tiles"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:1295
-msgid "Words in names, tags, places, cameras, captions and labels"
+#: crates/medianest-app/src/pages/timeline.rs:1216
+msgid "Words in names, tags, places, cameras and captions"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:1297
+#: crates/medianest-app/src/pages/timeline.rs:1218
 msgid "Items with a tag"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:1298
-msgid "Items in an album"
-msgstr ""
-
-#: crates/medianest-app/src/pages/timeline.rs:1299
+#: crates/medianest-app/src/pages/timeline.rs:1219
 msgid "Taken in a place"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:1300
+#: crates/medianest-app/src/pages/timeline.rs:1220
 msgid "Taken in a year, month or day"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:1301
+#: crates/medianest-app/src/pages/timeline.rs:1221
 msgid "Taken with a camera"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:1304
+#: crates/medianest-app/src/pages/timeline.rs:1224
 msgid "Favorites, videos, Live Photos"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:1306
+#: crates/medianest-app/src/pages/timeline.rs:1226
 msgid "Rated four stars or more"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:1309
+#: crates/medianest-app/src/pages/timeline.rs:1229
 msgid "With a location; hidden items"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:1313
+#: crates/medianest-app/src/pages/timeline.rs:1233
 msgid "Whose photos: camera, chats, screenshot, download or scan"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:1315
+#: crates/medianest-app/src/pages/timeline.rs:1235
 msgid "Taken on a trip or a day out"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:1316
-msgid "Recognized as showing a label"
-msgstr ""
-
-#: crates/medianest-app/src/pages/timeline.rs:1317
+#: crates/medianest-app/src/pages/timeline.rs:1236
 msgid "A leading minus excludes"
 msgstr ""
 
@@ -2614,6 +2407,12 @@ msgstr[1] ""
 msgid "No items"
 msgstr ""
 
+#: crates/medianest-app/src/util.rs:136 crates/medianest-app/src/util.rs:141
+msgid "{} photo"
+msgid_plural "{} photos"
+msgstr[0] ""
+msgstr[1] ""
+
 #: crates/medianest-app/src/util.rs:137 crates/medianest-app/src/util.rs:142
 msgid "{} video"
 msgid_plural "{} videos"
@@ -2630,165 +2429,157 @@ msgid_plural "{} items"
 msgstr[0] ""
 msgstr[1] ""
 
-#: crates/medianest-app/src/viewer/info.rs:49
+#: crates/medianest-app/src/viewer/info.rs:45
 msgid "Caption"
 msgstr ""
 
-#: crates/medianest-app/src/viewer/info.rs:53
+#: crates/medianest-app/src/viewer/info.rs:49
 msgid "Date"
 msgstr ""
 
-#: crates/medianest-app/src/viewer/info.rs:55
+#: crates/medianest-app/src/viewer/info.rs:51
 msgid "Change Date"
 msgstr ""
 
-#: crates/medianest-app/src/viewer/info.rs:67
+#: crates/medianest-app/src/viewer/info.rs:63
 msgid "{} Stars"
 msgstr ""
 
-#: crates/medianest-app/src/viewer/info.rs:80
+#: crates/medianest-app/src/viewer/info.rs:76
 msgid "Details"
 msgstr ""
 
-#: crates/medianest-app/src/viewer/info.rs:85
-#: crates/medianest-app/src/viewer/info.rs:427
+#: crates/medianest-app/src/viewer/info.rs:81
+#: crates/medianest-app/src/viewer/info.rs:381
 msgid "Place"
 msgstr ""
 
-#: crates/medianest-app/src/viewer/info.rs:120
-msgid "Recognized in the photo on this computer"
-msgstr ""
-
-#: crates/medianest-app/src/viewer/info.rs:129
+#: crates/medianest-app/src/viewer/info.rs:103
 msgid "Files"
 msgstr ""
 
-#: crates/medianest-app/src/viewer/info.rs:215
+#: crates/medianest-app/src/viewer/info.rs:175
 msgid "Could not save the caption"
 msgstr ""
 
-#: crates/medianest-app/src/viewer/info.rs:307
+#: crates/medianest-app/src/viewer/info.rs:261
 msgid "may be wrong"
 msgstr ""
 
-#: crates/medianest-app/src/viewer/info.rs:327
+#: crates/medianest-app/src/viewer/info.rs:281
 msgid "Size"
 msgstr ""
 
-#: crates/medianest-app/src/viewer/info.rs:329
+#: crates/medianest-app/src/viewer/info.rs:283
 msgid "Length"
 msgstr ""
 
-#: crates/medianest-app/src/viewer/info.rs:335
+#: crates/medianest-app/src/viewer/info.rs:289
 msgid "Lens"
 msgstr ""
 
-#: crates/medianest-app/src/viewer/info.rs:364
+#: crates/medianest-app/src/viewer/info.rs:318
 msgid "Exposure"
 msgstr ""
 
-#: crates/medianest-app/src/viewer/info.rs:367
+#: crates/medianest-app/src/viewer/info.rs:321
 msgid "From"
 msgstr ""
 
-#: crates/medianest-app/src/viewer/info.rs:385
+#: crates/medianest-app/src/viewer/info.rs:339
 msgid "Moment"
 msgstr ""
 
-#: crates/medianest-app/src/viewer/info.rs:388
+#: crates/medianest-app/src/viewer/info.rs:342
 msgid "Show the Moment"
 msgstr ""
 
-#: crates/medianest-app/src/viewer/info.rs:440
-msgid "Show Items Tagged “{}”"
-msgstr ""
-
-#: crates/medianest-app/src/viewer/info.rs:493
+#: crates/medianest-app/src/viewer/info.rs:396
 msgid "In the library"
 msgstr ""
 
-#: crates/medianest-app/src/viewer/info.rs:494
+#: crates/medianest-app/src/viewer/info.rs:397
 msgid "In “{}”"
 msgstr ""
 
-#: crates/medianest-app/src/viewer/info.rs:500
+#: crates/medianest-app/src/viewer/info.rs:403
 msgid "Verified {}"
 msgstr ""
 
-#: crates/medianest-app/src/viewer/info.rs:501
+#: crates/medianest-app/src/viewer/info.rs:404
 msgid "Verified"
 msgstr ""
 
-#: crates/medianest-app/src/viewer/info.rs:503
+#: crates/medianest-app/src/viewer/info.rs:406
 msgid "Missing — reconnect the disk or folder"
 msgstr ""
 
-#: crates/medianest-app/src/viewer/info.rs:504
+#: crates/medianest-app/src/viewer/info.rs:407
 msgid "Changed on disk — see Review"
 msgstr ""
 
-#: crates/medianest-app/src/viewer/info.rs:541
-msgid "Marked by you"
+#: crates/medianest-app/src/viewer/info.rs:437
+msgid "Show Items Tagged “{}”"
 msgstr ""
 
-#: crates/medianest-app/src/viewer/info.rs:543
+#: crates/medianest-app/src/viewer/info.rs:439
 #, c-format
-msgid "Recognized with {}% certainty"
+msgid "Found in this photo with {}% certainty"
 msgstr ""
 
-#: crates/medianest-app/src/viewer/info.rs:558
+#: crates/medianest-app/src/viewer/info.rs:456
 msgid "Correct"
 msgstr ""
 
-#: crates/medianest-app/src/viewer/info.rs:570
+#: crates/medianest-app/src/viewer/info.rs:466
 msgid "Not in This Photo"
 msgstr ""
 
-#: crates/medianest-app/src/viewer/mod.rs:102
+#: crates/medianest-app/src/viewer/mod.rs:95
 msgid "Cannot Show This Item"
 msgstr ""
 
-#: crates/medianest-app/src/viewer/mod.rs:144
+#: crates/medianest-app/src/viewer/mod.rs:137
 msgid "LIVE"
 msgstr ""
 
-#: crates/medianest-app/src/viewer/mod.rs:147
+#: crates/medianest-app/src/viewer/mod.rs:140
 msgid "Play Live Photo"
 msgstr ""
 
-#: crates/medianest-app/src/viewer/mod.rs:163
+#: crates/medianest-app/src/viewer/mod.rs:156
 msgid "Zoom Out"
 msgstr ""
 
-#: crates/medianest-app/src/viewer/mod.rs:169
+#: crates/medianest-app/src/viewer/mod.rs:162
 msgid "Zoom In"
 msgstr ""
 
-#: crates/medianest-app/src/viewer/mod.rs:175
+#: crates/medianest-app/src/viewer/mod.rs:168
 msgid "Best Fit"
 msgstr ""
 
-#: crates/medianest-app/src/viewer/mod.rs:260
+#: crates/medianest-app/src/viewer/mod.rs:253
 msgid "Photo"
 msgstr ""
 
-#: crates/medianest-app/src/viewer/mod.rs:307
+#: crates/medianest-app/src/viewer/mod.rs:299
 msgid "_Slideshow"
 msgstr ""
 
-#: crates/medianest-app/src/viewer/mod.rs:308
+#: crates/medianest-app/src/viewer/mod.rs:300
 msgid "_Fullscreen"
 msgstr ""
 
-#: crates/medianest-app/src/viewer/mod.rs:670
+#: crates/medianest-app/src/viewer/mod.rs:635
 msgid "Unknown Date"
 msgstr ""
 
-#: crates/medianest-app/src/viewer/mod.rs:996
+#: crates/medianest-app/src/viewer/mod.rs:961
 msgid "Could not play the Live Photo"
 msgstr ""
 
-#: crates/medianest-app/src/viewer/mod.rs:1042
+#: crates/medianest-app/src/viewer/mod.rs:1007
 msgid "Slideshow stopped"
 msgstr ""
 
@@ -2823,60 +2614,60 @@ msgstr ""
 msgid "Remove From List"
 msgstr ""
 
-#: crates/medianest-app/src/window.rs:54 crates/medianest-app/src/window.rs:226
+#: crates/medianest-app/src/window.rs:54 crates/medianest-app/src/window.rs:205
 msgid "Opening Library…"
 msgstr ""
 
-#: crates/medianest-app/src/window.rs:190
+#: crates/medianest-app/src/window.rs:169
 msgid "Open Library"
 msgstr ""
 
-#: crates/medianest-app/src/window.rs:224
+#: crates/medianest-app/src/window.rs:203
 msgid "Creating Library…"
 msgstr ""
 
-#: crates/medianest-app/src/window.rs:247
+#: crates/medianest-app/src/window.rs:226
 msgid "Could Not Create Library"
 msgstr ""
 
-#: crates/medianest-app/src/window.rs:249
+#: crates/medianest-app/src/window.rs:228
 msgid "Could Not Open Library"
 msgstr ""
 
-#: crates/medianest-app/src/window.rs:252
+#: crates/medianest-app/src/window.rs:231
 msgid "_Close"
 msgstr ""
 
-#: crates/medianest-app/src/window.rs:267
+#: crates/medianest-app/src/window.rs:246
 msgid "Opening the library failed unexpectedly"
 msgstr ""
 
-#: crates/medianest-app/src/window.rs:297
+#: crates/medianest-app/src/window.rs:275
 msgid "{} — MediaNest"
 msgstr ""
 
-#: crates/medianest-app/src/window.rs:344
+#: crates/medianest-app/src/window.rs:323
 msgid "Stop Work in Progress?"
 msgstr ""
 
-#: crates/medianest-app/src/window.rs:346
+#: crates/medianest-app/src/window.rs:325
 msgid ""
 "{} is still running. Stopping is safe: finished items are kept and nothing "
 "is lost."
 msgstr ""
 
-#: crates/medianest-app/src/window.rs:349
+#: crates/medianest-app/src/window.rs:328
 msgid "_Stop and Close"
 msgstr ""
 
-#: crates/medianest-app/src/window.rs:367
+#: crates/medianest-app/src/window.rs:346
 msgid "Restoring Backup…"
 msgstr ""
 
-#: crates/medianest-app/src/window.rs:377
+#: crates/medianest-app/src/window.rs:356
 msgid "Backup restored. The previous catalog was saved as {}"
 msgstr ""
 
-#: crates/medianest-app/src/window.rs:384
+#: crates/medianest-app/src/window.rs:363
 msgid "Could not restore the backup: {}"
 msgstr ""
