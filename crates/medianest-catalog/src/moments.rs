@@ -60,6 +60,37 @@ pub struct Moment {
     pub updated_ms: i64,
 }
 
+/// What a moment is called, before wording and translation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MomentName {
+    /// Where it happened, such as "Karaj".
+    Place(String),
+    /// What its pictures mostly show, such as "Beach".
+    Tag(String),
+    /// Nothing better is known than the day it started.
+    Day,
+}
+
+impl Moment {
+    /// The name of a moment that is not part of a trip: its place if it has
+    /// one, else the most distinctive of its `tags` (see
+    /// [`crate::Db::moment_tags`]), else its day.
+    #[must_use]
+    pub fn name(&self, tags: &[String]) -> MomentName {
+        if let Some(place) = self.place.name() {
+            return MomentName::Place(place.to_owned());
+        }
+        match tags.first() {
+            Some(tag) => {
+                let mut letters = tag.chars();
+                let first = letters.next().into_iter().flat_map(char::to_uppercase);
+                MomentName::Tag(first.chain(letters).collect())
+            }
+            None => MomentName::Day,
+        }
+    }
+}
+
 /// Consecutive moments spent far from home.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Trip {
@@ -449,6 +480,44 @@ impl Db {
             |row| row.get(0),
         )?;
         Ok((newest, times))
+    }
+
+    /// `range` grown to take in the `count` items that take part in moments
+    /// before it and the `count` after it (fewer at the ends of the library).
+    pub fn widen_by_items(&self, range: LocalRange, count: usize) -> Result<LocalRange> {
+        let skip = i64::try_from(count.saturating_sub(1)).unwrap_or(i64::MAX);
+        let eligible = moment_eligible_sql();
+        let edge = |before: bool| -> Result<Option<i64>> {
+            let (compare, order, bound) = if before {
+                ("<", "DESC", range.start)
+            } else {
+                (">=", "ASC", range.end)
+            };
+            let sql = format!(
+                "SELECT a.taken_local FROM assets a WHERE {eligible} AND a.taken_local {compare} ?1 \
+                 ORDER BY a.taken_local {order} LIMIT 1 OFFSET ?2"
+            );
+            Ok(self
+                .conn
+                .query_row(&sql, params![bound, skip], |row| row.get(0))
+                .optional()?)
+        };
+        if count == 0 {
+            return Ok(range);
+        }
+        let first_sql =
+            format!("SELECT min(a.taken_local), max(a.taken_local) FROM assets a WHERE {eligible}");
+        let (first, last): (Option<i64>, Option<i64>) =
+            self.conn
+                .query_row(&first_sql, [], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        Ok(LocalRange {
+            start: edge(true)?
+                .or(first)
+                .map_or(range.start, |t| t.min(range.start)),
+            end: edge(false)?
+                .or(last)
+                .map_or(range.end, |t| t.saturating_add(1).max(range.end)),
+        })
     }
 
     /// `range` grown until it holds every moment and trip that touches it.

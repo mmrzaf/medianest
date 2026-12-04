@@ -23,8 +23,8 @@ pub use export::{
     EXPORT_FORMAT, EXPORT_VERSION, ExportedAsset, ExportedPath, MetadataExport, parse_hash,
 };
 pub use moments::{
-    LocalRange, Moment, MomentChanges, MomentCounts, MomentDraft, MomentItem, PlaceName,
-    SourceFactsRow, Trip, TripDraft, match_ids, moment_eligible_sql, month_day,
+    LocalRange, Moment, MomentChanges, MomentCounts, MomentDraft, MomentItem, MomentName,
+    PlaceName, SourceFactsRow, Trip, TripDraft, match_ids, moment_eligible_sql, month_day,
 };
 pub use recognition::{Subject, TagExample};
 pub use records::{

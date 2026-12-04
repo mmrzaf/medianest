@@ -1001,6 +1001,44 @@ fn recognized_tags_hold_phrases_corrections_and_found_pictures() {
     let described = fx.writer.moment_tags().expect("moment tags");
     assert_eq!(described[&moment], vec!["Dog", "office", "work"]);
 
+    // A tag few moments have names a moment before one most moments have.
+    fx.writer
+        .replace_moments(
+            LocalRange::ALL,
+            &[],
+            &[
+                draft(
+                    &[dog, park, desk],
+                    ("2024-05-01 10:00", "2024-05-01 10:20"),
+                    None,
+                ),
+                draft(&[dog], ("2024-06-01 10:00", "2024-06-01 10:20"), None),
+            ],
+        )
+        .expect("two moments");
+    let both = fx.writer.moment_tags().expect("moment tags");
+    let first = fx
+        .writer
+        .moments()
+        .expect("moments")
+        .into_iter()
+        .find(|m| m.item_count == 3)
+        .expect("first")
+        .id;
+    assert_eq!(both[&first], vec!["office", "work", "Dog"]);
+    fx.writer
+        .replace_moments(
+            LocalRange::ALL,
+            &[],
+            &[draft(
+                &[dog, park, desk],
+                ("2024-05-01 10:00", "2024-05-01 10:20"),
+                None,
+            )],
+        )
+        .expect("one moment again");
+    let moment = fx.writer.moments().expect("moments")[0].id;
+
     // Without phrases the model stops looking, and what it found goes.
     fx.writer
         .replace_recognized(Some(office), &[(desk, office, 0.9)])

@@ -3,12 +3,14 @@
 //! Everything here is pure: it takes the photos and videos that take part,
 //! sorted by local capture time, and returns drafts for the catalog to store.
 //!
-//! - A **moment** is a run of items without a gap longer than
-//!   [`MOMENT_GAP`] and without a jump of more than [`MOMENT_JUMP_KM`]
-//!   between consecutive geotagged items.
+//! - A **moment** is a run of items between two breaks. A pause is a break
+//!   when it is long next to the pauses around it (see [`time_breaks`]) and
+//!   at least [`MOMENT_MIN_GAP`] long, or when it is longer than
+//!   [`MOMENT_MAX_GAP`]. A jump of more than [`MOMENT_JUMP_KM`] between
+//!   consecutive geotagged items is a break too.
 //! - **Home** is the centre of the grid cell, about [`HOME_GRID_DEGREES`]
-//!   wide, where photos were taken on the most distinct days, if that is at
-//!   least [`HOME_MIN_DAYS`].
+//!   wide, whose surroundings saw photos on the most distinct days, if
+//!   that is at least [`HOME_MIN_DAYS`].
 //! - A **trip** is a maximal run of consecutive moments at least
 //!   [`TRIP_MIN_KM`] from home, covering [`TRIP_MIN_DAYS`] days and
 //!   [`TRIP_MIN_ITEMS`] items. Moments without a known distance may sit
@@ -24,8 +26,17 @@ use serde::{Deserialize, Serialize};
 
 const HOUR_MS: i64 = 3_600_000;
 
-/// A longer gap between two items starts a new moment, in milliseconds.
-pub const MOMENT_GAP: i64 = 3 * HOUR_MS;
+/// A pause shorter than this never ends a moment, in milliseconds: it is a
+/// meal or a walk.
+pub const MOMENT_MIN_GAP: i64 = 3 * HOUR_MS;
+/// A pause longer than this always ends a moment, in milliseconds. It keeps
+/// sparse collections, where every pause is long, from becoming one moment.
+pub const MOMENT_MAX_GAP: i64 = 12 * HOUR_MS;
+/// How many pauses on each side a pause is compared with.
+pub const GAP_WINDOW: usize = 10;
+/// How many times longer than the typical (geometric mean) nearby pause a
+/// pause must be to end a moment.
+pub const GAP_RATIO: f64 = 17.0;
 /// Consecutive geotagged items farther apart than this start a new moment.
 pub const MOMENT_JUMP_KM: f64 = 25.0;
 /// Size of the grid cells home is looked for in, in degrees.
@@ -40,9 +51,9 @@ pub const TRIP_MIN_DAYS: usize = 2;
 pub const TRIP_MIN_ITEMS: usize = 10;
 /// A moment at least this far from home, outside a trip, is a day out.
 pub const DAYOUT_MIN_KM: f64 = 15.0;
-/// Moments smaller than this are tucked away on the Moments page and left
-/// out of On This Day.
-pub const MOMENTS_PAGE_MIN_ITEMS: u64 = 6;
+/// Moments smaller than this are left out of Home and On This Day; their
+/// photos stay in the Gallery.
+pub const MOMENTS_PAGE_MIN_ITEMS: u64 = 4;
 
 /// Where most photos are taken.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -91,11 +102,20 @@ pub fn find_home(points: impl IntoIterator<Item = (i64, f64, f64)>) -> Option<Ho
             .or_default()
             .insert(day_of(local_ms));
     }
-    // Most days wins; equal counts go to the southernmost, then westernmost
-    // cell, so the answer never depends on hashing order.
+    // A town spans several cells, so each cell counts the days of the cells
+    // around it too. Most days wins; equal counts go to the southernmost,
+    // then westernmost cell, so the answer never depends on hashing order.
     let ((row, column), count) = days
-        .into_iter()
-        .map(|(key, days)| (key, days.len()))
+        .keys()
+        .map(|&(row, column)| {
+            let around: HashSet<i32> = (row - 1..=row + 1)
+                .flat_map(|r| (column - 1..=column + 1).map(move |c| (r, c)))
+                .filter_map(|key| days.get(&key))
+                .flatten()
+                .copied()
+                .collect();
+            ((row, column), around.len())
+        })
         .max_by(|(a_key, a), (b_key, b)| a.cmp(b).then(b_key.cmp(a_key)))?;
     if count < HOME_MIN_DAYS {
         return None;
@@ -108,21 +128,60 @@ pub fn find_home(points: impl IntoIterator<Item = (i64, f64, f64)>) -> Option<Ho
     })
 }
 
-/// Splits items, sorted by capture time, into moments.
+/// Which pauses end a moment: entry `i` is whether the pause before item
+/// `i + 1` does.
+///
+/// A pause ends one when it is at least [`GAP_RATIO`] times the geometric
+/// mean of the [`GAP_WINDOW`] pauses on each side of it, itself included
+/// (Platt, Czerwinski and Field, "PhotoTOC", 2002), so a quiet day and a
+/// busy party are judged by their own rhythm. The window shrinks at the ends
+/// of the collection. Pauses are judged in milliseconds, at least a second
+/// long, so bursts do not drag the mean to zero.
 #[must_use]
-pub fn split(items: &[MomentItem]) -> Vec<Range<usize>> {
+pub fn time_breaks(items: &[MomentItem]) -> Vec<bool> {
+    let logs: Vec<f64> = items
+        .windows(2)
+        .map(|pair| ((pair[1].taken_local - pair[0].taken_local).max(1_000) as f64).ln())
+        .collect();
+    let mut prefix = Vec::with_capacity(logs.len() + 1);
+    prefix.push(0.0);
+    for log in &logs {
+        prefix.push(prefix.last().copied().unwrap_or(0.0) + log);
+    }
+    let threshold = GAP_RATIO.ln();
+    (0..logs.len())
+        .map(|index| {
+            let gap = items[index + 1].taken_local - items[index].taken_local;
+            if gap > MOMENT_MAX_GAP {
+                return true;
+            }
+            if gap < MOMENT_MIN_GAP {
+                return false;
+            }
+            let from = index.saturating_sub(GAP_WINDOW);
+            let to = (index + GAP_WINDOW + 1).min(logs.len());
+            let mean = (prefix[to] - prefix[from]) / (to - from) as f64;
+            logs[index] >= mean + threshold
+        })
+        .collect()
+}
+
+/// Splits `window` of items, sorted by capture time, into moments. The
+/// items around the window only take part in judging its pauses.
+#[must_use]
+pub fn split(items: &[MomentItem], window: Range<usize>) -> Vec<Range<usize>> {
+    let breaks = time_breaks(items);
     let mut moments = Vec::new();
-    let mut start = 0;
+    let mut start = window.start;
     let mut last_place: Option<(f64, f64)> = None;
-    for index in 0..items.len() {
+    for index in window.clone() {
         let item = &items[index];
         if index > start {
-            let gap = item.taken_local - items[index - 1].taken_local;
             let jumped = item
                 .location
                 .zip(last_place)
                 .is_some_and(|(here, before)| distance_km(before, here) > MOMENT_JUMP_KM);
-            if gap > MOMENT_GAP || jumped {
+            if breaks[index - 1] || jumped {
                 moments.push(start..index);
                 start = index;
                 last_place = None;
@@ -132,8 +191,8 @@ pub fn split(items: &[MomentItem]) -> Vec<Range<usize>> {
             last_place = item.location;
         }
     }
-    if start < items.len() {
-        moments.push(start..items.len());
+    if start < window.end {
+        moments.push(start..window.end);
     }
     moments
 }
@@ -268,7 +327,14 @@ fn find_trips(
 /// `home` if one is known.
 #[must_use]
 pub fn plan(items: &[MomentItem], home: Option<(f64, f64)>) -> Plan {
-    let ranges = split(items);
+    plan_window(items, 0..items.len(), home)
+}
+
+/// Like [`plan`] for the moments of `window`, a part of `items`; the rest
+/// only gives context to judge pauses at the window's edges.
+#[must_use]
+pub fn plan_window(items: &[MomentItem], window: Range<usize>, home: Option<(f64, f64)>) -> Plan {
+    let ranges = split(items, window);
     let distances: Vec<Option<f64>> = ranges
         .iter()
         .map(|range| median_distance(&items[range.clone()], home))
@@ -430,12 +496,61 @@ mod tests {
     }
 
     #[test]
-    fn gaps_over_three_hours_start_a_new_moment() {
+    fn a_pause_is_long_next_to_the_pauses_around_it() {
+        // A dense event, a pause of five hours, and another event.
         let mut timeline = Timeline::new();
-        timeline.add("2024-05-01 09:00", None, "");
-        timeline.add("2024-05-01 12:00", None, ""); // exactly three hours later
-        timeline.add("2024-05-01 15:01", None, ""); // a little more
-        assert_eq!(sizes(&plan(&timeline.sorted(), None)), vec![2, 1]);
+        timeline.burst("2024-05-01 09:00", 30, 2, None, "");
+        timeline.burst("2024-05-01 15:00", 12, 3, None, "");
+        assert_eq!(sizes(&plan(&timeline.sorted(), None)), vec![30, 12]);
+    }
+
+    #[test]
+    fn pauses_under_three_hours_never_split() {
+        let mut timeline = Timeline::new();
+        timeline.burst("2024-05-01 09:00", 30, 1, None, "");
+        timeline.burst("2024-05-01 11:50", 5, 1, None, ""); // two and a half hours
+        assert_eq!(sizes(&plan(&timeline.sorted(), None)), vec![35]);
+    }
+
+    #[test]
+    fn a_slow_day_is_judged_by_its_own_rhythm() {
+        // A photo every four hours is no reason to split the day.
+        let mut timeline = Timeline::new();
+        for hour in [7, 11, 15, 19, 23] {
+            timeline.add(&format!("2024-05-01 {hour:02}:00"), None, "");
+        }
+        assert_eq!(sizes(&plan(&timeline.sorted(), None)), vec![5]);
+    }
+
+    #[test]
+    fn two_events_on_one_day_are_two_moments() {
+        let mut timeline = Timeline::new();
+        timeline.burst("2024-05-01 08:00", 10, 5, None, "");
+        timeline.burst("2024-05-01 19:00", 10, 5, None, "");
+        assert_eq!(sizes(&plan(&timeline.sorted(), None)), vec![10, 10]);
+    }
+
+    #[test]
+    fn pauses_beyond_twelve_hours_always_split() {
+        // One photo a day: every pause is long, yet each photo stands alone.
+        let mut timeline = Timeline::new();
+        for day in 1..=5 {
+            timeline.add(&format!("2024-05-{day:02} 10:00"), None, "");
+        }
+        assert_eq!(sizes(&plan(&timeline.sorted(), None)), vec![1; 5]);
+    }
+
+    #[test]
+    fn a_window_is_judged_with_the_items_around_it() {
+        let mut timeline = Timeline::new();
+        timeline.burst("2024-05-01 09:00", 30, 2, None, "");
+        timeline.burst("2024-05-01 15:00", 12, 3, None, "");
+        let items = timeline.sorted();
+        let whole = plan(&items, None);
+        // Only the second event, with the first as context.
+        let window = plan_window(&items, 30..42, None);
+        assert_eq!(sizes(&window), vec![12]);
+        assert_eq!(window.moments[0], whole.moments[1]);
     }
 
     #[test]
@@ -487,6 +602,27 @@ mod tests {
         .expect("home");
         assert_eq!(home.days, 12);
         assert!(distance_km(home.point(), HOME) < 5.0, "{home:?}");
+    }
+
+    #[test]
+    fn a_town_split_by_the_grid_still_has_its_days_counted() {
+        // The same town, either side of a cell edge, five days each.
+        let mut timeline = Timeline::new();
+        let edge = (35.70, 51.40);
+        let west = (edge.0, edge.1 - HOME_GRID_DEGREES * 0.4);
+        let east = (edge.0, edge.1 + HOME_GRID_DEGREES * 0.4);
+        for day in 1..=10 {
+            let side = if day % 2 == 0 { west } else { east };
+            timeline.add(&format!("2024-01-{day:02} 18:00"), Some(side), "Town");
+        }
+        let items = timeline.sorted();
+        let home = find_home(
+            items
+                .iter()
+                .filter_map(|i| i.location.map(|(a, b)| (i.taken_local, a, b))),
+        )
+        .expect("home");
+        assert_eq!(home.days, 10);
     }
 
     #[test]

@@ -77,15 +77,21 @@ impl Db {
     }
 
     /// The tags that describe each moment: those at least a third of its
-    /// pictures have, most common first, at most three.
+    /// pictures have, at most three, the most distinctive first. A tag is
+    /// distinctive when many of the moment's pictures have it and few
+    /// moments do (the share of pictures times the logarithm of how many
+    /// moments there are per moment having the tag), so "beach" names a
+    /// moment before "night" does.
     pub fn moment_tags(&self) -> Result<HashMap<MomentId, Vec<String>>> {
+        let total: i64 = self
+            .conn
+            .query_row("SELECT count(*) FROM moments", [], |row| row.get(0))?;
         let mut statement = self.conn.prepare(
             "SELECT a.moment_id, t.name, count(*) AS n, m.item_count FROM asset_tags at \
              JOIN assets a ON a.id = at.asset_id JOIN moments m ON m.id = a.moment_id \
              JOIN tags t ON t.id = at.tag_id \
-             GROUP BY a.moment_id, at.tag_id ORDER BY a.moment_id, n DESC, t.norm",
+             GROUP BY a.moment_id, at.tag_id ORDER BY a.moment_id, t.norm",
         )?;
-        let mut found: HashMap<MomentId, Vec<String>> = HashMap::new();
         let rows = statement.query_map([], |row| {
             Ok((
                 MomentId(row.get(0)?),
@@ -94,15 +100,34 @@ impl Db {
                 u64_of(row.get(3)?),
             ))
         })?;
+        let mut described: Vec<(MomentId, String, f64)> = Vec::new();
+        let mut moments_with: HashMap<String, u32> = HashMap::new();
         for row in rows {
             let (moment, name, count, items) = row?;
-            let tags = found.entry(moment).or_default();
-            if count * MOMENT_TAG_SHARE >= items && tags.len() < MOMENT_TAGS {
-                tags.push(name);
+            if count * MOMENT_TAG_SHARE >= items {
+                *moments_with.entry(name.clone()).or_default() += 1;
+                #[allow(clippy::cast_precision_loss)]
+                described.push((moment, name, count as f64 / items as f64));
             }
         }
-        found.retain(|_, tags| !tags.is_empty());
-        Ok(found)
+        let mut scored: HashMap<MomentId, Vec<(f64, String)>> = HashMap::new();
+        for (moment, name, share) in described {
+            let rare = (total as f64 / f64::from(moments_with[&name])).ln();
+            scored.entry(moment).or_default().push((share * rare, name));
+        }
+        Ok(scored
+            .into_iter()
+            .map(|(moment, mut tags)| {
+                // Equal scores keep the order the rows came in: by name.
+                tags.sort_by(|a, b| b.0.total_cmp(&a.0));
+                let names = tags
+                    .into_iter()
+                    .take(MOMENT_TAGS)
+                    .map(|(_, name)| name)
+                    .collect();
+                (moment, names)
+            })
+            .collect())
     }
 
     /// Pictures the model can look at: everything outside the trash except

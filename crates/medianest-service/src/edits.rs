@@ -18,16 +18,24 @@ pub struct AssetDetail {
     pub tags: Vec<AssetTag>,
     /// The moment it belongs to.
     pub moment: Option<Moment>,
+    /// The tags that describe that moment, the most distinctive first.
+    pub moment_tags: Vec<String>,
 }
 
 impl Library {
     pub fn asset_detail(&self, id: AssetId) -> Result<AssetDetail> {
         self.read(|db| {
+            let moment = db.moment_of(id)?;
+            let moment_tags = match &moment {
+                Some(moment) => db.moment_tags()?.remove(&moment.id).unwrap_or_default(),
+                None => Vec::new(),
+            };
             Ok(AssetDetail {
                 asset: db.asset(id)?,
                 files: db.files_of(id)?,
                 tags: db.tags_of(id)?,
-                moment: db.moment_of(id)?,
+                moment,
+                moment_tags,
             })
         })
     }

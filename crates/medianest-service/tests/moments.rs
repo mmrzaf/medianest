@@ -526,6 +526,93 @@ fn redating_a_photo_moves_it_and_leaves_other_moments_alone() {
     assert!(pending.1.is_empty());
 }
 
+const PHOTOS: u32 = 80;
+
+/// Which photos share a moment, as sorted names, in time order.
+fn partition(session: &Session) -> Vec<Vec<String>> {
+    let names: std::collections::HashMap<AssetId, String> = session
+        .library
+        .read(|db| db.source_facts())
+        .expect("assets")
+        .into_iter()
+        .map(|facts| (facts.id, facts.name))
+        .collect();
+    let mut groups: Vec<(i64, Vec<String>)> = session
+        .moments()
+        .iter()
+        .map(|moment| {
+            let members = session
+                .library
+                .read(|db| {
+                    db.view_ids(
+                        &View::library()
+                            .with_query(Query::parse(&format!("moment:{}", moment.id.0))),
+                    )
+                })
+                .expect("members");
+            let mut members: Vec<String> = members.iter().map(|id| names[id].clone()).collect();
+            members.sort();
+            (moment.start_local, members)
+        })
+        .collect();
+    groups.sort();
+    groups.into_iter().map(|(_, members)| members).collect()
+}
+
+#[test]
+fn updating_after_edits_gives_the_moments_a_full_rebuild_would() {
+    let session = Session::new();
+    let pictures = session.folder("Pictures");
+    // Bursts of photos with long pauses now and then, over weeks.
+    let start =
+        chrono::NaiveDateTime::parse_from_str("2024-03-01 08:00", "%Y-%m-%d %H:%M").expect("date");
+    let mut clock = start;
+    let mut state = 12_345_u32;
+    for photo in 0..PHOTOS {
+        state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        let draw = (state >> 16) % 100;
+        // Mostly bursts, then pauses of hours, now and then of days.
+        let minutes = match draw {
+            0..50 => 1 + i64::from(draw % 17),
+            50..85 => 180 + i64::from(draw) * 11,
+            _ => 800 + i64::from(draw) * 20,
+        };
+        clock += chrono::Duration::minutes(minutes);
+        camera_photo(
+            &pictures.join(format!("P{photo:02}.jpg")),
+            photo,
+            &clock.format("%Y-%m-%d %H:%M").to_string(),
+            None,
+        );
+    }
+    session.link(&pictures);
+    session.rebuild();
+
+    // Move photos about, checking after each edit.
+    for step in 0..24_u32 {
+        state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        let name = format!("P{:02}.jpg", (state >> 16) % PHOTOS);
+        state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        let when = start + chrono::Duration::minutes(i64::from((state >> 16) % 60_000));
+        let asset = session.asset(&name);
+        session
+            .library
+            .set_taken(
+                &[asset.id],
+                medianest_core::CaptureTime::floating(
+                    when,
+                    medianest_core::DateSource::Manual,
+                    medianest_core::Confidence::High,
+                ),
+            )
+            .expect("re-date");
+        session.update();
+        let updated = partition(&session);
+        session.rebuild();
+        assert_eq!(updated, partition(&session), "after edit {step}");
+    }
+}
+
 #[test]
 fn removing_or_hiding_every_photo_of_a_moment_removes_it() {
     let session = Session::new();

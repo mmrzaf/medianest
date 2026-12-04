@@ -426,7 +426,13 @@ impl Library {
             self.write(|writer| writer.set_meta(HOME_KEY, &json))?;
         }
 
-        let mut ranges = affected_ranges(times);
+        // Whether a pause ends a moment depends on the pauses near it, so a
+        // change reaches as far as the pauses its neighbours are judged by.
+        let mut ranges = Vec::new();
+        for range in affected_ranges(times) {
+            ranges.push(self.read(|db| db.widen_by_items(range, moments::GAP_WINDOW))?);
+        }
+        let mut ranges = merge(ranges);
         loop {
             let mut grown = Vec::with_capacity(ranges.len());
             for range in &ranges {
@@ -442,8 +448,18 @@ impl Library {
         let mut total = MomentChanges::default();
         for range in ranges {
             context.checkpoint()?;
-            let items = self.read(|db| db.moment_items(range))?;
-            let plan = moments::plan(&items, now);
+            // The items on each side only give context for judging pauses.
+            let around = self.read(|db| db.widen_by_items(range, moments::GAP_WINDOW))?;
+            let items = self.read(|db| db.moment_items(around))?;
+            let inside = |item: &medianest_catalog::MomentItem| {
+                (range.start..range.end).contains(&item.taken_local)
+            };
+            let first = items.iter().position(inside).unwrap_or(items.len());
+            let end = items
+                .iter()
+                .rposition(inside)
+                .map_or(first, |last| last + 1);
+            let plan = moments::plan_window(&items, first..end, now);
             let changes =
                 self.write(|writer| writer.replace_moments(range, &plan.trips, &plan.moments))?;
             add(&mut total, changes);
