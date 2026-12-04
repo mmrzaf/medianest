@@ -2,7 +2,7 @@
 //! fields when shown, and the names of sources.
 
 use gtk::glib;
-use medianest_service::catalog::{Moment, Trip};
+use medianest_service::catalog::{Moment, MomentName, Trip};
 use medianest_service::core::{AssetSource, Day, MomentKind};
 
 use crate::i18n::{tr, trf, trn};
@@ -37,14 +37,15 @@ pub fn trip_title(trip: &Trip) -> String {
 }
 
 /// "Rome · 1 day" for part of a trip; for any other moment where it
-/// happened ("Tivoli"), or the day when no place is known ("14 Aug").
-pub fn moment_title(moment: &Moment) -> String {
+/// happened ("Tivoli"), else what its pictures show ("Beach"), else the day
+/// ("14 Aug"). `tags` are the moment's tags, the most distinctive first.
+pub fn moment_title(moment: &Moment, tags: &[String]) -> String {
     match moment.kind {
         MomentKind::Trip => trip_text(moment.place.name(), moment.start_local, moment.end_local),
-        MomentKind::DayOut | MomentKind::Everyday => moment
-            .place
-            .name()
-            .map_or_else(|| format(moment.start_local, &tr("%-e %b")), str::to_owned),
+        MomentKind::DayOut | MomentKind::Everyday => match moment.name(tags) {
+            MomentName::Place(name) | MomentName::Tag(name) => name,
+            MomentName::Day => format(moment.start_local, &tr("%-e %b")),
+        },
     }
 }
 
@@ -84,12 +85,21 @@ pub fn span(start_local: i64, end_local: i64) -> String {
     }
 }
 
-/// "14–16 Aug 2024 · 213 items".
+/// "14–16 Aug 2024 · 213 items"; within one day, with the hours it took
+/// ("14 Aug 2024 · 14:05–16:40 · 12 items"), which tells moments of one day
+/// apart.
 pub fn subtitle(start_local: i64, end_local: i64, items: u64) -> String {
-    trf(
-        "{} · {}",
-        &[&span(start_local, end_local), &crate::util::items(items)],
-    )
+    let mut when = span(start_local, end_local);
+    if Day::from_local_ms(start_local) == Day::from_local_ms(end_local) {
+        let (from, to) = (
+            format(start_local, &tr("%H:%M")),
+            format(end_local, &tr("%H:%M")),
+        );
+        if from != to {
+            when = trf("{} · {}–{}", &[&when, &from, &to]);
+        }
+    }
+    trf("{} · {}", &[&when, &crate::util::items(items)])
 }
 
 /// "2 years ago".
@@ -146,13 +156,22 @@ mod tests {
     #[test]
     fn titles_follow_the_kind() {
         let nowhere = moment(MomentKind::Everyday, AUGUST_14 + 18 * HOUR, None);
-        assert_eq!(moment_title(&nowhere), "14 Aug");
+        assert_eq!(moment_title(&nowhere, &[]), "14 Aug");
         let home = moment(MomentKind::Everyday, AUGUST_14 + 2 * HOUR, Some("Karaj"));
-        assert_eq!(moment_title(&home), "Karaj");
+        assert_eq!(moment_title(&home, &[]), "Karaj");
         let day_out = moment(MomentKind::DayOut, AUGUST_14 + 10 * HOUR, Some("Tivoli"));
-        assert_eq!(moment_title(&day_out), "Tivoli");
+        assert_eq!(moment_title(&day_out, &[]), "Tivoli");
         let somewhere = moment(MomentKind::DayOut, AUGUST_14 + 10 * HOUR, None);
-        assert_eq!(moment_title(&somewhere), "14 Aug");
+        assert_eq!(moment_title(&somewhere, &[]), "14 Aug");
+        assert_eq!(
+            moment_title(&nowhere, &["beach".to_owned(), "sea".to_owned()]),
+            "Beach"
+        );
+        assert_eq!(
+            moment_title(&home, &["beach".to_owned()]),
+            "Karaj",
+            "a place wins over a tag"
+        );
         let trip = Trip {
             id: TripId(1),
             start_local: AUGUST_14 + 9 * HOUR,
@@ -177,6 +196,14 @@ mod tests {
         assert_eq!(
             span(AUGUST_14 + 16 * 24 * HOUR, AUGUST_14 + 19 * 24 * HOUR),
             "30 Aug – 2 Sep 2024"
+        );
+        assert_eq!(
+            subtitle(AUGUST_14 + 14 * HOUR, AUGUST_14 + 16 * HOUR, 12),
+            "14 Aug 2024 · 14:00–16:00 · 12 items"
+        );
+        assert_eq!(
+            subtitle(AUGUST_14 + 14 * HOUR, AUGUST_14 + 14 * HOUR, 1),
+            "14 Aug 2024 · 1 item"
         );
         assert_eq!(years_ago(1), "1 year ago");
         assert_eq!(years_ago(3), "3 years ago");

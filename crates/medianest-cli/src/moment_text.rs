@@ -1,7 +1,7 @@
 //! Titles and date spans of moments and trips, in plain English.
 
 use chrono::{Datelike, NaiveDateTime};
-use medianest_service::catalog::{Moment, Trip};
+use medianest_service::catalog::{Moment, MomentName, Trip};
 use medianest_service::core::{Day, MomentKind, naive_from_local_ms};
 
 fn wall(local_ms: i64) -> Option<NaiveDateTime> {
@@ -28,18 +28,17 @@ pub fn trip_title(trip: &Trip) -> String {
 }
 
 /// "Rome · 1 day" for part of a trip; for any other moment where it
-/// happened ("Tivoli"), or the day when no place is known ("14 Aug").
+/// happened ("Tivoli"), else what its pictures show ("Beach"), else the day
+/// ("14 Aug"). `tags` are the moment's tags, the most distinctive first.
 #[must_use]
-pub fn moment_title(moment: &Moment) -> String {
+pub fn moment_title(moment: &Moment, tags: &[String]) -> String {
     match moment.kind {
         MomentKind::Trip => trip_text(moment.place.name(), moment.start_local, moment.end_local),
-        MomentKind::DayOut | MomentKind::Everyday => moment.place.name().map_or_else(
-            || {
-                wall(moment.start_local)
-                    .map_or_else(String::new, |time| time.format("%-d %b").to_string())
-            },
-            str::to_owned,
-        ),
+        MomentKind::DayOut | MomentKind::Everyday => match moment.name(tags) {
+            MomentName::Place(name) | MomentName::Tag(name) => name,
+            MomentName::Day => wall(moment.start_local)
+                .map_or_else(String::new, |time| time.format("%-d %b").to_string()),
+        },
     }
 }
 
@@ -66,14 +65,25 @@ pub fn span(start_local: i64, end_local: i64) -> String {
     }
 }
 
-/// "14–16 Aug 2024 · 213 items".
+/// "14–16 Aug 2024 · 213 items"; within one day, with the hours it took
+/// ("14 Aug 2024 · 14:05–16:40 · 12 items"), which tells moments of one day
+/// apart.
 #[must_use]
 pub fn subtitle(start_local: i64, end_local: i64, items: u64) -> String {
     let count = match items {
         1 => "1 item".to_owned(),
         n => format!("{n} items"),
     };
-    format!("{} · {count}", span(start_local, end_local))
+    let mut when = span(start_local, end_local);
+    if Day::from_local_ms(start_local) == Day::from_local_ms(end_local) {
+        let clock =
+            |local_ms| wall(local_ms).map_or_else(String::new, |t| t.format("%H:%M").to_string());
+        let (from, to) = (clock(start_local), clock(end_local));
+        if from != to {
+            when = format!("{when} · {from}–{to}");
+        }
+    }
+    format!("{when} · {count}")
 }
 
 /// Lowercase name of a kind for listings.
@@ -138,21 +148,22 @@ mod tests {
             "2024-08-17 20:00",
             None,
         );
-        assert_eq!(moment_title(&everyday), "17 Aug");
+        assert_eq!(moment_title(&everyday, &[]), "17 Aug");
         let day_out = moment(
             MomentKind::DayOut,
             "2024-08-18 10:00",
             "2024-08-18 16:00",
             Some("Tivoli"),
         );
-        assert_eq!(moment_title(&day_out), "Tivoli");
+        assert_eq!(moment_title(&day_out, &[]), "Tivoli");
         let nowhere = moment(
             MomentKind::DayOut,
             "2024-08-18 10:00",
             "2024-08-18 16:00",
             None,
         );
-        assert_eq!(moment_title(&nowhere), "18 Aug");
+        assert_eq!(moment_title(&nowhere, &[]), "18 Aug");
+        assert_eq!(moment_title(&nowhere, &["beach".to_owned()]), "Beach");
         let trip = Trip {
             id: TripId(1),
             start_local: at("2024-08-14 09:00"),
@@ -171,7 +182,7 @@ mod tests {
             "2024-08-15 12:00",
             Some("Rome"),
         );
-        assert_eq!(moment_title(&in_trip), "Rome · 1 day");
+        assert_eq!(moment_title(&in_trip, &[]), "Rome · 1 day");
         let rome = Trip {
             place: PlaceName {
                 city: Some("Rome".into()),
@@ -191,6 +202,10 @@ mod tests {
         assert_eq!(
             span(at("2024-08-14 09:00"), at("2024-08-14 21:00")),
             "14 Aug 2024"
+        );
+        assert_eq!(
+            subtitle(at("2024-08-14 14:05"), at("2024-08-14 16:40"), 12),
+            "14 Aug 2024 · 14:05–16:40 · 12 items"
         );
         assert_eq!(
             span(at("2024-08-30 09:00"), at("2024-09-02 21:00")),

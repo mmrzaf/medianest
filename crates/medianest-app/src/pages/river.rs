@@ -516,6 +516,11 @@ fn year_of(local_ms: i64) -> i32 {
     })
 }
 
+/// The tags describing a moment, the most distinctive first.
+fn tags_of(tags: &HashMap<MomentId, Vec<String>>, moment: MomentId) -> &[String] {
+    tags.get(&moment).map_or(&[], Vec::as_slice)
+}
+
 /// A thumbnail of `id`, decoded and ready to become a texture.
 fn thumbnail(library: &Library, id: Option<AssetId>) -> Option<Pixels> {
     let id = id?;
@@ -556,13 +561,19 @@ fn load_index(library: &Library) -> medianest_service::Result<Index> {
         .iter()
         .filter(|moment| moment.trip.is_none() && moment.item_count >= MOMENTS_PAGE_MIN_ITEMS)
     {
+        let described = tags_of(&tags, moment.id);
+        let title = moment_text::moment_title(moment, described);
         let mut subtitle =
             moment_text::subtitle(moment.start_local, moment.end_local, moment.item_count);
-        if let Some(shown) = tags.get(&moment.id) {
-            let shown: Vec<&str> = shown.iter().take(2).map(String::as_str).collect();
-            if !shown.is_empty() {
-                subtitle = format!("{} · {}", shown.join(", "), subtitle);
-            }
+        // A tag that names the moment is not said twice.
+        let shown: Vec<&str> = described
+            .iter()
+            .map(String::as_str)
+            .filter(|tag| !tag.eq_ignore_ascii_case(&title))
+            .take(2)
+            .collect();
+        if !shown.is_empty() {
+            subtitle = format!("{} · {}", shown.join(", "), subtitle);
         }
         entries.push((
             moment.start_local,
@@ -573,7 +584,7 @@ fn load_index(library: &Library) -> medianest_service::Result<Index> {
                 } else {
                     Size::Small
                 },
-                title: moment_text::moment_title(moment),
+                title,
                 subtitle,
                 target: Destination::Moment(moment.id),
                 cover: moment.cover,
@@ -597,7 +608,7 @@ fn load_index(library: &Library) -> medianest_service::Result<Index> {
                     Destination::Trip(trip.id),
                 ),
                 Memory::Moment(moment) => (
-                    moment_text::moment_title(moment),
+                    moment_text::moment_title(moment, tags_of(&tags, moment.id)),
                     moment_text::subtitle(moment.start_local, moment.end_local, moment.item_count),
                     Destination::Moment(moment.id),
                 ),
@@ -703,13 +714,19 @@ impl Section for RiverPage {
         let weak = self.this.clone();
         match *destination {
             Destination::Moment(id) => util::spawn(async move {
-                if let Ok(moment) = ctx
-                    .call(move |library| library.read(|db| db.moment(id)))
-                    .await
-                {
-                    if let Some(this) = weak.upgrade() {
-                        this.push_grid(moment_text::moment_title(&moment), format!("moment:{id}"));
-                    }
+                let found = ctx
+                    .call(move |library| {
+                        library.read(|db| {
+                            let tags = db.moment_tags()?.remove(&id).unwrap_or_default();
+                            Ok((db.moment(id)?, tags))
+                        })
+                    })
+                    .await;
+                if let (Ok((moment, tags)), Some(this)) = (found, weak.upgrade()) {
+                    this.push_grid(
+                        moment_text::moment_title(&moment, &tags),
+                        format!("moment:{id}"),
+                    );
                 }
             }),
             Destination::Trip(id) => util::spawn(async move {

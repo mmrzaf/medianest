@@ -337,7 +337,10 @@ impl InfoPanel {
         if let Some(moment) = moment {
             let row = adw::ActionRow::builder()
                 .title(tr("Moment"))
-                .subtitle(glib::markup_escape_text(&moment_text::moment_title(moment)))
+                .subtitle(glib::markup_escape_text(&moment_text::moment_title(
+                    moment,
+                    &detail.moment_tags,
+                )))
                 .activatable(true)
                 .tooltip_text(tr("Show the Moment"))
                 .css_classes(["property"])

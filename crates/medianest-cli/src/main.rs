@@ -1189,7 +1189,9 @@ fn moments(library: &Library, args: &MomentsArgs, json: bool) -> Outcome {
     if moments.is_empty() {
         println!("No moments.");
     }
+    let tags = library.read(|db| db.moment_tags()).map_err(fail)?;
     for moment in &moments {
+        let described = tags.get(&moment.id).map_or(&[][..], Vec::as_slice);
         println!(
             "{:>6}  {:<8}  {:<34}  {:>9}  {:<20}  {}",
             moment.id,
@@ -1197,7 +1199,7 @@ fn moments(library: &Library, args: &MomentsArgs, json: bool) -> Outcome {
             moment_text::subtitle(moment.start_local, moment.end_local, moment.item_count),
             moment_text::distance(moment.distance_km),
             moment.place.name().unwrap_or("—"),
-            moment_text::moment_title(moment)
+            moment_text::moment_title(moment, described)
         );
     }
     Ok(())
