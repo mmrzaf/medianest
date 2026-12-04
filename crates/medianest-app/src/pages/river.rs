@@ -1,5 +1,5 @@
-//! The River: the front page of a library. A cover from this day or the
-//! latest trip, then the moments of your life flowing downward, newest first.
+//! The River: the front page of a library. A cover from this day or a
+//! random trip or moment, then the moments of your life flowing downward, newest first.
 //! A trip is a large mosaic, a day out a wide card and every other moment a
 //! small tile, so the size of a card tells how much it mattered.
 
@@ -19,7 +19,7 @@ use super::Section;
 use super::timeline::{TimelineKind, TimelineOptions, TimelinePage};
 use crate::chrome::Chrome;
 use crate::context::{Ctx, Destination};
-use crate::i18n::tr;
+use crate::i18n::{tr, trf};
 use crate::moment_text;
 use crate::textures::{self, Pixels};
 use crate::tile::{self, GAP, Tile};
@@ -78,12 +78,13 @@ enum Index {
     /// No photos at all.
     Empty,
     /// Moments are turned off, or none exist yet.
-    NoMoments {
-        understanding: bool,
-    },
+    NoMoments { understanding: bool },
     Moments {
         cover: Cover,
         entries: Vec<Entry>,
+        /// The query of the entry chosen at random for the cover, if the
+        /// cover is one, so that it can stay while the page reloads.
+        chosen: Option<String>,
     },
 }
 
@@ -104,6 +105,9 @@ pub struct RiverPage {
     generation: Cell<u64>,
     stale: Cell<bool>,
     debounce: Debounce,
+    /// The entry that is the cover, when no memory is: chosen once, so that
+    /// the cover does not change whenever the library does.
+    chosen: RefCell<Option<String>>,
 }
 
 impl RiverPage {
@@ -184,6 +188,7 @@ impl RiverPage {
             generation: Cell::new(0),
             stale: Cell::new(true),
             debounce: Debounce::new(400),
+            chosen: RefCell::default(),
         });
         let weak = this.this.clone();
         this.scroller.vadjustment().connect_value_changed(move |_| {
@@ -200,8 +205,9 @@ impl RiverPage {
         self.generation.set(generation);
         let ctx = Rc::clone(&self.ctx);
         let weak = self.this.clone();
+        let keep = self.chosen.borrow().clone();
         util::spawn(async move {
-            let index = ctx.call(load_index).await;
+            let index = ctx.call(move |library| load_index(library, keep)).await;
             let Some(this) = weak.upgrade() else { return };
             if this.generation.get() != generation {
                 return;
@@ -242,7 +248,12 @@ impl RiverPage {
                 &tr("Moments appear here once MediaNest has looked at where and when your photos were taken."),
                 &[("win.go-photos", tr("Open the _Gallery"), true)],
             ),
-            Index::Moments { cover, entries } => {
+            Index::Moments {
+                cover,
+                entries,
+                chosen,
+            } => {
+                self.chosen.replace(chosen);
                 self.cover_slot.append(&self.cover(&cover));
                 self.entries.replace(Rc::new(entries));
                 self.stack.set_visible_child_name("river");
@@ -536,7 +547,7 @@ fn thumbnail(library: &Library, id: Option<AssetId>) -> Option<Pixels> {
 
 /// What the page needs before it can draw anything: the cover, and every
 /// trip and moment, newest first, without their pictures.
-fn load_index(library: &Library) -> medianest_service::Result<Index> {
+fn load_index(library: &Library, keep: Option<String>) -> medianest_service::Result<Index> {
     let stats = library.read(Db::stats)?;
     if stats.assets.saturating_sub(stats.trashed) == 0 {
         return Ok(Index::Empty);
@@ -604,9 +615,10 @@ fn load_index(library: &Library) -> medianest_service::Result<Index> {
         return Ok(Index::NoMoments { understanding });
     }
     entries.sort_by_key(|(start, _)| std::cmp::Reverse(*start));
-    let mut entries: Vec<Entry> = entries.into_iter().map(|(_, entry)| entry).collect();
+    let entries: Vec<Entry> = entries.into_iter().map(|(_, entry)| entry).collect();
 
     let today = chrono::Local::now().date_naive();
+    let mut chosen = None;
     let cover = match library.on_this_day(today)? {
         Some(found) => {
             let (title, subtitle, target) = match &found.memory {
@@ -633,23 +645,43 @@ fn load_index(library: &Library) -> medianest_service::Result<Index> {
                 pixels: thumbnail(library, found.memory.cover()),
             }
         }
-        // The latest moment is the cover, so the river starts after it.
+        // Otherwise one of the moments, or trips, picked at random.
         None => {
-            let latest = entries.remove(0);
+            let shown: Vec<usize> = (0..entries.len())
+                .filter(|&at| entries[at].cover.is_some())
+                .collect();
+            let kept = shown
+                .iter()
+                .copied()
+                .find(|&at| keep.as_deref() == Some(entries[at].query.as_str()));
+            let at = kept.unwrap_or_else(|| {
+                let draw = glib::random_int_range(0, i32::try_from(shown.len()).unwrap_or(1));
+                shown
+                    .get(usize::try_from(draw).unwrap_or(0))
+                    .copied()
+                    .unwrap_or(0)
+            });
+            let entry = &entries[at];
+            chosen = Some(entry.query.clone());
+            let year = entry.year.to_string();
             Cover {
-                kicker: if latest.size == Size::Large {
-                    tr("Your latest trip")
+                kicker: if entry.size == Size::Large {
+                    trf("A trip from {}", &[&year])
                 } else {
-                    tr("Your latest moment")
+                    trf("A moment from {}", &[&year])
                 },
-                title: latest.title,
-                subtitle: latest.subtitle,
-                target: latest.target,
-                pixels: thumbnail(library, latest.cover),
+                title: entry.title.clone(),
+                subtitle: entry.subtitle.clone(),
+                target: entry.target.clone(),
+                pixels: thumbnail(library, entry.cover),
             }
         }
     };
-    Ok(Index::Moments { cover, entries })
+    Ok(Index::Moments {
+        cover,
+        entries,
+        chosen,
+    })
 }
 
 /// The pictures of a year of cards: one each, three for a trip.

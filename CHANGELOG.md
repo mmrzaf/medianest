@@ -3,7 +3,7 @@
 ## Unreleased
 
 - **A new way around.** The sidebar is gone. MediaNest opens on **Home**: a
-  cover from this day or your latest trip, then your moments by year as
+  cover from this day or a random trip or moment, then your moments by year as
   cards sized by importance, trips as mosaics. **Map** and **Gallery**
   buttons float in the corner; Tags, Folders, Review, Trash and Library
   Health are in the main menu, with a dot while Review has items. The

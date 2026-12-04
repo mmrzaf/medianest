@@ -33,7 +33,7 @@ and runs on Wayland and X11.
 - **Places.** A map of where photos were taken. Place names come from an
   offline database; map images are optional.
 - **Home.** MediaNest opens on a cover from this day in an earlier year or
-  your latest trip, then your life by year: photos are grouped into moments
+  a trip or moment picked at random, then your life by year: photos are grouped into moments
   by time and place and days far from home into trips, each card sized by how
   much it mattered. Everything is worked out on your computer.
 - **Every photo tagged.** After one download, asked for once, a recognition

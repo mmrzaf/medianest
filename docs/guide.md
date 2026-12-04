@@ -52,7 +52,7 @@ where you can pause or stop; stopping is always safe.
 ## Finding your way around
 
 MediaNest opens on **Home**: a large cover from this day in an earlier year,
-or else your latest trip or moment, and below it your life by year. Trips
+or else a trip or moment picked at random (it stays while the app is open), and below it your life by year. Trips
 are large cards showing three of their photos, days out are wide cards and
 every other moment is a small tile, so the size of a card tells how much it
 mattered. Click a card to see its photos; the back arrow, **Alt+Left** or
