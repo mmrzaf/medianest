@@ -14,6 +14,7 @@ use medianest_service::{Event, FolderNode, Lane};
 use super::Section;
 use super::timeline::{TimelineKind, TimelineOptions, TimelinePage};
 use crate::context::Ctx;
+use crate::frame;
 use crate::i18n::{tr, trf, trn};
 use crate::util::{self, Debounce};
 
@@ -51,9 +52,8 @@ pub struct FoldersPage {
 }
 
 impl FoldersPage {
-    pub fn new(ctx: Rc<Ctx>, toggle: gtk::ToggleButton) -> Rc<Self> {
-        let header = adw::HeaderBar::new();
-        header.pack_start(&toggle);
+    pub fn new(ctx: Rc<Ctx>) -> Rc<Self> {
+        let header = frame::header(&tr("Folders"));
         let add = gtk::Button::builder()
             .icon_name("folder-new-symbolic")
             .action_name("win.add-folder")
@@ -316,7 +316,7 @@ impl FoldersPage {
             ctx.confirm(
                 &trf("Remove “{}” From the Library?", &[&name]),
                 &trf(
-                    "{} found there will no longer be shown, with their tags and albums. The \
+                    "{} found there will no longer be shown, with their tags. The \
                      files themselves are not touched.",
                     &[&util::items(count)],
                 ),
@@ -402,7 +402,6 @@ impl FoldersPage {
                         empty_icon: "folder-symbolic",
                         empty_title: tr("Empty Folder"),
                         empty_description: String::new(),
-                        sidebar_toggle: None,
                     },
                 );
                 this.nav.push(&timeline.navigation_page());

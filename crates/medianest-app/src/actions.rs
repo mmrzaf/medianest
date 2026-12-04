@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
-use medianest_service::core::{AlbumId, AssetId, SourceKind};
+use medianest_service::core::{AssetId, SourceKind, TagId};
 use medianest_service::vault::LinkedPolicy;
 
 use crate::context::Ctx;
@@ -237,68 +237,35 @@ pub fn delete_forever(ctx: &Rc<Ctx>, ids: Vec<AssetId>) {
     );
 }
 
-pub fn add_to_album(ctx: &Rc<Ctx>, album: AlbumId, name: String, ids: Vec<AssetId>) {
-    let ctx = Rc::clone(ctx);
-    util::spawn(async move {
-        let change = ids.clone();
-        match ctx
-            .call(move |library| library.add_to_album(album, &change))
-            .await
-        {
-            Ok(added) => {
-                let undo_ctx = Rc::clone(&ctx);
-                let message = trf("{} added to “{}”", &[&util::items(added as u64), &name]);
-                ctx.toast_undo(&message, move || {
-                    remove_from_album(&undo_ctx, album, ids, false)
-                });
-            }
-            Err(error) => ctx.error(&tr("Could not add to the album"), &error),
-        }
-    });
-}
-
-pub fn remove_from_album(ctx: &Rc<Ctx>, album: AlbumId, ids: Vec<AssetId>, offer_undo: bool) {
+/// Takes a tag off photos. A tag MediaNest looks for learns that they do not
+/// show it, and does not put it back.
+pub fn remove_tag(ctx: &Rc<Ctx>, tag: TagId, ids: Vec<AssetId>) {
     let ctx = Rc::clone(ctx);
     util::spawn(async move {
         let change = ids.clone();
         if let Err(error) = ctx
-            .call(move |library| library.remove_from_album(album, &change))
+            .call(move |library| library.correct_tag(&change, tag, false))
             .await
         {
-            ctx.error(&tr("Could not remove from the album"), &error);
+            ctx.error(&tr("Could not remove the tag"), &error);
             return;
         }
-        if offer_undo {
-            let undo_ctx = Rc::clone(&ctx);
-            ctx.toast_undo(
-                &trn(
-                    "{} item removed from the album",
-                    "{} items removed from the album",
-                    count(&ids),
-                ),
-                move || {
-                    let ctx = undo_ctx;
-                    util::spawn(async move {
-                        let _ = ctx
-                            .call(move |library| library.add_to_album(album, &ids))
-                            .await;
-                    });
-                },
-            );
-        }
-    });
-}
-
-pub fn set_cover(ctx: &Rc<Ctx>, album: AlbumId, id: AssetId) {
-    let ctx = Rc::clone(ctx);
-    util::spawn(async move {
-        match ctx
-            .call(move |library| library.set_album_cover(album, Some(id)))
-            .await
-        {
-            Ok(()) => ctx.toast(&tr("Album cover changed")),
-            Err(error) => ctx.error(&tr("Could not change the cover"), &error),
-        }
+        let undo_ctx = Rc::clone(&ctx);
+        ctx.toast_undo(
+            &trn(
+                "Tag removed from {} item",
+                "Tag removed from {} items",
+                count(&ids),
+            ),
+            move || {
+                let ctx = undo_ctx;
+                util::spawn(async move {
+                    let _ = ctx
+                        .call(move |library| library.correct_tag(&ids, tag, true))
+                        .await;
+                });
+            },
+        );
     });
 }
 

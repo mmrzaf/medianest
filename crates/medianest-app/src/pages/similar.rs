@@ -11,6 +11,7 @@ use medianest_service::core::AssetId;
 
 use crate::actions;
 use crate::context::Ctx;
+use crate::frame;
 use crate::i18n::{tr, trn};
 use crate::textures;
 use crate::thumb::Thumb;
@@ -45,16 +46,8 @@ impl SimilarPage {
         let list = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .spacing(24)
-            .margin_top(24)
-            .margin_bottom(24)
-            .margin_start(12)
-            .margin_end(12)
             .build();
-        let clamp = adw::Clamp::builder().maximum_size(900).child(&list).build();
-        let scroller = gtk::ScrolledWindow::builder()
-            .hscrollbar_policy(gtk::PolicyType::Never)
-            .child(&clamp)
-            .build();
+        let scroller = frame::scrolled(&list, frame::LIST_WIDTH);
         let status = adw::StatusPage::builder()
             .paintable(&adw::SpinnerPaintable::new(None::<&gtk::Widget>))
             .title(tr("Comparing Photos…"))

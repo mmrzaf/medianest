@@ -15,7 +15,11 @@ mod imp {
     use super::*;
     use crate::util;
 
+    /// Width of what is drawn: year labels and the month bubble.
     const WIDTH: i32 = 76;
+    /// Width of the edge strip that takes the pointer; everything left of it
+    /// belongs to the photos underneath.
+    const GRAB: f64 = 18.0;
     /// Seconds the scrubber stays visible after scrolling.
     const LINGER_MS: u64 = 1400;
 
@@ -121,6 +125,12 @@ mod imp {
                 gtk::Orientation::Horizontal => (WIDTH, WIDTH, -1, -1),
                 _ => (0, 0, -1, -1),
             }
+        }
+
+        fn contains(&self, x: f64, y: f64) -> bool {
+            let obj = self.obj();
+            let (width, height) = (f64::from(obj.width()), f64::from(obj.height()));
+            x >= width - GRAB && x < width && (0.0..height).contains(&y)
         }
 
         fn snapshot(&self, snapshot: &gtk::Snapshot) {

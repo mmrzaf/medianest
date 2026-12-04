@@ -13,7 +13,7 @@ pub fn show(ctx: &Rc<Ctx>) {
         .search_enabled(false)
         .build();
     dialog.add(&general_page(ctx));
-    dialog.add(&library_page(ctx, &dialog));
+    dialog.add(&library_page(ctx));
     dialog.present(Some(&ctx.window));
 }
 
@@ -94,7 +94,7 @@ fn general_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
     page
 }
 
-fn library_page(ctx: &Rc<Ctx>, dialog: &adw::PreferencesDialog) -> adw::PreferencesPage {
+fn library_page(ctx: &Rc<Ctx>) -> adw::PreferencesPage {
     let settings = ctx.library.settings();
     let page = adw::PreferencesPage::builder()
         .title(tr("Library"))
@@ -128,12 +128,12 @@ fn library_page(ctx: &Rc<Ctx>, dialog: &adw::PreferencesDialog) -> adw::Preferen
     );
     moments.add(&understand);
     page.add(&moments);
-    let labels = super::labels::group(ctx, dialog);
+    let recognition = super::recognition::group(ctx);
     understand
-        .bind_property("active", &labels, "sensitive")
+        .bind_property("active", &recognition, "sensitive")
         .sync_create()
         .build();
-    page.add(&labels);
+    page.add(&recognition);
 
     let safety = adw::PreferencesGroup::builder()
         .title(tr("Safety"))

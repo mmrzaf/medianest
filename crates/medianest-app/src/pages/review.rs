@@ -15,6 +15,7 @@ use super::Section;
 use super::similar::SimilarPage;
 use super::timeline::{TimelineKind, TimelineOptions, TimelinePage};
 use crate::context::Ctx;
+use crate::frame;
 use crate::i18n::{tr, trf, trn};
 use crate::util::{self, Debounce};
 
@@ -74,15 +75,14 @@ pub struct ReviewPage {
 }
 
 impl ReviewPage {
-    pub fn new(ctx: Rc<Ctx>, toggle: gtk::ToggleButton) -> Rc<Self> {
-        let header = adw::HeaderBar::new();
-        header.pack_start(&toggle);
+    pub fn new(ctx: Rc<Ctx>) -> Rc<Self> {
+        let header = frame::header(&tr("Review"));
         let page = adw::PreferencesPage::new();
-        let empty = adw::StatusPage::builder()
-            .icon_name("mn-check-badge-symbolic")
-            .title(tr("All Clear"))
-            .description(tr("Nothing needs your attention."))
-            .build();
+        let empty = frame::status(
+            "mn-check-badge-symbolic",
+            &tr("All Clear"),
+            &tr("Nothing needs your attention."),
+        );
         let similar = gtk::Button::builder()
             .label(tr("Find _Similar Photos"))
             .use_underline(true)
@@ -272,7 +272,6 @@ impl ReviewPage {
                     empty_icon: "mn-check-badge-symbolic",
                     empty_title: tr("All Dated"),
                     empty_description: tr("Every item has a date now."),
-                    sidebar_toggle: None,
                 },
             );
             this.nav.push(&page.navigation_page());

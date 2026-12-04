@@ -42,7 +42,6 @@ pub fn show(parent: &adw::ApplicationWindow) {
                 ("<Control>f", tr("Search")),
                 ("<Control>o", tr("Open library")),
                 ("<Control>z", tr("Undo")),
-                ("F9", tr("Show or hide the sidebar")),
                 ("<Control>comma", tr("Preferences")),
                 ("<Control>question", tr("Keyboard shortcuts")),
                 ("<Control>w", tr("Close window")),
@@ -52,10 +51,10 @@ pub fn show(parent: &adw::ApplicationWindow) {
         (
             tr("Navigation"),
             vec![
-                ("<Alt>1", tr("Photos")),
-                ("<Alt>2", tr("Albums")),
-                ("<Alt>3", tr("Places")),
-                ("<Alt>4", tr("Review")),
+                ("<Alt>Home", tr("Home")),
+                ("<Control>g", tr("Gallery")),
+                ("<Alt>1", tr("Places")),
+                ("<Alt>2", tr("Tags")),
             ],
         ),
         (

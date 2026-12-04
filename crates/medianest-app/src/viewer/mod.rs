@@ -12,7 +12,7 @@ use adw::prelude::*;
 use gtk::{gdk, gio, glib};
 use medianest_service::AssetDetail;
 use medianest_service::catalog::{TimelineItem, flags};
-use medianest_service::core::{AlbumId, AssetId};
+use medianest_service::core::AssetId;
 
 use crate::actions;
 use crate::context::Ctx;
@@ -25,20 +25,20 @@ use info::InfoPanel;
 use zoom_image::ZoomImage;
 
 /// Opens the viewer on the grid's item at `index`.
-pub fn open(ctx: &Rc<Ctx>, grid: &PhotoGrid, index: usize, album: Option<AlbumId>, trash: bool) {
+pub fn open(ctx: &Rc<Ctx>, grid: &PhotoGrid, index: usize, trash: bool) {
     if ctx.nav.find_page("viewer").is_some() {
         return;
     }
-    let viewer = Viewer::new(Rc::clone(ctx), grid, index, album, trash);
+    let viewer = Viewer::new(Rc::clone(ctx), grid, index, trash);
     ctx.nav.push(&viewer.page);
 }
 
 /// Opens the viewer with the information panel shown.
-pub fn open_with_info(ctx: &Rc<Ctx>, grid: &PhotoGrid, index: usize, album: Option<AlbumId>) {
+pub fn open_with_info(ctx: &Rc<Ctx>, grid: &PhotoGrid, index: usize) {
     if ctx.nav.find_page("viewer").is_some() {
         return;
     }
-    let viewer = Viewer::new(Rc::clone(ctx), grid, index, album, false);
+    let viewer = Viewer::new(Rc::clone(ctx), grid, index, false);
     viewer.split.set_show_sidebar(true);
     ctx.nav.push(&viewer.page);
 }
@@ -54,7 +54,6 @@ struct Viewer {
     items: RefCell<Rc<Vec<TimelineItem>>>,
     index: Cell<usize>,
     grid: glib::WeakRef<PhotoGrid>,
-    album: Option<AlbumId>,
     trash: bool,
     page: adw::NavigationPage,
     toolbar: adw::ToolbarView,
@@ -83,13 +82,7 @@ struct Viewer {
 }
 
 impl Viewer {
-    fn new(
-        ctx: Rc<Ctx>,
-        grid: &PhotoGrid,
-        index: usize,
-        album: Option<AlbumId>,
-        trash: bool,
-    ) -> Rc<Self> {
+    fn new(ctx: Rc<Ctx>, grid: &PhotoGrid, index: usize, trash: bool) -> Rc<Self> {
         let image = ZoomImage::default();
         let video = gtk::Video::builder()
             .autoplay(true)
@@ -268,7 +261,6 @@ impl Viewer {
             items: RefCell::new(grid.items()),
             index: Cell::new(index),
             grid: grid.downgrade(),
-            album,
             trash,
             page,
             toolbar,
@@ -312,19 +304,9 @@ impl Viewer {
             edit.append(Some(&tr("Rotate _Left")), Some("viewer.rotate-left"));
             edit.append(Some(&tr("Rotate _Right")), Some("viewer.rotate-right"));
             edit.append(Some(&tr("Change _Date…")), Some("viewer.date"));
-            edit.append(Some(&tr("Add to _Album…")), Some("viewer.album"));
             edit.append(Some(&tr("_Tags…")), Some("viewer.tag"));
             edit.append(Some(&tr("_Hide")), Some("viewer.hide"));
             menu.append_section(None, &edit);
-            if self.album.is_some() {
-                let album = gio::Menu::new();
-                album.append(Some(&tr("Use as Album _Cover")), Some("viewer.set-cover"));
-                album.append(
-                    Some(&tr("Re_move From Album")),
-                    Some("viewer.remove-from-album"),
-                );
-                menu.append_section(None, &album);
-            }
         }
         let files = gio::Menu::new();
         files.append(Some(&tr("_Copy")), Some("viewer.copy"));
@@ -419,7 +401,7 @@ impl Viewer {
                             this.refresh_detail();
                         }
                     }
-                    medianest_service::Event::LabelsChanged => this.refresh_detail(),
+                    medianest_service::Event::TagsChanged => this.refresh_detail(),
                     _ => {}
                 }
             }
@@ -488,10 +470,6 @@ impl Viewer {
             Box::new(|this, id| crate::dialogs::date::show(&this.ctx, vec![id])),
         );
         add(
-            "album",
-            Box::new(|this, id| crate::dialogs::albums::show(&this.ctx, vec![id])),
-        );
-        add(
             "tag",
             Box::new(|this, id| crate::dialogs::tags::show(&this.ctx, vec![id])),
         );
@@ -546,19 +524,6 @@ impl Viewer {
                 }
             }),
         );
-        if let Some(album) = self.album {
-            add(
-                "set-cover",
-                Box::new(move |this, id| actions::set_cover(&this.ctx, album, id)),
-            );
-            add(
-                "remove-from-album",
-                Box::new(move |this, id| {
-                    actions::remove_from_album(&this.ctx, album, vec![id], true);
-                    this.remove_current();
-                }),
-            );
-        }
         for rating in 0..=5u8 {
             add(
                 &format!("rate-{rating}"),

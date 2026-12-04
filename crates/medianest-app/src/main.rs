@@ -2,10 +2,12 @@
 
 mod actions;
 mod application;
+mod chrome;
 mod config;
 mod context;
 mod dialogs;
 mod filmstrips;
+mod frame;
 mod grid;
 mod i18n;
 mod library_view;
@@ -15,6 +17,7 @@ mod player;
 mod resources;
 mod textures;
 mod thumb;
+mod tile;
 mod util;
 mod viewer;
 mod welcome;

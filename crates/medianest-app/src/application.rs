@@ -135,13 +135,16 @@ impl Application {
             &["<Control>plus", "<Control>equal", "<Control>KP_Add"],
         );
         app.set_accels_for_action("win.zoom-out", &["<Control>minus", "<Control>KP_Subtract"]);
-        app.set_accels_for_action("win.toggle-sidebar", &["F9"]);
         app.set_accels_for_action("win.preferences", &["<Control>comma"]);
         app.set_accels_for_action("win.undo", &["<Control>z"]);
-        app.set_accels_for_action("win.go-photos", &["<Alt>1"]);
-        app.set_accels_for_action("win.go-albums", &["<Alt>2"]);
-        app.set_accels_for_action("win.go-places", &["<Alt>3"]);
-        app.set_accels_for_action("win.go-review", &["<Alt>4"]);
+        app.set_accels_for_action("win.go-back", &["<Alt>Left", "<Alt>Home"]);
+        for (action, accel) in [
+            ("win.go-photos", "<Control>g"),
+            ("win.go-places", "<Alt>1"),
+            ("win.go-tags", "<Alt>2"),
+        ] {
+            app.set_accels_for_action(action, &[accel]);
+        }
     }
 
     fn show_about(&self) {

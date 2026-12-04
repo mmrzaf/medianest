@@ -1,12 +1,11 @@
 //! The sections of a library and the pages they push.
 
 pub mod activity;
-pub mod albums;
 pub mod folders;
 pub mod health;
-pub mod moments;
 pub mod places;
 pub mod review;
+pub mod river;
 pub mod similar;
 pub mod tags;
 pub mod timeline;
@@ -15,7 +14,7 @@ use medianest_service::Event;
 
 use crate::context::Destination;
 
-/// A section shown from the sidebar.
+/// A page of a library, such as Home, the Gallery or Tags.
 pub trait Section {
     fn widget(&self) -> gtk::Widget;
 

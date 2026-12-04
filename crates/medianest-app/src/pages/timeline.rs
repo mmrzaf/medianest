@@ -1,4 +1,4 @@
-//! A page of photos: the library, a filter, an album, a folder or the trash.
+//! A page of photos: the library, a filter, a tag, a folder or the trash.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -6,32 +6,123 @@ use std::rc::Rc;
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
 use medianest_service::Event;
-use medianest_service::catalog::{TimelineItem, View, flags};
+use medianest_service::catalog::{Scope, Sort, TimelineItem, View, flags};
 use medianest_service::core::query::Query;
-use medianest_service::core::{AlbumId, AssetId, AssetSource};
-use medianest_service::{Memory, OnThisDay};
+use medianest_service::core::{AssetId, AssetSource, TagId};
 
 use super::Section;
 use crate::actions;
-use crate::context::{Ctx, Destination};
+use crate::context::Ctx;
 use crate::grid::{PhotoGrid, Scrubber, Sections};
 use crate::i18n::{tr, trn};
 use crate::moment_text;
-use crate::textures;
-use crate::thumb::Thumb;
 use crate::util::{self, Debounce};
 
 /// What kind of collection a page shows, which decides its actions.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TimelineKind {
-    /// Everything: the main Photos section.
+    /// Everything: the main Photos section, narrowed by a [`Filter`].
     Library,
-    /// A fixed filter such as Favorites or a tag.
+    /// A fixed filter such as a tag.
     Filtered,
-    Recent,
     Trash,
-    /// A manual album, in its own order.
-    Album(AlbumId),
+    /// The photos of a tag, which can be taken off some of them.
+    Tag(TagId),
+}
+
+/// How the Photos section is narrowed, chosen from the switcher above it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Filter {
+    #[default]
+    All,
+    Favorites,
+    Videos,
+    Recent,
+}
+
+impl Filter {
+    const ALL: [Self; 4] = [Self::All, Self::Favorites, Self::Videos, Self::Recent];
+    const RECENT_DAYS: i64 = 30;
+
+    fn key(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::Favorites => "favorites",
+            Self::Videos => "videos",
+            Self::Recent => "recent",
+        }
+    }
+
+    fn from_key(key: &str) -> Self {
+        Self::ALL
+            .into_iter()
+            .find(|filter| filter.key() == key)
+            .unwrap_or_default()
+    }
+
+    fn label(self) -> String {
+        match self {
+            Self::All => tr("All"),
+            Self::Favorites => tr("Favorites"),
+            Self::Videos => tr("Videos"),
+            Self::Recent => tr("Recently Added"),
+        }
+    }
+
+    fn title(self) -> String {
+        match self {
+            Self::All => tr("Gallery"),
+            other => other.label(),
+        }
+    }
+
+    fn view(self) -> View {
+        match self {
+            Self::All => View::library(),
+            Self::Favorites => View::library().with_query(Query::parse("is:fav")),
+            Self::Videos => View::library().with_query(Query::parse("is:video")),
+            Self::Recent => View {
+                scope: Scope::AddedSince(
+                    medianest_service::core::now_ms() - Self::RECENT_DAYS * 86_400_000,
+                ),
+                query: Query::default(),
+                sort: Sort::RecentlyAdded,
+            },
+        }
+    }
+
+    fn sections(self) -> Sections {
+        match self {
+            Self::Recent => Sections::None,
+            _ => Sections::ByDate,
+        }
+    }
+
+    /// The icon, title and description of the empty page.
+    fn empty(self) -> (&'static str, String, String) {
+        match self {
+            Self::All => (
+                "image-x-generic-symbolic",
+                tr("No Photos Yet"),
+                tr("Import photos and videos from a camera, phone or folder to get started."),
+            ),
+            Self::Favorites => (
+                "mn-heart-outline-symbolic",
+                tr("No Favorites"),
+                tr("Mark photos with the heart button or press F to find them here."),
+            ),
+            Self::Videos => (
+                "camera-video-symbolic",
+                tr("No Videos"),
+                tr("Videos you import appear here."),
+            ),
+            Self::Recent => (
+                "document-open-recent-symbolic",
+                tr("Nothing Added Recently"),
+                tr("Items added in the last 30 days appear here."),
+            ),
+        }
+    }
 }
 
 pub struct TimelineOptions {
@@ -42,112 +133,14 @@ pub struct TimelineOptions {
     pub empty_icon: &'static str,
     pub empty_title: String,
     pub empty_description: String,
-    pub sidebar_toggle: Option<gtk::ToggleButton>,
-}
-
-/// A trip or moment from this day in an earlier year, above the timeline.
-struct MemoryCard {
-    revealer: gtk::Revealer,
-    open: gtk::Button,
-    close: gtk::Button,
-    cover: Thumb,
-    when: gtk::Label,
-    title: gtk::Label,
-    target: Rc<RefCell<Option<Destination>>>,
-    /// The day the card was last filled for.
-    day: Cell<Option<chrono::NaiveDate>>,
-}
-
-impl MemoryCard {
-    fn new() -> Self {
-        let cover = Thumb::new(56, 8.0);
-        let when = gtk::Label::builder()
-            .xalign(0.0)
-            .css_classes(["caption", "dim-label"])
-            .build();
-        let title = gtk::Label::builder()
-            .xalign(0.0)
-            .ellipsize(gtk::pango::EllipsizeMode::End)
-            .css_classes(["heading"])
-            .build();
-        let labels = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .valign(gtk::Align::Center)
-            .spacing(2)
-            .build();
-        labels.append(&when);
-        labels.append(&title);
-        let inner = gtk::Box::builder().spacing(12).build();
-        inner.append(&cover);
-        inner.append(&labels);
-        let open = gtk::Button::builder()
-            .child(&inner)
-            .hexpand(true)
-            .css_classes(["flat", "memory-open"])
-            .build();
-        let close = gtk::Button::builder()
-            .icon_name("window-close-symbolic")
-            .valign(gtk::Align::Center)
-            .margin_end(6)
-            .css_classes(["flat", "circular"])
-            .tooltip_text(tr("Hide Until Tomorrow"))
-            .build();
-        let card = gtk::Box::builder()
-            .spacing(6)
-            .margin_top(12)
-            .margin_start(12)
-            .margin_end(12)
-            .css_classes(["card", "memory-card"])
-            .build();
-        card.append(&open);
-        card.append(&close);
-        let clamp = adw::Clamp::builder().maximum_size(720).child(&card).build();
-        let revealer = gtk::Revealer::builder()
-            .child(&clamp)
-            .transition_type(gtk::RevealerTransitionType::SlideDown)
-            .reveal_child(false)
-            .build();
-        Self {
-            revealer,
-            open,
-            close,
-            cover,
-            when,
-            title,
-            target: Rc::default(),
-            day: Cell::new(None),
-        }
-    }
-
-    fn show(&self, found: Option<OnThisDay>, cover: Option<gdk::Texture>) {
-        let Some(found) = found else {
-            self.revealer.set_reveal_child(false);
-            return;
-        };
-        let (title, target) = match &found.memory {
-            Memory::Trip(trip) => (moment_text::trip_title(trip), Destination::Trip(trip.id)),
-            Memory::Moment(moment) => (
-                moment_text::moment_title(moment),
-                Destination::Moment(moment.id),
-            ),
-        };
-        let when = moment_text::years_ago(found.years_ago);
-        self.when.set_label(&when);
-        self.title.set_label(&title);
-        self.cover.set_texture(cover.as_ref());
-        self.open
-            .update_property(&[gtk::accessible::Property::Label(&format!(
-                "{when}: {title}"
-            ))]);
-        *self.target.borrow_mut() = Some(target);
-        self.revealer.set_reveal_child(true);
-    }
 }
 
 pub struct TimelinePage {
     this: std::rc::Weak<Self>,
     ctx: Rc<Ctx>,
     kind: TimelineKind,
+    filter: Cell<Filter>,
+    filters: Option<adw::ToggleGroup>,
     base_view: RefCell<View>,
     search_query: RefCell<Query>,
     root: adw::ToolbarView,
@@ -165,7 +158,6 @@ pub struct TimelinePage {
     normal_end: gtk::Box,
     select_cancel: gtk::Button,
     select_all: gtk::Button,
-    start_toggle: Option<gtk::ToggleButton>,
     actions: gio::SimpleActionGroup,
     empty_text: (String, String, &'static str),
     generation: Cell<u64>,
@@ -175,7 +167,6 @@ pub struct TimelinePage {
     suggest_debounce: Debounce,
     on_selection_title: RefCell<String>,
     subtitle: RefCell<String>,
-    memory: Option<MemoryCard>,
 }
 
 impl std::fmt::Debug for TimelinePage {
@@ -187,6 +178,23 @@ impl std::fmt::Debug for TimelinePage {
 }
 
 impl TimelinePage {
+    /// The Photos section: everything, narrowed by the switcher on top.
+    pub fn library(ctx: Rc<Ctx>) -> Rc<Self> {
+        let (empty_icon, empty_title, empty_description) = Filter::All.empty();
+        Self::new(
+            ctx,
+            TimelineOptions {
+                title: Filter::All.title(),
+                view: Filter::All.view(),
+                kind: TimelineKind::Library,
+                searchable: true,
+                empty_icon,
+                empty_title,
+                empty_description,
+            },
+        )
+    }
+
     pub fn new(ctx: Rc<Ctx>, options: TimelineOptions) -> Rc<Self> {
         let grid = PhotoGrid::new(Rc::clone(&ctx.loader), Rc::clone(&ctx.filmstrips));
         {
@@ -194,11 +202,9 @@ impl TimelinePage {
             grid.set_zoom(config.zoom);
             grid.set_square(config.square_tiles);
         }
-        if matches!(options.kind, TimelineKind::Album(_) | TimelineKind::Recent) {
-            grid.set_sections(Sections::None);
-        }
         let scroller = gtk::ScrolledWindow::builder()
             .hscrollbar_policy(gtk::PolicyType::Never)
+            .vscrollbar_policy(gtk::PolicyType::External)
             .child(&grid)
             .vexpand(true)
             .build();
@@ -250,21 +256,35 @@ impl TimelinePage {
         stack.add_named(&empty, Some("empty"));
         stack.set_visible_child_name("loading");
         stack.set_vexpand(true);
-        let memory = (options.kind == TimelineKind::Library).then(MemoryCard::new);
         let content = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .build();
-        if let Some(memory) = &memory {
-            content.append(&memory.revealer);
-        }
+        let filters = (options.kind == TimelineKind::Library).then(|| {
+            let group = adw::ToggleGroup::builder()
+                .halign(gtk::Align::Center)
+                .margin_top(6)
+                .margin_bottom(6)
+                .margin_start(12)
+                .margin_end(12)
+                .build();
+            for filter in Filter::ALL {
+                group.add(
+                    adw::Toggle::builder()
+                        .name(filter.key())
+                        .label(filter.label())
+                        .build(),
+                );
+            }
+            group.set_active_name(Some(Filter::All.key()));
+            group.add_css_class("round");
+            content.append(&group);
+            group
+        });
         content.append(&stack);
 
         // Header.
         let title = adw::WindowTitle::new(&options.title, "");
         let header = adw::HeaderBar::builder().title_widget(&title).build();
-        if let Some(toggle) = &options.sidebar_toggle {
-            header.pack_start(toggle);
-        }
         let select_cancel = gtk::Button::builder()
             .label(tr("_Cancel"))
             .use_underline(true)
@@ -362,11 +382,12 @@ impl TimelinePage {
         root.set_content(Some(&content));
         root.add_bottom_bar(&selection_revealer);
 
-        let start_toggle = options.sidebar_toggle.clone();
         let this = Rc::new_cyclic(|weak| Self {
             this: weak.clone(),
             ctx,
             kind: options.kind,
+            filter: Cell::new(Filter::All),
+            filters,
             base_view: RefCell::new(options.view),
             search_query: RefCell::default(),
             root,
@@ -384,7 +405,6 @@ impl TimelinePage {
             normal_end,
             select_cancel,
             select_all,
-            start_toggle,
             actions: gio::SimpleActionGroup::new(),
             empty_text: (
                 options.empty_title,
@@ -398,77 +418,9 @@ impl TimelinePage {
             suggest_debounce: Debounce::new(150),
             on_selection_title: RefCell::new(options.title),
             subtitle: RefCell::default(),
-            memory,
         });
         this.setup(&select_button, &search_button);
-        this.setup_memory();
         this
-    }
-
-    fn setup_memory(self: &Rc<Self>) {
-        let Some(memory) = &self.memory else { return };
-        let ctx = Rc::clone(&self.ctx);
-        let target = Rc::clone(&memory.target);
-        memory.open.connect_clicked(move |_| {
-            if let Some(destination) = target.borrow().clone() {
-                ctx.go(destination);
-            }
-        });
-        let weak = Rc::downgrade(self);
-        memory.close.connect_clicked(move |_| {
-            let Some(this) = weak.upgrade() else { return };
-            let today = chrono::Local::now().date_naive();
-            this.ctx.config.borrow_mut().memory_closed_on = Some(today.to_string());
-            this.ctx.config_changed();
-            if let Some(memory) = &this.memory {
-                memory.revealer.set_reveal_child(false);
-            }
-        });
-        self.load_memory();
-    }
-
-    /// Fills the On This Day card, or hides it.
-    fn load_memory(self: &Rc<Self>) {
-        let Some(memory) = &self.memory else { return };
-        let today = chrono::Local::now().date_naive();
-        memory.day.set(Some(today));
-        let closed = self.ctx.config.borrow().memory_closed_on.as_deref()
-            == Some(today.to_string().as_str());
-        if closed || !self.ctx.library.settings().understand_library {
-            memory.revealer.set_reveal_child(false);
-            return;
-        }
-        let ctx = Rc::clone(&self.ctx);
-        let weak = Rc::downgrade(self);
-        util::spawn(async move {
-            let found = ctx
-                .call(move |library| {
-                    let found = library.on_this_day(today)?;
-                    let pixels = found
-                        .as_ref()
-                        .and_then(|found| found.memory.cover())
-                        .and_then(|cover| library.read(|db| db.asset(cover)).ok())
-                        .and_then(|asset| {
-                            textures::decode_jpeg(&library.thumbnail_path(asset.uuid)).ok()
-                        });
-                    Ok((found, pixels))
-                })
-                .await;
-            let Some(this) = weak.upgrade() else { return };
-            if let (Some(memory), Ok((found, pixels))) = (&this.memory, found) {
-                memory.show(found, pixels.map(textures::Pixels::texture));
-            }
-        });
-    }
-
-    /// Refills the On This Day card soon; used where only `&self` is available.
-    fn request_memory(&self) {
-        let this = self.this.clone();
-        glib::idle_add_local_once(move || {
-            if let Some(this) = this.upgrade() {
-                this.load_memory();
-            }
-        });
     }
 
     pub fn root(&self) -> &adw::ToolbarView {
@@ -496,13 +448,27 @@ impl TimelinePage {
         *self.on_selection_title.borrow_mut() = title.to_owned();
     }
 
+    fn set_filter(self: &Rc<Self>, filter: Filter) {
+        if self.filter.replace(filter) == filter {
+            return;
+        }
+        self.grid.set_sections(filter.sections());
+        self.set_title(&filter.title());
+        self.set_view(filter.view());
+    }
+
     pub fn set_view(self: &Rc<Self>, view: View) {
         *self.base_view.borrow_mut() = view;
         self.loaded.set(false);
         self.reload();
     }
 
-    /// Extra buttons in the header, such as an album's menu.
+    /// A button at the start of the header, such as Back.
+    pub fn add_start_widget(&self, widget: &impl IsA<gtk::Widget>) {
+        self.header.pack_start(widget);
+    }
+
+    /// Extra buttons in the header, such as a tag's menu.
     pub fn add_header_widget(&self, widget: &impl IsA<gtk::Widget>) {
         self.normal_end.prepend(widget);
     }
@@ -515,17 +481,7 @@ impl TimelinePage {
         let weak = Rc::downgrade(self);
         self.grid.connect_item_activated(move |grid, index| {
             if let Some(this) = weak.upgrade() {
-                let album = match this.kind {
-                    TimelineKind::Album(album) => Some(album),
-                    _ => None,
-                };
-                crate::viewer::open(
-                    &this.ctx,
-                    grid,
-                    index,
-                    album,
-                    this.kind == TimelineKind::Trash,
-                );
+                crate::viewer::open(&this.ctx, grid, index, this.kind == TimelineKind::Trash);
             }
         });
         let weak = Rc::downgrade(self);
@@ -555,6 +511,15 @@ impl TimelinePage {
             config.zoom = zoom;
             config.save();
         });
+
+        if let Some(filters) = &self.filters {
+            let weak = Rc::downgrade(self);
+            filters.connect_active_name_notify(move |group| {
+                if let (Some(this), Some(name)) = (weak.upgrade(), group.active_name()) {
+                    this.set_filter(Filter::from_key(&name));
+                }
+            });
+        }
 
         let grid = self.grid.clone();
         select_button.connect_clicked(move |_| grid.set_selection_mode(true));
@@ -704,10 +669,6 @@ impl TimelinePage {
             Box::new(|this, ids| crate::dialogs::tags::show(&this.ctx, ids)),
         );
         add(
-            "album",
-            Box::new(|this, ids| crate::dialogs::albums::show(&this.ctx, ids)),
-        );
-        add(
             "date",
             Box::new(|this, ids| crate::dialogs::date::show(&this.ctx, ids)),
         );
@@ -731,24 +692,14 @@ impl TimelinePage {
             "info",
             Box::new(|this, ids| {
                 if let Some(index) = this.grid.index_of(ids[0]) {
-                    let album = match this.kind {
-                        TimelineKind::Album(album) => Some(album),
-                        _ => None,
-                    };
-                    crate::viewer::open_with_info(&this.ctx, &this.grid, index, album);
+                    crate::viewer::open_with_info(&this.ctx, &this.grid, index);
                 }
             }),
         );
-        if let TimelineKind::Album(album) = self.kind {
+        if let TimelineKind::Tag(tag) = self.kind {
             add(
-                "remove-from-album",
-                Box::new(move |this, ids| {
-                    actions::remove_from_album(&this.ctx, album, ids, true);
-                }),
-            );
-            add(
-                "set-cover",
-                Box::new(move |this, ids| actions::set_cover(&this.ctx, album, ids[0])),
+                "remove-from-tag",
+                Box::new(move |this, ids| actions::remove_tag(&this.ctx, tag, ids)),
             );
         }
         for rating in 0..=5u8 {
@@ -829,11 +780,6 @@ impl TimelinePage {
             return;
         }
         self.selection_bar.pack_start(&self.favorite_button);
-        self.selection_bar.pack_start(&button(
-            "view-grid-symbolic",
-            "sel.album",
-            tr("Add to Album"),
-        ));
         self.selection_bar
             .pack_start(&button("mn-tag-symbolic", "sel.tag", tr("Tags")));
         self.selection_bar
@@ -850,11 +796,11 @@ impl TimelinePage {
             "sel.trash",
             tr("Move to Trash"),
         ));
-        if matches!(self.kind, TimelineKind::Album(_)) {
+        if matches!(self.kind, TimelineKind::Tag(_)) {
             self.selection_bar.pack_end(&button(
                 "list-remove-symbolic",
-                "sel.remove-from-album",
-                tr("Remove From Album"),
+                "sel.remove-from-tag",
+                tr("Not This Tag"),
             ));
         }
     }
@@ -875,7 +821,6 @@ impl TimelinePage {
             let common = gio::Menu::new();
             common.append(Some(&tr("_Open")), Some("sel.info"));
             common.append(Some(&tr("_Favorite")), Some("sel.favorite"));
-            common.append(Some(&tr("Add to _Album…")), Some("sel.album"));
             common.append(Some(&tr("_Tags…")), Some("sel.tag"));
             menu.append_section(None, &common);
         }
@@ -899,14 +844,10 @@ impl TimelinePage {
         };
         edit.append(Some(&hidden_label), Some("sel.hide"));
         menu.append_section(None, &edit);
-        if let TimelineKind::Album(_) = self.kind {
-            let album = gio::Menu::new();
-            album.append(Some(&tr("Use as Album _Cover")), Some("sel.set-cover"));
-            album.append(
-                Some(&tr("Re_move From Album")),
-                Some("sel.remove-from-album"),
-            );
-            menu.append_section(None, &album);
+        if let TimelineKind::Tag(_) = self.kind {
+            let tag = gio::Menu::new();
+            tag.append(Some(&tr("_Not This Tag")), Some("sel.remove-from-tag"));
+            menu.append_section(None, &tag);
         }
         let files = gio::Menu::new();
         files.append(Some(&tr("_Copy")), Some("sel.copy"));
@@ -957,9 +898,6 @@ impl TimelinePage {
         self.normal_end.set_visible(!selecting);
         self.select_cancel.set_visible(selecting);
         self.select_all.set_visible(selecting);
-        if let Some(toggle) = &self.start_toggle {
-            toggle.set_visible(!selecting && toggle.is_visible());
-        }
         if selecting {
             self.header.add_css_class("selection-mode");
             self.title.set_subtitle("");
@@ -1050,12 +988,17 @@ impl TimelinePage {
                     child.set_visible(false);
                 }
             } else {
-                let (title, description, icon) = &self.empty_text;
+                let (icon, title, description) = if self.kind == TimelineKind::Library {
+                    self.filter.get().empty()
+                } else {
+                    let (title, description, icon) = &self.empty_text;
+                    (*icon, title.clone(), description.clone())
+                };
                 self.empty.set_icon_name(Some(icon));
-                self.empty.set_title(title);
-                self.empty.set_description(Some(description));
+                self.empty.set_title(&title);
+                self.empty.set_description(Some(&description));
                 if let Some(child) = self.empty.child() {
-                    child.set_visible(true);
+                    child.set_visible(self.filter.get() == Filter::All);
                 }
             }
             self.stack.set_visible_child_name("empty");
@@ -1075,13 +1018,6 @@ impl TimelinePage {
         if self.stale.get() || !self.loaded.get() {
             self.reload();
         }
-    }
-
-    /// Whether the On This Day card was filled for an earlier day.
-    fn memory_is_old(&self) -> bool {
-        self.memory
-            .as_ref()
-            .is_some_and(|memory| memory.day.get() != Some(chrono::Local::now().date_naive()))
     }
 
     fn suggest(self: &Rc<Self>, text: &str) {
@@ -1111,18 +1047,8 @@ impl TimelinePage {
                             for facet in db.places(&prefix, 4)? {
                                 found.push(("place", facet));
                             }
-                            for facet in db.album_suggestions(&prefix, 3)? {
-                                found.push(("album", facet));
-                            }
                             for facet in db.cameras(&prefix, 3)? {
                                 found.push(("camera", facet));
-                            }
-                            if understanding {
-                                for facet in db.label_suggestions(&prefix, 3)? {
-                                    if facet.count > 0 {
-                                        found.push(("label", facet));
-                                    }
-                                }
                             }
                             let sources = db.source_counts()?;
                             let in_moments = if understanding {
@@ -1149,8 +1075,6 @@ impl TimelinePage {
                         let label = match key {
                             "tag" => format!("{} {}", tr("Tag:"), facet.value),
                             "place" => format!("{} {}", tr("Place:"), facet.value),
-                            "album" => format!("{} {}", tr("Album:"), facet.value),
-                            "label" => format!("{} {}", tr("Label:"), facet.value),
                             _ => format!("{} {}", tr("Camera:"), facet.value),
                         };
                         let value = if facet.value.contains(char::is_whitespace) {
@@ -1216,19 +1140,12 @@ impl Section for TimelinePage {
             // Sections are created through Rc; reload needs one.
             self.request_reload();
         }
-        if self.memory_is_old() {
-            self.request_memory();
-        }
     }
 
     fn event(&self, event: &Event, visible: bool) {
-        if matches!(event, Event::MomentsChanged) {
-            self.request_memory();
-        }
         let relevant = match event {
             Event::ContentChanged | Event::AssetsChanged(_) => true,
-            Event::AlbumsChanged => matches!(self.kind, TimelineKind::Album(_)),
-            Event::TagsChanged | Event::LabelsChanged => {
+            Event::TagsChanged => {
                 !self.base_view.borrow().query.is_empty() || !self.search_query.borrow().is_empty()
             }
             _ => false,
@@ -1244,6 +1161,11 @@ impl Section for TimelinePage {
     }
 
     fn search(&self, text: &str) {
+        if !text.is_empty() {
+            if let Some(filters) = &self.filters {
+                filters.set_active_name(Some(Filter::All.key()));
+            }
+        }
         self.search_bar.set_search_mode(true);
         if !text.is_empty() {
             self.search_entry.set_text(text);
@@ -1292,10 +1214,9 @@ fn search_help() -> gtk::Popover {
     let rows = [
         (
             "beach",
-            tr("Words in names, tags, places, cameras, captions and labels"),
+            tr("Words in names, tags, places, cameras and captions"),
         ),
         ("tag:family", tr("Items with a tag")),
-        ("album:\"Summer 2023\"", tr("Items in an album")),
         ("place:Paris", tr("Taken in a place")),
         ("2023, july, 2023-07", tr("Taken in a year, month or day")),
         ("camera:pixel", tr("Taken with a camera")),
@@ -1313,7 +1234,6 @@ fn search_help() -> gtk::Popover {
             tr("Whose photos: camera, chats, screenshot, download or scan"),
         ),
         ("is:trip, is:dayout", tr("Taken on a trip or a day out")),
-        ("label:dog", tr("Recognized as showing a label")),
         ("-tag:work", tr("A leading minus excludes")),
     ];
     let grid = gtk::Grid::builder()

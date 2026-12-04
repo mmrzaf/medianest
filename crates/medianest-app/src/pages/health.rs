@@ -10,6 +10,7 @@ use medianest_service::{Event, HealthReport, Lane};
 
 use super::Section;
 use crate::context::{Ctx, Destination};
+use crate::frame;
 use crate::i18n::{tr, trf, trn};
 use crate::util::{self, Debounce};
 
@@ -25,11 +26,8 @@ pub struct HealthPage {
 }
 
 impl HealthPage {
-    pub fn new(ctx: Rc<Ctx>, toggle: gtk::ToggleButton) -> Rc<Self> {
-        let header = adw::HeaderBar::builder()
-            .title_widget(&adw::WindowTitle::new(&tr("Library Health"), ""))
-            .build();
-        header.pack_start(&toggle);
+    pub fn new(ctx: Rc<Ctx>) -> Rc<Self> {
+        let header = frame::header(&tr("Library Health"));
         let status = adw::StatusPage::builder()
             .icon_name("security-high-symbolic")
             .css_classes(["compact"])
@@ -219,7 +217,7 @@ impl HealthPage {
         let backups = adw::PreferencesGroup::builder()
             .title(tr("Catalog Backups"))
             .description(tr(
-                "Backups keep your tags, albums, dates and other edits. Your photos themselves are \
+                "Backups keep your tags, dates and other edits. Your photos themselves are \
                  files in the library folder; back that folder up with your usual backup tool.",
             ))
             .build();

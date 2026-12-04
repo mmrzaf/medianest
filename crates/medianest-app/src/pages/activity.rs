@@ -1,4 +1,4 @@
-//! Running work at the bottom of the sidebar: imports, scans, checks.
+//! Running work at the bottom of the window: imports, scans, checks.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;

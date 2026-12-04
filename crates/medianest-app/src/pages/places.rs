@@ -18,13 +18,25 @@ use shumate::prelude::*;
 use super::Section;
 use super::timeline::{TimelineKind, TimelineOptions, TimelinePage};
 use crate::context::Ctx;
+use crate::frame;
 use crate::i18n::tr;
 use crate::thumb::Thumb;
 use crate::util::{self, Debounce};
 
 /// Points closer than this on screen join one marker.
 const CLUSTER_PIXELS: f64 = 72.0;
+const LIST_WIDTH: i32 = 320;
+/// Below this map width the list starts closed.
+const NARROW_MAP: f64 = 720.0;
+/// Space under the floating list, for the map's scale.
+const LIST_BOTTOM: i32 = 64;
 const MARKER_SIZE: i32 = 56;
+/// Pixels of one map tile, so that the world is this wide at zoom 0.
+const TILE_SIZE: f64 = 256.0;
+/// Space kept between the photos and the edge of the map when framing them.
+const FIT_MARGIN: f64 = 72.0;
+const MIN_FIT_ZOOM: f64 = 2.0;
+const MAX_FIT_ZOOM: f64 = 13.0;
 
 struct Cluster {
     latitude: f64,
@@ -44,17 +56,19 @@ pub struct PlacesPage {
     stack: gtk::Stack,
     points: RefCell<Vec<MapPoint>>,
     uuids: RefCell<HashMap<AssetId, AssetUuid>>,
+    list: gtk::Revealer,
     markers: RefCell<Vec<(shumate::Marker, Thumb, AssetId)>>,
     zoom: Cell<i32>,
+    /// Whether the map has been framed around the photos yet.
+    framed: Cell<bool>,
     stale: Cell<bool>,
     debounce: Debounce,
 }
 
 impl PlacesPage {
-    pub fn new(ctx: Rc<Ctx>, toggle: gtk::ToggleButton) -> Rc<Self> {
+    pub fn new(ctx: Rc<Ctx>) -> Rc<Self> {
         let online = ctx.config.borrow().online_maps;
-        let header = adw::HeaderBar::new();
-        header.pack_start(&toggle);
+        let header = frame::header(&tr("Places"));
 
         let countries = gtk::ListBox::builder()
             .css_classes(["boxed-list"])
@@ -91,7 +105,30 @@ impl PlacesPage {
         list_content.append(&cities);
         let list_scroller = gtk::ScrolledWindow::builder()
             .hscrollbar_policy(gtk::PolicyType::Never)
+            .propagate_natural_height(true)
+            .hexpand(true)
             .child(&list_content)
+            .build();
+        // The list floats over the map as a rounded card, like the pictures
+        // of the front page, instead of walling the map in.
+        let list_card = gtk::Box::builder()
+            .width_request(LIST_WIDTH)
+            .halign(gtk::Align::Start)
+            .valign(gtk::Align::Start)
+            .margin_top(frame::MARGIN)
+            // Leaves the scale at the bottom of the map in view.
+            .margin_bottom(LIST_BOTTOM)
+            .margin_start(frame::MARGIN)
+            .css_classes(["floating-card"])
+            .build();
+        list_card.set_overflow(gtk::Overflow::Hidden);
+        list_card.append(&list_scroller);
+        let list_revealer = gtk::Revealer::builder()
+            .transition_type(gtk::RevealerTransitionType::SlideRight)
+            .reveal_child(true)
+            .halign(gtk::Align::Start)
+            .valign(gtk::Align::Start)
+            .child(&list_card)
             .build();
 
         let (map, layer, content): (
@@ -118,38 +155,33 @@ impl PlacesPage {
             }
             (map, layer, simple.upcast())
         } else {
-            let status = adw::StatusPage::builder()
-                .icon_name("mn-map-symbolic")
-                .title(tr("Maps Are Off"))
-                .description(tr("Turn on online maps in Preferences to see photos on a map. The list of places works offline."))
-                .build();
+            let status = frame::status(
+                "mn-map-symbolic",
+                &tr("Maps Are Off"),
+                &tr(
+                    "Turn on online maps in Preferences to see photos on a map. The list of places works offline.",
+                ),
+            );
             (None, None, status.upcast())
         };
-        let split = adw::OverlaySplitView::builder()
-            .content(&content)
-            .sidebar(&list_scroller)
-            .sidebar_position(gtk::PackType::End)
-            .min_sidebar_width(260.0)
-            .max_sidebar_width(340.0)
-            .build();
+        let split = gtk::Overlay::builder().child(&content).build();
+        split.add_overlay(&list_revealer);
         let list_toggle = gtk::ToggleButton::builder()
             .icon_name("view-list-symbolic")
             .tooltip_text(tr("Show List"))
             .build();
-        split
-            .bind_property("show-sidebar", &list_toggle, "active")
+        list_revealer
+            .bind_property("reveal-child", &list_toggle, "active")
             .bidirectional()
             .sync_create()
             .build();
         header.pack_end(&list_toggle);
 
-        let empty = adw::StatusPage::builder()
-            .icon_name("mn-map-symbolic")
-            .title(tr("No Places Yet"))
-            .description(tr(
-                "Photos with a location appear here. Most phones record where a photo was taken.",
-            ))
-            .build();
+        let empty = frame::status(
+            "mn-map-symbolic",
+            &tr("No Places Yet"),
+            &tr("Photos with a location appear here. Most phones record where a photo was taken."),
+        );
         let stack = gtk::Stack::new();
         stack.add_named(&split, Some("places"));
         stack.add_named(&empty, Some("empty"));
@@ -174,14 +206,32 @@ impl PlacesPage {
             layer,
             countries,
             cities,
+            list: list_revealer,
             stack,
             points: RefCell::default(),
             uuids: RefCell::default(),
             markers: RefCell::default(),
             zoom: Cell::new(-1),
+            framed: Cell::new(false),
             stale: Cell::new(true),
             debounce: Debounce::new(400),
         });
+        if let Some(map) = &this.map {
+            // The tiles are light, so a dark theme inverts them; the markers
+            // are inverted back in the stylesheet.
+            let style = adw::StyleManager::default();
+            map.set_css_classes(if style.is_dark() { &["dark-map"] } else { &[] });
+            let map = map.downgrade();
+            style.connect_dark_notify(move |style| {
+                if let Some(map) = map.upgrade() {
+                    if style.is_dark() {
+                        map.add_css_class("dark-map");
+                    } else {
+                        map.remove_css_class("dark-map");
+                    }
+                }
+            });
+        }
         if let Some(viewport) = this.map.as_ref().and_then(shumate::Map::viewport) {
             let weak = this.this.clone();
             viewport.connect_zoom_level_notify(move |viewport| {
@@ -233,11 +283,87 @@ impl PlacesPage {
                     *this.uuids.borrow_mut() = uuids;
                     this.fill_list(&this.countries, countries, true);
                     this.fill_list(&this.cities, cities, false);
+                    this.frame_photos();
                     this.cluster();
                 }
                 Err(error) => this.ctx.error(&tr("Could not load places"), &error),
             }
         });
+    }
+
+    /// Opens the map on where the photos are, not on the whole world. It
+    /// waits for the map to have a size, which it only gets once shown.
+    fn frame_photos(self: &Rc<Self>) {
+        let Some(map) = self.map.clone() else { return };
+        if self.framed.get() || self.points.borrow().is_empty() {
+            return;
+        }
+        let weak = self.this.clone();
+        map.add_tick_callback(move |map, _| {
+            let Some(this) = weak.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            let (width, height) = (f64::from(map.width()), f64::from(map.height()));
+            if width < 1.0 || height < 1.0 {
+                return glib::ControlFlow::Continue;
+            }
+            // Beside a list that wide the map would have no room left.
+            if width < NARROW_MAP {
+                this.list.set_reveal_child(false);
+            }
+            if let Some((latitude, longitude, zoom)) = this.fit(width, height) {
+                if let Some(viewport) = map.viewport() {
+                    viewport.set_zoom_level(zoom);
+                }
+                map.center_on(latitude, longitude);
+            }
+            this.framed.set(true);
+            glib::ControlFlow::Break
+        });
+    }
+
+    /// The centre and zoom that show every photo in a map `width` by
+    /// `height` pixels, leaving room for the list that floats over its left.
+    fn fit(&self, width: f64, height: f64) -> Option<(f64, f64, f64)> {
+        let points = self.points.borrow();
+        let projected: Vec<(f64, f64)> = points
+            .iter()
+            .map(|point| project(point.latitude, point.longitude, TILE_SIZE))
+            .collect();
+        let (mut west, mut north) = *projected.first()?;
+        let (mut east, mut south) = (west, north);
+        for &(x, y) in &projected {
+            west = west.min(x);
+            east = east.max(x);
+            north = north.min(y);
+            south = south.max(y);
+        }
+        let covered = if self.list.reveals_child() {
+            f64::from(LIST_WIDTH + 2 * frame::MARGIN)
+        } else {
+            0.0
+        };
+        let room_x = (width - covered - 2.0 * FIT_MARGIN).max(80.0);
+        let room_y = (height - 2.0 * FIT_MARGIN).max(80.0);
+        let span = |extent: f64, room: f64| {
+            if extent > 0.0 {
+                (room / extent).log2()
+            } else {
+                MAX_FIT_ZOOM
+            }
+        };
+        let zoom = span(east - west, room_x)
+            .min(span(south - north, room_y))
+            .clamp(MIN_FIT_ZOOM, MAX_FIT_ZOOM);
+        // The map centres under the list too, so aim left of the photos by
+        // half of what the list covers to centre them in what is left.
+        let shift = covered / 2.0 / 2f64.powf(zoom);
+        let (latitude, longitude) = unproject(
+            (west + east) / 2.0 - shift,
+            (north + south) / 2.0,
+            TILE_SIZE,
+        );
+        Some((latitude, longitude, zoom))
     }
 
     fn fill_list(&self, list: &gtk::ListBox, facets: Vec<Facet>, countries: bool) {
@@ -292,7 +418,6 @@ impl PlacesPage {
                 empty_icon: "mn-map-symbolic",
                 empty_title: tr("No Photos Here"),
                 empty_description: String::new(),
-                sidebar_toggle: None,
             },
         );
         self.nav.push(&page.navigation_page());
@@ -305,32 +430,7 @@ impl PlacesPage {
         };
         let zoom = map.viewport().map_or(2.0, |viewport| viewport.zoom_level());
         let world = 256.0 * 2f64.powf(zoom.floor());
-        let mut cells: HashMap<(i64, i64), (f64, f64, u64, AssetId)> = HashMap::new();
-        for point in self.points.borrow().iter() {
-            let (x, y) = project(point.latitude, point.longitude, world);
-            #[allow(clippy::cast_possible_truncation)]
-            let key = (
-                (x / CLUSTER_PIXELS).floor() as i64,
-                (y / CLUSTER_PIXELS).floor() as i64,
-            );
-            let entry = cells.entry(key).or_insert((0.0, 0.0, 0, point.id));
-            entry.0 += point.latitude;
-            entry.1 += point.longitude;
-            entry.2 += 1;
-        }
-        let clusters: Vec<Cluster> = cells
-            .into_values()
-            .map(|(lat, lon, count, cover)| {
-                #[allow(clippy::cast_precision_loss)]
-                let n = count as f64;
-                Cluster {
-                    latitude: lat / n,
-                    longitude: lon / n,
-                    count,
-                    cover,
-                }
-            })
-            .collect();
+        let clusters = group(&self.points.borrow(), world, CLUSTER_PIXELS);
         layer.remove_all();
         self.markers.borrow_mut().clear();
         let mut wanted = Vec::new();
@@ -415,12 +515,61 @@ impl PlacesPage {
     }
 }
 
+/// Groups points that lie within `radius` pixels of each other on a map
+/// `world` pixels wide, so that the markers of two groups never overlap.
+fn group(points: &[MapPoint], world: f64, radius: f64) -> Vec<Cluster> {
+    struct Group {
+        x: f64,
+        y: f64,
+        cluster: Cluster,
+    }
+    let mut groups: Vec<Group> = Vec::new();
+    for point in points {
+        let (x, y) = project(point.latitude, point.longitude, world);
+        let nearest = groups
+            .iter_mut()
+            .map(|group| ((group.x - x).hypot(group.y - y), group))
+            .filter(|(distance, _)| *distance < radius)
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, group)| group);
+        match nearest {
+            Some(group) => {
+                group.cluster.count += 1;
+                #[allow(clippy::cast_precision_loss)]
+                let n = group.cluster.count as f64;
+                group.x += (x - group.x) / n;
+                group.y += (y - group.y) / n;
+                group.cluster.latitude += (point.latitude - group.cluster.latitude) / n;
+                group.cluster.longitude += (point.longitude - group.cluster.longitude) / n;
+            }
+            None => groups.push(Group {
+                x,
+                y,
+                cluster: Cluster {
+                    latitude: point.latitude,
+                    longitude: point.longitude,
+                    count: 1,
+                    cover: point.id,
+                },
+            }),
+        }
+    }
+    groups.into_iter().map(|group| group.cluster).collect()
+}
+
 /// Web Mercator pixel coordinates.
 fn project(latitude: f64, longitude: f64, world: f64) -> (f64, f64) {
     let x = (longitude + 180.0) / 360.0 * world;
     let sin = (latitude.clamp(-85.0, 85.0) * PI / 180.0).sin();
     let y = (0.5 - ((1.0 + sin) / (1.0 - sin)).ln() / (4.0 * PI)) * world;
     (x, y)
+}
+
+/// The latitude and longitude of Web Mercator pixel coordinates.
+fn unproject(x: f64, y: f64, world: f64) -> (f64, f64) {
+    let longitude = x / world * 360.0 - 180.0;
+    let latitude = (PI * (1.0 - 2.0 * y / world)).sinh().atan() * 180.0 / PI;
+    (latitude, longitude)
 }
 
 /// A country code as a flag emoji.
@@ -467,5 +616,38 @@ mod tests {
         assert_eq!(flag("fr"), "🇫🇷");
         let (x, y) = project(0.0, 0.0, 256.0);
         assert!((x - 128.0).abs() < 1e-9 && (y - 128.0).abs() < 1e-9);
+    }
+
+    fn point(id: i64, latitude: f64, longitude: f64) -> MapPoint {
+        MapPoint {
+            id: AssetId(id),
+            latitude,
+            longitude,
+        }
+    }
+
+    #[test]
+    fn near_points_share_a_marker_and_far_ones_do_not() {
+        let points = [
+            point(1, 32.00, 51.00),
+            point(2, 32.01, 51.01),
+            point(3, 40.00, 60.00),
+        ];
+        let clusters = group(&points, TILE_SIZE * 2f64.powi(6), CLUSTER_PIXELS);
+        let mut counts: Vec<u64> = clusters.iter().map(|cluster| cluster.count).collect();
+        counts.sort_unstable();
+        assert_eq!(counts, [1, 2]);
+        let merged = clusters.iter().find(|cluster| cluster.count == 2).unwrap();
+        assert!((merged.latitude - 32.005).abs() < 1e-9);
+    }
+
+    #[test]
+    fn unprojecting_undoes_projecting() {
+        for (latitude, longitude) in [(32.69, 51.70), (-33.9, 151.2), (64.1, -21.9)] {
+            let (x, y) = project(latitude, longitude, TILE_SIZE);
+            let (back_latitude, back_longitude) = unproject(x, y, TILE_SIZE);
+            assert!((back_latitude - latitude).abs() < 1e-9);
+            assert!((back_longitude - longitude).abs() < 1e-9);
+        }
     }
 }

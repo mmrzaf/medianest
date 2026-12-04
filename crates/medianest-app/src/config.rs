@@ -26,9 +26,9 @@ pub struct Config {
     pub start_muted: bool,
     /// Seconds per photo in slideshows.
     pub slideshow_seconds: u32,
-    /// The day the On This Day card was closed, as `YYYY-MM-DD`. It stays
-    /// hidden until the next day.
-    pub memory_closed_on: Option<String>,
+    /// The download of the recognition model was offered once, so it is not
+    /// offered again unasked.
+    pub model_offered: bool,
 }
 
 impl Default for Config {
@@ -44,7 +44,7 @@ impl Default for Config {
             online_maps: true,
             start_muted: false,
             slideshow_seconds: 4,
-            memory_closed_on: None,
+            model_offered: false,
         }
     }
 }

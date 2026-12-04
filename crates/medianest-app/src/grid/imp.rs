@@ -22,7 +22,7 @@ type DragFiles = Box<dyn Fn(&[AssetId]) -> Vec<PathBuf>>;
 
 /// Distance before a press on empty space becomes a selection band.
 const BAND_THRESHOLD: f64 = 6.0;
-const HEADER_HEIGHT: f32 = 52.0;
+const HEADER_HEIGHT: f32 = 76.0;
 const CHECK_SIZE: f32 = 24.0;
 /// How long the pointer rests on a video before its filmstrip is fetched.
 const PREVIEW_DELAY_MS: u32 = 250;
@@ -501,7 +501,7 @@ impl PhotoGrid {
         Params {
             width,
             target: ZOOM_SIZES[zoom.min(ZOOM_SIZES.len() - 1)],
-            gap: if small { 2.0 } else { 4.0 },
+            gap: if small { 3.0 } else { 8.0 },
             padding: if small { 6.0 } else { 18.0 },
             header_height: HEADER_HEIGHT,
             square: self.square.get(),
@@ -1354,7 +1354,7 @@ impl PhotoGrid {
         let focus_visible = obj.has_visible_focus();
         let loader = self.loader.borrow().clone();
         let selection_mode = self.selection_mode.get();
-        let radius = if self.zoom.get() == 0 { 3.0 } else { 6.0 };
+        let radius = if self.zoom.get() == 0 { 4.0 } else { 14.0 };
 
         let rows = layout.rows_between(top, bottom);
         let mut visible = Vec::new();
@@ -1513,8 +1513,9 @@ impl PhotoGrid {
         let obj = self.obj();
         let text = obj.create_pango_layout(Some(&title));
         let mut font = obj.pango_context().font_description().unwrap_or_default();
-        font.set_weight(pango::Weight::Bold);
-        font.set_size(font.size() * 6 / 5);
+        // Large and light, like the years of the front page.
+        font.set_weight(pango::Weight::Light);
+        font.set_size(font.size() * 2);
         text.set_font_description(Some(&font));
         let (_, logical) = text.pixel_extents();
         #[allow(clippy::cast_precision_loss)]

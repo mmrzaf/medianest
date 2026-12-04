@@ -19,7 +19,7 @@ const WORKERS: usize = 3;
 const BUDGET_BYTES: usize = 256 * 1024 * 1024;
 
 /// Decoded pixels ready to become a texture.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Pixels {
     pub width: u32,
     pub height: u32,

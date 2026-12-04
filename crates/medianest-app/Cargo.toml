@@ -17,6 +17,7 @@ medianest-service.workspace = true
 adw = { package = "libadwaita", version = "0.8", features = ["v1_7"] }
 gtk = { package = "gtk4", version = "0.10", features = ["v4_18"] }
 shumate = { package = "libshumate", version = "0.7" }
+soup = { package = "soup3", version = "0.8" }
 async-channel.workspace = true
 chrono.workspace = true
 gettext-rs = { version = "0.7", features = ["gettext-system"] }

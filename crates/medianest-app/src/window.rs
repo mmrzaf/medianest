@@ -68,14 +68,6 @@ impl Window {
         toasts.set_child(Some(&stack));
         window.set_content(Some(&toasts));
 
-        // Narrow windows collapse the sidebar.
-        let breakpoint = adw::Breakpoint::new(adw::BreakpointCondition::new_length(
-            adw::BreakpointConditionLengthType::MaxWidth,
-            720.0,
-            adw::LengthUnit::Sp,
-        ));
-        window.add_breakpoint(breakpoint.clone());
-
         let this = Rc::new(Self {
             window,
             toasts,
@@ -86,7 +78,7 @@ impl Window {
             view: RefCell::new(None),
             closing: Cell::new(false),
         });
-        this.setup(&breakpoint);
+        this.setup();
         this
     }
 
@@ -102,7 +94,7 @@ impl Window {
         self.view.borrow().is_some()
     }
 
-    fn setup(self: &Rc<Self>, breakpoint: &adw::Breakpoint) {
+    fn setup(self: &Rc<Self>) {
         let weak = Rc::downgrade(self);
         self.welcome.connect_open(move |path| {
             if let Some(this) = weak.upgrade() {
@@ -164,19 +156,6 @@ impl Window {
             ))
             .build();
         self.window.add_action_entries([open, new, close, restore]);
-
-        let weak = Rc::downgrade(self);
-        breakpoint.connect_apply(move |_| {
-            if let Some(view) = weak.upgrade().and_then(|this| this.view.borrow().clone()) {
-                view.set_narrow(true);
-            }
-        });
-        let weak = Rc::downgrade(self);
-        breakpoint.connect_unapply(move |_| {
-            if let Some(view) = weak.upgrade().and_then(|this| this.view.borrow().clone()) {
-                view.set_narrow(false);
-            }
-        });
     }
 
     pub fn show_welcome(&self) {
@@ -284,18 +263,18 @@ impl Window {
             self.toasts.clone(),
             nav.clone(),
         );
-        let view = LibraryView::new(ctx);
+        let view = LibraryView::new(Rc::clone(&ctx));
         nav.add(view.page());
         if let Some(old) = self.stack.child_by_name("library") {
             self.stack.remove(&old);
         }
         self.stack.add_named(&nav, Some("library"));
         self.stack.set_visible_child_name("library");
-        view.set_narrow(self.window.width() > 0 && self.window.width() < 720);
         let title = view.title();
         self.window
             .set_title(Some(&trf("{} — MediaNest", &[&title])));
         *self.view.borrow_mut() = Some(view);
+        crate::dialogs::recognition::offer(&ctx);
     }
 
     fn toast(&self, message: &str) {

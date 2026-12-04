@@ -44,7 +44,7 @@ impl Default for PhotoGrid {
 pub enum Sections {
     /// Days when zoomed in, months when zoomed out.
     ByDate,
-    /// One continuous run without headers, for album order.
+    /// One continuous run without headers.
     None,
 }
 
