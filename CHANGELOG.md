@@ -18,10 +18,15 @@
 - The information panel starts with tags, before the details and the map.
 - **Moments.** A new Moments page groups photos into moments by time and
   place, finds home from where photos were taken on the most days, and
-  gathers days far from home into trips, shown as cards. Moments are named
-  by their place, such as *Isfahan*, or by their day, such as *14 Aug*. Everything is computed on this computer, first in a background
-  job ("Getting to know your library") and then only for the days that
-  change.
+  gathers days far from home into trips, shown as cards. Photos form a
+  moment until a pause is long next to the pauses around it, so a slow day
+  and a busy party are each judged by their own rhythm. Moments with fewer
+  than four photos stay out of Home. Moments are named by their place, such
+  as *Isfahan*, else by what their photos mostly show, such as *Beach*, else
+  by their day, such as *14 Aug*; a card shows the hours it covers, which
+  tells moments of one day apart. Everything is computed on this computer,
+  first in a background job ("Getting to know your library") and then only
+  for the days that change.
 - **On This Day** is the cover of Home when a trip or moment started on
   today's date in an earlier year.
 - Every item now records whose photo it is (camera, chats, screenshot,

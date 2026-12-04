@@ -70,8 +70,9 @@ scheduled maintenance. Interfaces call blocking methods through
 Understanding the library also lives here, and only runs when **Understand
 my library** is on:
 
-- `moments.rs` is pure computation: it splits photos into moments by time
-  and distance, finds home from where photos were taken on the most days,
+- `moments.rs` is pure computation: it splits photos into moments where a
+  pause is long next to the pauses around it (the rule of Platt and others'
+  PhotoTOC) or the place jumps, finds home from where photos were taken on the most days,
   and gathers moments far from home into trips. It takes about 50 ms for
   100,000 photos.
 - `understanding.rs` runs it as one background job, "Getting to know your

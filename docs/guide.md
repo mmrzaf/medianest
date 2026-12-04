@@ -129,15 +129,20 @@ Tag**.
 ## Moments and trips
 
 **Moments** groups your photos the way you remember them. A moment is a run
-of photos taken without a break of more than three hours, in one place:
-photos more than 25 km apart start a new moment. MediaNest finds **home**,
+of photos without a real break. A pause counts as a break when it is long
+next to the pauses around it, so a slow day and a busy party are each judged
+by their own rhythm, and never when it is under three hours or always when it
+is over twelve. Photos more than 25 km apart start a new moment. MediaNest finds **home**,
 the place you took photos on the most days, and names moments by their place,
-such as *Karaj* or *Isfahan*, or by their day, such as *14 Aug*, when the
-place is unknown. A day out is 15 km or more from home.
+such as *Karaj* or *Isfahan*; without one, by what their photos mostly
+show, such as *Beach* (the tag that is common in the moment and rare in the
+rest of the library); and by their day, such as *14 Aug*, when neither is
+known. Each card also says the hours it covers, which tells apart moments of
+the same day. A day out is 15 km or more from home.
 
 A **trip** is a run of moments at least 100 km from home, over two days or
 more and with ten photos or more. Trips appear as large cards in their year on Home; open one to see its
-photos. Moments with only a few photos are
+photos. Moments with fewer than four photos are
 left out of Home; they stay in the Gallery.
 
 Only photos and videos that are your own count: those from a camera or

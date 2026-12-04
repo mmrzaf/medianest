@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: medianest 1.0.0\n"
 "Report-Msgid-Bugs-To: https://github.com/mmrzaf/medianest/issues\n"
-"POT-Creation-Date: 2026-12-04 01:16+0100\n"
+"POT-Creation-Date: 2026-12-04 01:39+0100\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -103,12 +103,12 @@ msgstr ""
 #: crates/medianest-app/src/pages/folders.rs:259
 #: crates/medianest-app/src/pages/tags.rs:465
 #: crates/medianest-app/src/pages/tags.rs:517
-#: crates/medianest-app/src/pages/timeline.rs:288
+#: crates/medianest-app/src/pages/timeline.rs:289
 msgid "_Cancel"
 msgstr ""
 
 #: crates/medianest-app/src/actions.rs:147
-#: crates/medianest-app/src/pages/timeline.rs:772
+#: crates/medianest-app/src/pages/timeline.rs:773
 msgid "_Remove From Library"
 msgstr ""
 
@@ -239,7 +239,7 @@ msgstr ""
 
 #: crates/medianest-app/src/chrome.rs:25
 #: crates/medianest-app/src/pages/river.rs:229
-#: crates/medianest-app/src/pages/timeline.rs:222
+#: crates/medianest-app/src/pages/timeline.rs:223
 msgid "_Import…"
 msgstr ""
 
@@ -937,7 +937,7 @@ msgid "Not downloaded yet · about {}"
 msgstr ""
 
 #: crates/medianest-app/src/dialogs/shortcuts.rs:42
-#: crates/medianest-app/src/pages/timeline.rs:315
+#: crates/medianest-app/src/pages/timeline.rs:316
 msgid "Search"
 msgstr ""
 
@@ -993,7 +993,7 @@ msgstr ""
 #: crates/medianest-app/src/library_view.rs:70
 #: crates/medianest-app/src/pages/tags.rs:52
 #: crates/medianest-app/src/pages/tags.rs:93
-#: crates/medianest-app/src/pages/timeline.rs:783
+#: crates/medianest-app/src/pages/timeline.rs:784
 #: crates/medianest-app/src/viewer/info.rs:100
 msgid "Tags"
 msgstr ""
@@ -1027,7 +1027,7 @@ msgid "Smaller tiles"
 msgstr ""
 
 #: crates/medianest-app/src/dialogs/shortcuts.rs:70
-#: crates/medianest-app/src/pages/timeline.rs:368
+#: crates/medianest-app/src/pages/timeline.rs:369
 msgid "Favorite"
 msgstr ""
 
@@ -1057,7 +1057,7 @@ msgid "Copy files"
 msgstr ""
 
 #: crates/medianest-app/src/dialogs/shortcuts.rs:78
-#: crates/medianest-app/src/pages/timeline.rs:785
+#: crates/medianest-app/src/pages/timeline.rs:786
 msgid "Export"
 msgstr ""
 
@@ -1138,7 +1138,7 @@ msgid "{} ({} of {})"
 msgstr ""
 
 #: crates/medianest-app/src/dialogs/tags.rs:160
-#: crates/medianest-app/src/viewer/info.rs:468
+#: crates/medianest-app/src/viewer/info.rs:471
 msgid "Remove Tag"
 msgstr ""
 
@@ -1241,7 +1241,7 @@ msgstr[0] ""
 msgstr[1] ""
 
 #: crates/medianest-app/src/moment_text.rs:31
-#: crates/medianest-app/src/moment_text.rs:90
+#: crates/medianest-app/src/moment_text.rs:102
 #: crates/medianest-app/src/pages/health.rs:141
 #: crates/medianest-app/src/pages/health.rs:151
 #: crates/medianest-app/src/pages/health.rs:275
@@ -1249,58 +1249,67 @@ msgid "{} · {}"
 msgstr ""
 
 #: crates/medianest-app/src/moment_text.rs:47
-#: crates/medianest-app/src/moment_text.rs:72
+#: crates/medianest-app/src/moment_text.rs:73
 #, c-format
 msgid "%-e %b"
 msgstr ""
 
-#: crates/medianest-app/src/moment_text.rs:59
-#: crates/medianest-app/src/moment_text.rs:65
-#: crates/medianest-app/src/moment_text.rs:73
-#: crates/medianest-app/src/moment_text.rs:80
+#: crates/medianest-app/src/moment_text.rs:60
+#: crates/medianest-app/src/moment_text.rs:66
+#: crates/medianest-app/src/moment_text.rs:74
 #: crates/medianest-app/src/moment_text.rs:81
+#: crates/medianest-app/src/moment_text.rs:82
 #: crates/medianest-app/src/util.rs:97
 msgid "%-e %b %Y"
 msgstr ""
 
-#: crates/medianest-app/src/moment_text.rs:62
+#: crates/medianest-app/src/moment_text.rs:63
 msgid "{}–{}"
 msgstr ""
 
-#: crates/medianest-app/src/moment_text.rs:70
-#: crates/medianest-app/src/moment_text.rs:78
+#: crates/medianest-app/src/moment_text.rs:71
+#: crates/medianest-app/src/moment_text.rs:79
 msgid "{} – {}"
 msgstr ""
 
-#: crates/medianest-app/src/moment_text.rs:98
+#: crates/medianest-app/src/moment_text.rs:95
+#: crates/medianest-app/src/moment_text.rs:96
+msgid "%H:%M"
+msgstr ""
+
+#: crates/medianest-app/src/moment_text.rs:99
+msgid "{} · {}–{}"
+msgstr ""
+
+#: crates/medianest-app/src/moment_text.rs:108
 msgid "{} year ago"
 msgid_plural "{} years ago"
 msgstr[0] ""
 msgstr[1] ""
 
-#: crates/medianest-app/src/moment_text.rs:107
+#: crates/medianest-app/src/moment_text.rs:117
 #: crates/medianest-app/src/pages/places.rs:375
 msgid "Unknown"
 msgstr ""
 
-#: crates/medianest-app/src/moment_text.rs:108
+#: crates/medianest-app/src/moment_text.rs:118
 #: crates/medianest-app/src/viewer/info.rs:286
 msgid "Camera"
 msgstr ""
 
-#: crates/medianest-app/src/moment_text.rs:109
+#: crates/medianest-app/src/moment_text.rs:119
 msgid "Chats"
 msgstr ""
 
-#: crates/medianest-app/src/moment_text.rs:110
+#: crates/medianest-app/src/moment_text.rs:120
 msgid "Screenshot"
 msgstr ""
 
-#: crates/medianest-app/src/moment_text.rs:111
+#: crates/medianest-app/src/moment_text.rs:121
 msgid "Download"
 msgstr ""
 
-#: crates/medianest-app/src/moment_text.rs:112
+#: crates/medianest-app/src/moment_text.rs:122
 msgid "Scan"
 msgstr ""
 
@@ -1375,7 +1384,7 @@ msgstr ""
 
 #: crates/medianest-app/src/pages/folders.rs:76
 #: crates/medianest-app/src/pages/river.rs:229
-#: crates/medianest-app/src/pages/timeline.rs:229
+#: crates/medianest-app/src/pages/timeline.rs:230
 msgid "_Add a Folder…"
 msgstr ""
 
@@ -1418,7 +1427,7 @@ msgid "_Moved to Another Place…"
 msgstr ""
 
 #: crates/medianest-app/src/pages/folders.rs:186
-#: crates/medianest-app/src/pages/timeline.rs:854
+#: crates/medianest-app/src/pages/timeline.rs:855
 #: crates/medianest-app/src/viewer/mod.rs:314
 msgid "Show in _Files"
 msgstr ""
@@ -1554,7 +1563,7 @@ msgid "Oldest check {}"
 msgstr ""
 
 #: crates/medianest-app/src/pages/health.rs:183
-#: crates/medianest-app/src/viewer/info.rs:405
+#: crates/medianest-app/src/viewer/info.rs:408
 msgid "Not checked yet"
 msgstr ""
 
@@ -1613,8 +1622,8 @@ msgid ""
 msgstr ""
 
 #: crates/medianest-app/src/pages/health.rs:254
-#: crates/medianest-app/src/pages/timeline.rs:766
-#: crates/medianest-app/src/pages/timeline.rs:812
+#: crates/medianest-app/src/pages/timeline.rs:767
+#: crates/medianest-app/src/pages/timeline.rs:813
 #: crates/medianest-app/src/viewer/mod.rs:230
 msgid "_Restore"
 msgstr ""
@@ -1894,15 +1903,15 @@ msgstr ""
 msgid "Gallery and Search"
 msgstr ""
 
-#: crates/medianest-app/src/pages/river.rs:608
+#: crates/medianest-app/src/pages/river.rs:619
 msgid "On this day"
 msgstr ""
 
-#: crates/medianest-app/src/pages/river.rs:622
+#: crates/medianest-app/src/pages/river.rs:633
 msgid "Your latest trip"
 msgstr ""
 
-#: crates/medianest-app/src/pages/river.rs:624
+#: crates/medianest-app/src/pages/river.rs:635
 msgid "Your latest moment"
 msgstr ""
 
@@ -1948,7 +1957,7 @@ msgstr[0] ""
 msgstr[1] ""
 
 #: crates/medianest-app/src/pages/similar.rs:191
-#: crates/medianest-app/src/pages/timeline.rs:796
+#: crates/medianest-app/src/pages/timeline.rs:797
 #: crates/medianest-app/src/viewer/mod.rs:241
 msgid "Move to Trash"
 msgstr ""
@@ -2024,7 +2033,7 @@ msgid "Tag"
 msgstr ""
 
 #: crates/medianest-app/src/pages/tags.rs:334
-#: crates/medianest-app/src/viewer/info.rs:526
+#: crates/medianest-app/src/viewer/info.rs:529
 msgid "Could not change the tag"
 msgstr ""
 
@@ -2127,214 +2136,214 @@ msgstr ""
 msgid "Items added in the last 30 days appear here."
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:294
+#: crates/medianest-app/src/pages/timeline.rs:295
 msgid "Select _All"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:305
+#: crates/medianest-app/src/pages/timeline.rs:306
 msgid "View Options"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:309
-#: crates/medianest-app/src/pages/timeline.rs:904
+#: crates/medianest-app/src/pages/timeline.rs:310
+#: crates/medianest-app/src/pages/timeline.rs:905
 msgid "Select Items"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:323
+#: crates/medianest-app/src/pages/timeline.rs:324
 msgid "Search tags, places, cameras, dates…"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:328
+#: crates/medianest-app/src/pages/timeline.rs:329
 msgid "Search Tips"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:789
+#: crates/medianest-app/src/pages/timeline.rs:790
 #: crates/medianest-app/src/viewer/mod.rs:209
 msgid "More"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:802
+#: crates/medianest-app/src/pages/timeline.rs:803
 msgid "Not This Tag"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:814
+#: crates/medianest-app/src/pages/timeline.rs:815
 msgid "_Remove From Library…"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:821
+#: crates/medianest-app/src/pages/timeline.rs:822
 msgid "_Open"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:822
+#: crates/medianest-app/src/pages/timeline.rs:823
 msgid "_Favorite"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:823
+#: crates/medianest-app/src/pages/timeline.rs:824
 #: crates/medianest-app/src/viewer/mod.rs:307
 msgid "_Tags…"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:827
+#: crates/medianest-app/src/pages/timeline.rs:828
 #: crates/medianest-app/src/viewer/mod.rs:304
 msgid "Rotate _Left"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:828
+#: crates/medianest-app/src/pages/timeline.rs:829
 #: crates/medianest-app/src/viewer/mod.rs:305
 msgid "Rotate _Right"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:829
+#: crates/medianest-app/src/pages/timeline.rs:830
 #: crates/medianest-app/src/viewer/mod.rs:306
 msgid "Change _Date…"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:831
+#: crates/medianest-app/src/pages/timeline.rs:832
 msgid "No Rating"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:838
+#: crates/medianest-app/src/pages/timeline.rs:839
 msgid "Rati_ng"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:840
+#: crates/medianest-app/src/pages/timeline.rs:841
 msgid "_Unhide"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:842
+#: crates/medianest-app/src/pages/timeline.rs:843
 #: crates/medianest-app/src/viewer/mod.rs:308
 msgid "_Hide"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:848
+#: crates/medianest-app/src/pages/timeline.rs:849
 msgid "_Not This Tag"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:852
+#: crates/medianest-app/src/pages/timeline.rs:853
 #: crates/medianest-app/src/viewer/mod.rs:312
 msgid "_Copy"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:853
+#: crates/medianest-app/src/pages/timeline.rs:854
 #: crates/medianest-app/src/viewer/mod.rs:313
 msgid "_Export…"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:855
+#: crates/medianest-app/src/pages/timeline.rs:856
 #: crates/medianest-app/src/viewer/mod.rs:315
 msgid "Open _With…"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:859
+#: crates/medianest-app/src/pages/timeline.rs:860
 msgid "Move to _Trash"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:906
+#: crates/medianest-app/src/pages/timeline.rs:907
 msgid "{} Selected"
 msgid_plural "{} Selected"
 msgstr[0] ""
 msgstr[1] ""
 
-#: crates/medianest-app/src/pages/timeline.rs:928
+#: crates/medianest-app/src/pages/timeline.rs:929
 #: crates/medianest-app/src/viewer/mod.rs:878
 msgid "Remove From Favorites"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:930
+#: crates/medianest-app/src/pages/timeline.rs:931
 #: crates/medianest-app/src/viewer/mod.rs:223
 #: crates/medianest-app/src/viewer/mod.rs:880
 msgid "Add to Favorites"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:961
+#: crates/medianest-app/src/pages/timeline.rs:962
 msgid "Could not load photos"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:983
+#: crates/medianest-app/src/pages/timeline.rs:984
 msgid "No Results"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:985
+#: crates/medianest-app/src/pages/timeline.rs:986
 msgid "Try other words, or remove a filter."
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:1075
+#: crates/medianest-app/src/pages/timeline.rs:1076
 msgid "Tag:"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:1076
+#: crates/medianest-app/src/pages/timeline.rs:1077
 msgid "Place:"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:1077
+#: crates/medianest-app/src/pages/timeline.rs:1078
 msgid "Camera:"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:1095
+#: crates/medianest-app/src/pages/timeline.rs:1096
 msgid "From:"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:1100
+#: crates/medianest-app/src/pages/timeline.rs:1101
 msgid "Trips"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:1104
+#: crates/medianest-app/src/pages/timeline.rs:1105
 msgid "Day outs"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:1203
+#: crates/medianest-app/src/pages/timeline.rs:1204
 msgid "Zoom _In"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:1204
+#: crates/medianest-app/src/pages/timeline.rs:1205
 msgid "Zoom _Out"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:1207
+#: crates/medianest-app/src/pages/timeline.rs:1208
 msgid "_Square Tiles"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:1216
+#: crates/medianest-app/src/pages/timeline.rs:1217
 msgid "Words in names, tags, places, cameras and captions"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:1218
+#: crates/medianest-app/src/pages/timeline.rs:1219
 msgid "Items with a tag"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:1219
+#: crates/medianest-app/src/pages/timeline.rs:1220
 msgid "Taken in a place"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:1220
+#: crates/medianest-app/src/pages/timeline.rs:1221
 msgid "Taken in a year, month or day"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:1221
+#: crates/medianest-app/src/pages/timeline.rs:1222
 msgid "Taken with a camera"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:1224
+#: crates/medianest-app/src/pages/timeline.rs:1225
 msgid "Favorites, videos, Live Photos"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:1226
+#: crates/medianest-app/src/pages/timeline.rs:1227
 msgid "Rated four stars or more"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:1229
+#: crates/medianest-app/src/pages/timeline.rs:1230
 msgid "With a location; hidden items"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:1233
+#: crates/medianest-app/src/pages/timeline.rs:1234
 msgid "Whose photos: camera, chats, screenshot, download or scan"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:1235
+#: crates/medianest-app/src/pages/timeline.rs:1236
 msgid "Taken on a trip or a day out"
 msgstr ""
 
-#: crates/medianest-app/src/pages/timeline.rs:1236
+#: crates/medianest-app/src/pages/timeline.rs:1237
 msgid "A leading minus excludes"
 msgstr ""
 
@@ -2450,7 +2459,7 @@ msgid "Details"
 msgstr ""
 
 #: crates/medianest-app/src/viewer/info.rs:81
-#: crates/medianest-app/src/viewer/info.rs:381
+#: crates/medianest-app/src/viewer/info.rs:384
 msgid "Place"
 msgstr ""
 
@@ -2490,48 +2499,48 @@ msgstr ""
 msgid "Moment"
 msgstr ""
 
-#: crates/medianest-app/src/viewer/info.rs:342
+#: crates/medianest-app/src/viewer/info.rs:345
 msgid "Show the Moment"
 msgstr ""
 
-#: crates/medianest-app/src/viewer/info.rs:396
+#: crates/medianest-app/src/viewer/info.rs:399
 msgid "In the library"
 msgstr ""
 
-#: crates/medianest-app/src/viewer/info.rs:397
+#: crates/medianest-app/src/viewer/info.rs:400
 msgid "In “{}”"
 msgstr ""
 
-#: crates/medianest-app/src/viewer/info.rs:403
+#: crates/medianest-app/src/viewer/info.rs:406
 msgid "Verified {}"
 msgstr ""
 
-#: crates/medianest-app/src/viewer/info.rs:404
+#: crates/medianest-app/src/viewer/info.rs:407
 msgid "Verified"
 msgstr ""
 
-#: crates/medianest-app/src/viewer/info.rs:406
+#: crates/medianest-app/src/viewer/info.rs:409
 msgid "Missing — reconnect the disk or folder"
 msgstr ""
 
-#: crates/medianest-app/src/viewer/info.rs:407
+#: crates/medianest-app/src/viewer/info.rs:410
 msgid "Changed on disk — see Review"
 msgstr ""
 
-#: crates/medianest-app/src/viewer/info.rs:437
+#: crates/medianest-app/src/viewer/info.rs:440
 msgid "Show Items Tagged “{}”"
 msgstr ""
 
-#: crates/medianest-app/src/viewer/info.rs:439
+#: crates/medianest-app/src/viewer/info.rs:442
 #, c-format
 msgid "Found in this photo with {}% certainty"
 msgstr ""
 
-#: crates/medianest-app/src/viewer/info.rs:456
+#: crates/medianest-app/src/viewer/info.rs:459
 msgid "Correct"
 msgstr ""
 
-#: crates/medianest-app/src/viewer/info.rs:466
+#: crates/medianest-app/src/viewer/info.rs:469
 msgid "Not in This Photo"
 msgstr ""
 

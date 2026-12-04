@@ -62,8 +62,9 @@ Version 2 adds:
   name and metadata: 0 unknown, 1 camera, 2 chats, 3 screenshot,
   4 download, 5 scan.
 - `moments` and `trips`, and `assets.moment_id`. A moment is a run of
-  photos without a gap of more than three hours or a jump of more than
-  25 km; its `kind` is 1 everyday, 2 day out or 3 trip, and moments of a
+  photos: a pause of three hours or more that is at least 17 times the
+  geometric mean of the ten pauses on each side, a pause of more than twelve
+  hours, or a jump of more than 25 km, starts a new one; its `kind` is 1 everyday, 2 day out or 3 trip, and moments of a
   trip point to it. Only items with a trustworthy date from a camera or an
   unknown source take part. Each keeps its id while it stays mostly the same
   group of photos, so `moment:` and `trip:` searches and links stay valid.
