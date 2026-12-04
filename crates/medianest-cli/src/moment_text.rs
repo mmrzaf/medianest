@@ -1,26 +1,11 @@
 //! Titles and date spans of moments and trips, in plain English.
 
-use chrono::{Datelike, NaiveDateTime, Timelike};
+use chrono::{Datelike, NaiveDateTime};
 use medianest_service::catalog::{Moment, Trip};
 use medianest_service::core::{Day, MomentKind, naive_from_local_ms};
 
 fn wall(local_ms: i64) -> Option<NaiveDateTime> {
     naive_from_local_ms(local_ms)
-}
-
-/// Morning 05–12, afternoon 12–17, evening 17–21, night 21–05.
-#[must_use]
-pub fn part_of_day(hour: u32) -> &'static str {
-    match hour {
-        5..12 => "morning",
-        12..17 => "afternoon",
-        17..21 => "evening",
-        _ => "night",
-    }
-}
-
-fn weekday(local_ms: i64) -> String {
-    wall(local_ms).map_or_else(String::new, |time| time.format("%A").to_string())
 }
 
 /// Calendar days from the first to the last, both counted.
@@ -42,20 +27,19 @@ pub fn trip_title(trip: &Trip) -> String {
     trip_text(trip.place.name(), trip.start_local, trip.end_local)
 }
 
-/// "Rome · 1 day" for part of a trip, "Tivoli · Sunday" or
-/// "Day out · Sunday" for a day out, "Saturday evening" for every day.
+/// "Rome · 1 day" for part of a trip; for any other moment where it
+/// happened ("Tivoli"), or the day when no place is known ("14 Aug").
 #[must_use]
 pub fn moment_title(moment: &Moment) -> String {
     match moment.kind {
         MomentKind::Trip => trip_text(moment.place.name(), moment.start_local, moment.end_local),
-        MomentKind::DayOut => {
-            let place = moment.place.name().unwrap_or("Day out");
-            format!("{place} · {}", weekday(moment.start_local))
-        }
-        MomentKind::Everyday => {
-            let hour = wall(moment.start_local).map_or(12, |time| time.hour());
-            format!("{} {}", weekday(moment.start_local), part_of_day(hour))
-        }
+        MomentKind::DayOut | MomentKind::Everyday => moment.place.name().map_or_else(
+            || {
+                wall(moment.start_local)
+                    .map_or_else(String::new, |time| time.format("%-d %b").to_string())
+            },
+            str::to_owned,
+        ),
     }
 }
 
@@ -147,24 +131,6 @@ mod tests {
     }
 
     #[test]
-    fn parts_of_the_day() {
-        let expected = [
-            (4, "night"),
-            (5, "morning"),
-            (11, "morning"),
-            (12, "afternoon"),
-            (16, "afternoon"),
-            (17, "evening"),
-            (20, "evening"),
-            (21, "night"),
-            (0, "night"),
-        ];
-        for (hour, part) in expected {
-            assert_eq!(part_of_day(hour), part, "{hour}");
-        }
-    }
-
-    #[test]
     fn titles_follow_the_kind() {
         let everyday = moment(
             MomentKind::Everyday,
@@ -172,21 +138,21 @@ mod tests {
             "2024-08-17 20:00",
             None,
         );
-        assert_eq!(moment_title(&everyday), "Saturday evening");
+        assert_eq!(moment_title(&everyday), "17 Aug");
         let day_out = moment(
             MomentKind::DayOut,
             "2024-08-18 10:00",
             "2024-08-18 16:00",
             Some("Tivoli"),
         );
-        assert_eq!(moment_title(&day_out), "Tivoli · Sunday");
+        assert_eq!(moment_title(&day_out), "Tivoli");
         let nowhere = moment(
             MomentKind::DayOut,
             "2024-08-18 10:00",
             "2024-08-18 16:00",
             None,
         );
-        assert_eq!(moment_title(&nowhere), "Day out · Sunday");
+        assert_eq!(moment_title(&nowhere), "18 Aug");
         let trip = Trip {
             id: TripId(1),
             start_local: at("2024-08-14 09:00"),

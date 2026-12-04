@@ -13,8 +13,8 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 use medianest_service::catalog::{Scope, Sort, View};
 use medianest_service::core::query::Query;
 use medianest_service::core::{
-    AlbumId, AssetId, CaptureTime, Confidence, DateSource, LabelId, ReviewId, ReviewKind, SourceId,
-    SourceKind, naive_from_local_ms,
+    AssetId, CaptureTime, Confidence, DateSource, ReviewId, ReviewKind, SourceId, SourceKind,
+    naive_from_local_ms,
 };
 use medianest_service::vault::{Control, ImportMode, LinkedPolicy};
 use medianest_service::{
@@ -78,9 +78,6 @@ enum Command {
     /// Manage tags.
     #[command(subcommand)]
     Tag(TagCommand),
-    /// Manage albums.
-    #[command(subcommand)]
-    Album(AlbumCommand),
     /// Change favorites, ratings, dates, rotation, captions or visibility.
     #[command(subcommand)]
     Set(SetCommand),
@@ -124,43 +121,23 @@ enum Command {
         #[command(subcommand)]
         action: Option<HomeCommand>,
     },
-    /// List, add and correct labels: things recognized in photos.
-    Labels {
+    /// How MediaNest tags photos by what they show: the model and its progress.
+    Recognition {
         #[command(subcommand)]
-        action: Option<LabelsCommand>,
+        action: Option<RecognitionCommand>,
     },
 }
 
 #[derive(Subcommand)]
-enum LabelsCommand {
-    /// Every label, with how many photos have it (the default).
-    List,
-    /// Add a label. PHRASES describe it, such as "a photo of a red car";
-    /// without any, "a photo of NAME" and "a photo of a NAME" are used.
-    Add { name: String, phrases: Vec<String> },
-    /// Rename a label or replace its phrases.
-    Edit {
-        name: String,
-        /// The new name.
-        #[arg(long = "name", value_name = "NAME")]
-        rename: Option<String>,
-        /// The new phrases; the old ones are kept when none are given.
-        phrases: Vec<String>,
-    },
-    /// Delete a label and the corrections made to it. Photos stay.
-    Remove { name: String },
-    /// Mark photos as showing a label, adding the label if needed.
-    Confirm { name: String, assets: Vec<i64> },
-    /// Mark photos as not showing a label.
-    Reject { name: String, assets: Vec<i64> },
-    /// Add the suggested labels this library does not have.
+enum RecognitionCommand {
+    /// Which model is installed and how many photos it has looked at (the default).
+    Status,
+    /// Look for the suggested tags this library does not look for yet.
     Suggested,
     /// Install a recognition model from a folder holding config.json,
     /// model.safetensors and spiece.model, and look at photos with it.
     Model { folder: PathBuf },
-    /// Which model is installed and how many photos it has looked at.
-    Status,
-    /// Look at new photos and find their labels, and wait.
+    /// Look at new photos and find their tags, and wait.
     Update,
 }
 
@@ -261,35 +238,16 @@ enum TagCommand {
     Delete {
         tag: String,
     },
-}
-
-#[derive(Subcommand)]
-enum AlbumCommand {
-    List,
-    /// Create an album; with --query it is a smart album.
-    Create {
-        name: String,
-        #[arg(long)]
-        query: Option<String>,
+    /// Have the model look for a tag in photos, adding the tag if needed.
+    /// PHRASES describe it, such as "a photo of a red car"; without any,
+    /// "a photo of NAME" and "a photo of a NAME" are used.
+    Find {
+        tag: String,
+        phrases: Vec<String>,
     },
-    Add {
-        album: i64,
-        assets: Vec<i64>,
-    },
-    Remove {
-        album: i64,
-        assets: Vec<i64>,
-    },
-    Rename {
-        album: i64,
-        name: String,
-    },
-    /// Delete an album. Its photos are not affected.
-    Delete {
-        album: i64,
-    },
-    Show {
-        album: i64,
+    /// Stop looking for a tag. What the model found with it is removed.
+    Unfind {
+        tag: String,
     },
 }
 
@@ -368,7 +326,7 @@ enum ExportCommand {
         #[arg(long)]
         by_date: bool,
     },
-    /// Write tags, albums, ratings and dates to a JSON file.
+    /// Write tags, ratings and dates to a JSON file.
     Metadata { file: PathBuf },
 }
 
@@ -678,8 +636,6 @@ fn dispatch(library: &Library, command: &Command, json: bool) -> Outcome {
                     "asset": detail.asset,
                     "files": detail.files,
                     "tags": detail.tags,
-                    "albums": detail.albums,
-                    "labels": detail.labels,
                 }));
             }
             let a = &detail.asset;
@@ -708,32 +664,9 @@ fn dispatch(library: &Library, command: &Command, json: bool) -> Outcome {
                     detail
                         .tags
                         .iter()
-                        .map(|t| t.name.as_str())
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                );
-            }
-            if !detail.albums.is_empty() {
-                println!(
-                    "Albums    {}",
-                    detail
-                        .albums
-                        .iter()
-                        .map(|al| al.name.as_str())
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                );
-            }
-            if !detail.labels.is_empty() {
-                println!(
-                    "Labels    {}",
-                    detail
-                        .labels
-                        .iter()
-                        .map(|label| if label.confirmed {
-                            format!("{} ✓", label.name)
-                        } else {
-                            format!("{} {:.0}%", label.name, label.score * 100.0)
+                        .map(|tag| match tag.score {
+                            None => tag.name.clone(),
+                            Some(score) => format!("{} {:.0}%", tag.name, score * 100.0),
                         })
                         .collect::<Vec<_>>()
                         .join(", ")
@@ -754,7 +687,6 @@ fn dispatch(library: &Library, command: &Command, json: bool) -> Outcome {
             Ok(())
         }
         Command::Tag(command) => tags(library, command, json),
-        Command::Album(command) => albums(library, command, json),
         Command::Set(command) => set(library, command),
         Command::Trash {
             assets,
@@ -873,7 +805,7 @@ fn dispatch(library: &Library, command: &Command, json: bool) -> Outcome {
         }
         Command::Moments(args) => moments(library, args, json),
         Command::Home { action } => home(library, action.as_ref(), json),
-        Command::Labels { action } => labels(library, action.as_ref(), json),
+        Command::Recognition { action } => recognition(library, action.as_ref(), json),
         Command::Thumbnails { rebuild, failed } => {
             if *rebuild || *failed {
                 library.rebuild_thumbnails(*failed).map_err(fail)?;
@@ -1070,7 +1002,12 @@ fn tags(library: &Library, command: &TagCommand, json: bool) -> Outcome {
                 return print_json(&tags);
             }
             for tag in tags {
-                println!("{:>7}  {}", group_digits(tag.count), tag.name);
+                let looked_for = if tag.is_recognized() {
+                    format!("  (looked for: {})", tag.phrases.join("; "))
+                } else {
+                    String::new()
+                };
+                println!("{:>7}  {}{looked_for}", group_digits(tag.count), tag.name);
             }
             Ok(())
         }
@@ -1094,81 +1031,17 @@ fn tags(library: &Library, command: &TagCommand, json: bool) -> Outcome {
             let id = find_tag(library, tag)?;
             library.delete_tag(id).map_err(fail)
         }
-    }
-}
-
-fn albums(library: &Library, command: &AlbumCommand, json: bool) -> Outcome {
-    let fail = |error: medianest_service::Error| error.to_string();
-    match command {
-        AlbumCommand::List => {
-            let albums = library.read(|db| db.albums()).map_err(fail)?;
-            if json {
-                return print_json(&albums);
-            }
-            for album in albums {
-                let count = match &album.query {
-                    Some(query) => library
-                        .read(|db| db.count(&View::library().with_query(Query::parse(query))))
-                        .map_err(fail)?,
-                    None => album.count,
-                };
-                let smart = album
-                    .query
-                    .as_ref()
-                    .map(|q| format!("  (smart: {q})"))
-                    .unwrap_or_default();
-                println!(
-                    "{:>4}  {:>6}  {}{smart}",
-                    album.id,
-                    group_digits(count),
-                    album.name
-                );
-            }
+        TagCommand::Find { tag, phrases } => {
+            library.add_recognized_tag(tag, phrases).map_err(fail)?;
+            println!("The model now looks for “{tag}”.");
             Ok(())
         }
-        AlbumCommand::Create { name, query } => {
-            let id = library.create_album(name, query.as_deref()).map_err(fail)?;
-            println!("Created album #{id}");
-            Ok(())
-        }
-        AlbumCommand::Add { album, assets } => {
-            let added = library
-                .add_to_album(AlbumId(*album), &require(assets)?)
-                .map_err(fail)?;
-            println!("Added {added}");
-            Ok(())
-        }
-        AlbumCommand::Remove { album, assets } => library
-            .remove_from_album(AlbumId(*album), &require(assets)?)
-            .map_err(fail),
-        AlbumCommand::Rename { album, name } => {
-            library.rename_album(AlbumId(*album), name).map_err(fail)
-        }
-        AlbumCommand::Delete { album } => library.delete_album(AlbumId(*album)).map_err(fail),
-        AlbumCommand::Show { album } => {
-            let album = library.read(|db| db.album(AlbumId(*album))).map_err(fail)?;
-            let view = match &album.query {
-                Some(query) => View::library().with_query(Query::parse(query)),
-                None => View {
-                    scope: Scope::Album(album.id),
-                    query: Query::default(),
-                    sort: Sort::AlbumOrder,
-                },
-            };
-            let ids = library.read(|db| db.view_ids(&view)).map_err(fail)?;
-            let assets = library.read(|db| db.assets(&ids)).map_err(fail)?;
-            if json {
-                return print_json(&assets);
-            }
-            for asset in assets {
-                println!(
-                    "{:>7}  {}  {}",
-                    asset.id,
-                    date_text(asset.taken.local_ms),
-                    asset.name
-                );
-            }
-            Ok(())
+        TagCommand::Unfind { tag } => {
+            let id = find_tag(library, tag)?;
+            library
+                .edit_tag(id, tag, false, &[])
+                .map(|_| ())
+                .map_err(fail)
         }
     }
 }
@@ -1369,14 +1242,6 @@ fn home(library: &Library, action: Option<&HomeCommand>, json: bool) -> Outcome 
     Ok(())
 }
 
-fn label_named(library: &Library, name: &str) -> Result<LabelId, String> {
-    library
-        .read(|db| db.label_by_name(name))
-        .map_err(|error| error.to_string())?
-        .map(|label| label.id)
-        .ok_or_else(|| format!("there is no label named “{name}” (see `medianest-cli labels`)"))
-}
-
 fn vision_text(status: &VisionStatus) -> String {
     match &status.model {
         Some(model) => format!(
@@ -1384,90 +1249,15 @@ fn vision_text(status: &VisionStatus) -> String {
             group_digits(status.seen),
             group_digits(status.pictures)
         ),
-        None => {
-            "No recognition model is installed (see `medianest-cli labels model --help`).".into()
-        }
+        None => "No recognition model is installed (see `medianest-cli recognition model --help`)."
+            .into(),
     }
 }
 
-fn labels(library: &Library, action: Option<&LabelsCommand>, json: bool) -> Outcome {
+fn recognition(library: &Library, action: Option<&RecognitionCommand>, json: bool) -> Outcome {
     let fail = |error: medianest_service::Error| error.to_string();
     match action {
-        None | Some(LabelsCommand::List) => {
-            let labels = library.labels().map_err(fail)?;
-            if json {
-                return print_json(&labels);
-            }
-            if labels.is_empty() {
-                println!("No labels.");
-            }
-            for label in &labels {
-                println!(
-                    "{:>7}  {:<20}  {}",
-                    group_digits(label.count),
-                    label.name,
-                    label.phrases.join("; ")
-                );
-            }
-            Ok(())
-        }
-        Some(LabelsCommand::Add { name, phrases }) => {
-            library.add_label(name, phrases).map_err(fail)?;
-            println!("Added “{name}”.");
-            Ok(())
-        }
-        Some(LabelsCommand::Edit {
-            name,
-            rename,
-            phrases,
-        }) => {
-            let id = label_named(library, name)?;
-            let phrases = if phrases.is_empty() {
-                library.read(|db| db.label(id)).map_err(fail)?.phrases
-            } else {
-                phrases.clone()
-            };
-            let new_name = rename.as_deref().unwrap_or(name);
-            library.edit_label(id, new_name, &phrases).map_err(fail)?;
-            println!("Changed “{new_name}”.");
-            Ok(())
-        }
-        Some(LabelsCommand::Remove { name }) => {
-            library
-                .remove_label(label_named(library, name)?)
-                .map_err(fail)?;
-            println!("Removed “{name}”.");
-            Ok(())
-        }
-        Some(LabelsCommand::Confirm { name, assets }) => {
-            library
-                .correct_label(&require(assets)?, name, true)
-                .map_err(fail)?;
-            println!("Marked {} as showing “{name}”.", assets.len());
-            Ok(())
-        }
-        Some(LabelsCommand::Reject { name, assets }) => {
-            label_named(library, name)?;
-            library
-                .correct_label(&require(assets)?, name, false)
-                .map_err(fail)?;
-            println!("Marked {} as not showing “{name}”.", assets.len());
-            Ok(())
-        }
-        Some(LabelsCommand::Suggested) => {
-            let added = library.add_suggested_labels().map_err(fail)?;
-            println!("Added {added} suggested labels.");
-            Ok(())
-        }
-        Some(LabelsCommand::Model { folder }) => {
-            let name = library.install_model(folder).map_err(fail)?;
-            println!("Installed {name}.");
-            match library.understanding_job() {
-                Some(job) => follow(library, job, json),
-                None => Ok(()),
-            }
-        }
-        Some(LabelsCommand::Status) => {
+        None | Some(RecognitionCommand::Status) => {
             let status = library.vision_status().map_err(fail)?;
             if json {
                 return print_json(&status);
@@ -1475,7 +1265,20 @@ fn labels(library: &Library, action: Option<&LabelsCommand>, json: bool) -> Outc
             println!("{}", vision_text(&status));
             Ok(())
         }
-        Some(LabelsCommand::Update) => {
+        Some(RecognitionCommand::Suggested) => {
+            let added = library.add_suggested_tags().map_err(fail)?;
+            println!("The model now looks for {added} suggested tags.");
+            Ok(())
+        }
+        Some(RecognitionCommand::Model { folder }) => {
+            let name = library.install_model(folder).map_err(fail)?;
+            println!("Installed {name}.");
+            match library.understanding_job() {
+                Some(job) => follow(library, job, json),
+                None => Ok(()),
+            }
+        }
+        Some(RecognitionCommand::Update) => {
             let status = library.vision_status().map_err(fail)?;
             if status.model.is_none() {
                 return Err(vision_text(&status));

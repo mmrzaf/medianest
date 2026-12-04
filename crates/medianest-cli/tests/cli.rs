@@ -92,14 +92,6 @@ fn full_workflow_from_the_command_line() {
     assert!(shown.contains("Paris, France"), "{shown}");
     assert!(shown.contains("2019-08-10 13:30"), "{shown}");
 
-    let album = cli.ok(&["album", "create", "Best"]);
-    let album_id = album
-        .trim()
-        .trim_start_matches("Created album #")
-        .to_owned();
-    cli.ok(&["album", "add", &album_id, &id]);
-    assert!(cli.ok(&["album", "list"]).contains("Best"));
-
     let metadata = cli.home.path().join("meta.json");
     assert!(
         cli.ok(&["export", "metadata", metadata.to_str().unwrap()])
@@ -136,10 +128,9 @@ fn moments_trips_and_home_from_the_command_line() {
     let rebuilt = cli.ok(&["moments", "rebuild"]);
     assert!(rebuilt.contains("moments"), "{rebuilt}");
     let listed = cli.ok(&["moments"]);
-    // camera.jpg was taken on Saturday 10 August 2019 at 14:30 in Paris.
+    // camera.jpg was taken on 10 August 2019 in Paris, so Paris is the title.
     assert!(listed.contains("everyday"), "{listed}");
     assert!(listed.contains("10 Aug 2019 · 1 item"), "{listed}");
-    assert!(listed.contains("Saturday afternoon"), "{listed}");
     assert!(listed.contains("Paris"), "{listed}");
     let all = cli.json(&["moments"]);
     assert!(!all.as_array().expect("array").is_empty());
@@ -164,7 +155,7 @@ fn moments_trips_and_home_from_the_command_line() {
     assert!(chosen.contains("Tehran"), "{chosen}");
     let far = cli.ok(&["moments", "--year", "2019"]);
     assert!(far.contains("day out"), "{far}");
-    assert!(far.contains("Paris · Saturday"), "{far}");
+    assert!(far.contains("Paris"), "{far}");
     let day_outs = cli.json(&["search", "is:dayout from:camera"]);
     assert_eq!(day_outs[0]["name"], "camera.jpg", "{day_outs:#}");
     assert!(
@@ -187,7 +178,7 @@ fn moments_trips_and_home_from_the_command_line() {
 }
 
 #[test]
-fn labels_from_the_command_line() {
+fn recognized_tags_from_the_command_line() {
     let cli = Cli::new();
     cli.ok(&["init", cli.library.to_str().unwrap()]);
     let card = cli.home.path().join("card");
@@ -199,56 +190,55 @@ fn labels_from_the_command_line() {
         .expect("id")
         .to_string();
 
-    assert!(cli.ok(&["labels"]).contains("No labels."));
+    assert!(cli.ok(&["recognition"]).contains("No recognition model"));
     assert!(
-        cli.ok(&["labels", "status"])
+        cli.ok(&["recognition", "status"])
             .contains("No recognition model")
     );
-    assert!(!cli.run(&["labels", "update"]).status.success());
-    assert!(!cli.run(&["labels", "model", "nowhere"]).status.success());
-
-    cli.ok(&[
-        "labels",
-        "add",
-        "Paris",
-        "a photo of Paris",
-        "a photo of the Eiffel tower",
-    ]);
-    let listed = cli.ok(&["labels", "list"]);
+    assert!(!cli.run(&["recognition", "update"]).status.success());
     assert!(
-        listed.contains("a photo of Paris; a photo of the Eiffel tower"),
-        "{listed}"
-    );
-    cli.ok(&["labels", "confirm", "street", &id]);
-    assert!(cli.ok(&["show", &id]).contains("Labels    street ✓"));
-    assert_eq!(
-        cli.json(&["search", "label:street"])[0]["name"],
-        "camera.jpg"
-    );
-    cli.ok(&["labels", "reject", "street", &id]);
-    assert!(
-        cli.ok(&["search", "label:street"])
-            .contains("Nothing found.")
-    );
-    assert!(
-        !cli.run(&["labels", "reject", "unknown", &id])
+        !cli.run(&["recognition", "model", "nowhere"])
             .status
             .success()
     );
 
-    cli.ok(&["labels", "edit", "Paris", "--name", "France"]);
-    let labels = cli.json(&["labels"]);
-    let france = labels
+    cli.ok(&[
+        "tag",
+        "find",
+        "Paris",
+        "a photo of Paris",
+        "a photo of the Eiffel tower",
+    ]);
+    let listed = cli.ok(&["tag", "list"]);
+    assert!(
+        listed.contains("a photo of Paris; a photo of the Eiffel tower"),
+        "{listed}"
+    );
+    cli.ok(&["tag", "find", "street"]);
+    cli.ok(&["tag", "add", "street", &id]);
+    assert!(cli.ok(&["show", &id]).contains("Tags      street"));
+    assert_eq!(cli.json(&["search", "tag:street"])[0]["name"], "camera.jpg");
+    cli.ok(&["tag", "remove", "street", &id]);
+    assert!(cli.ok(&["search", "tag:street"]).contains("Nothing found."));
+    assert!(!cli.run(&["tag", "remove", "unknown", &id]).status.success());
+
+    cli.ok(&["tag", "rename", "Paris", "France"]);
+    let tags = cli.json(&["tag", "list"]);
+    let france = tags
         .as_array()
-        .and_then(|labels| labels.iter().find(|label| label["name"] == "France"))
+        .and_then(|tags| tags.iter().find(|tag| tag["name"] == "France"))
         .expect("renamed");
     assert_eq!(
         france["phrases"][1], "a photo of the Eiffel tower",
         "phrases are kept"
     );
-    cli.ok(&["labels", "remove", "France"]);
-    let suggested = cli.ok(&["labels", "suggested"]);
-    assert!(suggested.starts_with("Added "), "{suggested}");
-    assert!(cli.ok(&["labels", "suggested"]).contains("Added 0"));
-    assert!(cli.ok(&["labels"]).contains("a photo of a dog"));
+    cli.ok(&["tag", "unfind", "France"]);
+    assert!(!cli.ok(&["tag", "list"]).contains("Eiffel"));
+    let suggested = cli.ok(&["recognition", "suggested"]);
+    assert!(suggested.contains("looks for"), "{suggested}");
+    assert!(
+        cli.ok(&["recognition", "suggested"])
+            .contains("looks for 0 ")
+    );
+    assert!(cli.ok(&["tag", "list"]).contains("a photo of a dog"));
 }
