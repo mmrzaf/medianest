@@ -7,10 +7,10 @@ use std::ops::Deref;
 use std::path::Path;
 
 use medianest_core::{
-    AlbumId, AlbumSort, AssetId, AssetMetadata, AssetUuid, CaptureTime, Confidence, DateSource,
-    FileId, FileStamp, FileStatus, JobId, LibraryUuid, MediaKind, OperationUuid, PathBytes, Place,
-    ReviewId, ReviewKind, ReviewState, SourceId, SourceKind, SourceStatus, TagId, ThumbState,
-    normalize_tag, now_ms, tidy_tag,
+    AssetId, AssetMetadata, AssetUuid, CaptureTime, Confidence, DateSource, FileId, FileStamp,
+    FileStatus, JobId, LibraryUuid, MediaKind, OperationUuid, PathBytes, Place, ReviewId,
+    ReviewKind, ReviewState, SourceId, SourceKind, SourceStatus, TagId, ThumbState, normalize_tag,
+    now_ms, tidy_tag,
 };
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, params};
 
@@ -738,30 +738,21 @@ impl Writer {
             transaction.query_row("SELECT id FROM tags WHERE norm = ?", [&norm], |row| {
                 row.get(0)
             })?;
-        {
-            let mut statement = transaction
-                .prepare("INSERT OR IGNORE INTO asset_tags (asset_id, tag_id) VALUES (?, ?)")?;
-            for id in ids {
-                statement.execute(params![id.get(), tag])?;
-            }
-        }
+        let tag = TagId(tag);
         for id in ids {
+            tag_by_user(&transaction, *id, tag)?;
             fts_refresh(&transaction, *id)?;
         }
         transaction.commit()?;
-        Ok(TagId(tag))
+        Ok(tag)
     }
 
+    /// Removes a tag from every asset in `ids`. A tag the model looks for
+    /// stays away from them: removing it says they do not show it.
     pub fn remove_tag(&mut self, ids: &[AssetId], tag: TagId) -> Result<()> {
         let transaction = self.tx()?;
-        {
-            let mut statement =
-                transaction.prepare("DELETE FROM asset_tags WHERE asset_id = ? AND tag_id = ?")?;
-            for id in ids {
-                statement.execute(params![id.get(), tag.get()])?;
-            }
-        }
         for id in ids {
+            untag_by_user(&transaction, *id, tag)?;
             fts_refresh(&transaction, *id)?;
         }
         transaction.commit()?;
@@ -805,7 +796,19 @@ impl Writer {
         }
         let transaction = self.tx()?;
         transaction.execute(
-            "INSERT OR IGNORE INTO asset_tags (asset_id, tag_id) SELECT asset_id, ?2 FROM asset_tags WHERE tag_id = ?1",
+            "INSERT INTO asset_tags (asset_id, tag_id, score) SELECT asset_id, ?2, score FROM asset_tags WHERE tag_id = ?1 \
+             ON CONFLICT (asset_id, tag_id) DO UPDATE SET score = CASE \
+             WHEN asset_tags.score IS NULL OR excluded.score IS NULL THEN NULL \
+             ELSE max(asset_tags.score, excluded.score) END",
+            params![from.get(), into.get()],
+        )?;
+        transaction.execute(
+            "INSERT OR IGNORE INTO tag_examples (tag_id, asset_id, shows, added_ms) \
+             SELECT ?2, asset_id, shows, added_ms FROM tag_examples WHERE tag_id = ?1",
+            params![from.get(), into.get()],
+        )?;
+        transaction.execute(
+            "UPDATE tags SET phrases = coalesce(phrases, (SELECT phrases FROM tags WHERE id = ?1)) WHERE id = ?2",
             params![from.get(), into.get()],
         )?;
         transaction.execute("DELETE FROM tags WHERE id = ?", [from.get()])?;
@@ -828,178 +831,6 @@ impl Writer {
         for asset in assets {
             fts_refresh(&transaction, AssetId(asset))?;
         }
-        transaction.commit()?;
-        Ok(())
-    }
-
-    // ----- albums ----------------------------------------------------------
-
-    pub fn create_album(&mut self, name: &str, query: Option<&str>) -> Result<AlbumId> {
-        let name = name.trim();
-        if name.is_empty() {
-            return Err(CatalogError::Invalid("an album needs a name".into()));
-        }
-        let now = now_ms();
-        let sort = if query.is_some() {
-            AlbumSort::NewestFirst
-        } else {
-            AlbumSort::OldestFirst
-        };
-        self.db.conn.execute(
-            "INSERT INTO albums (name, query, sort, created_ms, updated_ms) VALUES (?, ?, ?, ?, ?)",
-            params![name, query, sort.code(), now, now],
-        )?;
-        Ok(AlbumId(self.db.conn.last_insert_rowid()))
-    }
-
-    pub fn rename_album(&mut self, album: AlbumId, name: &str) -> Result<()> {
-        let name = name.trim();
-        if name.is_empty() {
-            return Err(CatalogError::Invalid("an album needs a name".into()));
-        }
-        let transaction = self.tx()?;
-        transaction.execute(
-            "UPDATE albums SET name = ?, updated_ms = ? WHERE id = ?",
-            params![name, now_ms(), album.get()],
-        )?;
-        refresh_album_members(&transaction, album)?;
-        transaction.commit()?;
-        Ok(())
-    }
-
-    pub fn set_album_query(&mut self, album: AlbumId, query: &str) -> Result<()> {
-        self.db.conn.execute(
-            "UPDATE albums SET query = ?, updated_ms = ? WHERE id = ? AND query IS NOT NULL",
-            params![query, now_ms(), album.get()],
-        )?;
-        Ok(())
-    }
-
-    pub fn set_album_sort(&mut self, album: AlbumId, sort: AlbumSort) -> Result<()> {
-        self.db.conn.execute(
-            "UPDATE albums SET sort = ?, updated_ms = ? WHERE id = ?",
-            params![sort.code(), now_ms(), album.get()],
-        )?;
-        Ok(())
-    }
-
-    pub fn set_album_cover(&mut self, album: AlbumId, cover: Option<AssetId>) -> Result<()> {
-        self.db.conn.execute(
-            "UPDATE albums SET cover_id = ?, updated_ms = ? WHERE id = ?",
-            params![cover.map(AssetId::get), now_ms(), album.get()],
-        )?;
-        Ok(())
-    }
-
-    /// Deletes an album. The photos in it are not affected.
-    pub fn delete_album(&mut self, album: AlbumId) -> Result<()> {
-        let transaction = self.tx()?;
-        let members: Vec<i64> = {
-            let mut statement =
-                transaction.prepare("SELECT asset_id FROM album_assets WHERE album_id = ?")?;
-            statement
-                .query_map([album.get()], |row| row.get(0))?
-                .collect::<rusqlite::Result<_>>()?
-        };
-        transaction.execute("DELETE FROM albums WHERE id = ?", [album.get()])?;
-        for asset in members {
-            fts_refresh(&transaction, AssetId(asset))?;
-        }
-        transaction.commit()?;
-        Ok(())
-    }
-
-    /// Appends assets to a manual album, skipping ones already in it.
-    pub fn add_to_album(&mut self, album: AlbumId, ids: &[AssetId]) -> Result<usize> {
-        let transaction = self.tx()?;
-        let mut position: f64 = transaction.query_row(
-            "SELECT coalesce(max(position), 0) FROM album_assets WHERE album_id = ?",
-            [album.get()],
-            |row| row.get(0),
-        )?;
-        let now = now_ms();
-        let mut added = 0;
-        {
-            let mut statement = transaction.prepare(
-                "INSERT OR IGNORE INTO album_assets (album_id, asset_id, position, added_ms) VALUES (?, ?, ?, ?)",
-            )?;
-            for id in ids {
-                position += 1.0;
-                added += statement.execute(params![album.get(), id.get(), position, now])?;
-            }
-        }
-        transaction.execute(
-            "UPDATE albums SET updated_ms = ? WHERE id = ?",
-            params![now, album.get()],
-        )?;
-        for id in ids {
-            fts_refresh(&transaction, *id)?;
-        }
-        transaction.commit()?;
-        Ok(added)
-    }
-
-    pub fn remove_from_album(&mut self, album: AlbumId, ids: &[AssetId]) -> Result<()> {
-        let transaction = self.tx()?;
-        {
-            let mut statement = transaction
-                .prepare("DELETE FROM album_assets WHERE album_id = ? AND asset_id = ?")?;
-            for id in ids {
-                statement.execute(params![album.get(), id.get()])?;
-            }
-        }
-        transaction.execute(
-            "UPDATE albums SET cover_id = NULL WHERE id = ? AND cover_id NOT IN (SELECT asset_id FROM album_assets WHERE album_id = ?1)",
-            [album.get()],
-        )?;
-        for id in ids {
-            fts_refresh(&transaction, *id)?;
-        }
-        transaction.commit()?;
-        Ok(())
-    }
-
-    /// Moves assets in a manual album so they sit just before `before`, or at the end.
-    pub fn reorder_album(
-        &mut self,
-        album: AlbumId,
-        ids: &[AssetId],
-        before: Option<AssetId>,
-    ) -> Result<()> {
-        let transaction = self.tx()?;
-        let mut order: Vec<i64> = {
-            let mut statement = transaction.prepare(
-                "SELECT asset_id FROM album_assets WHERE album_id = ? ORDER BY position, asset_id",
-            )?;
-            statement
-                .query_map([album.get()], |row| row.get(0))?
-                .collect::<rusqlite::Result<_>>()?
-        };
-        let moving: Vec<i64> = ids
-            .iter()
-            .map(|id| id.get())
-            .filter(|id| order.contains(id))
-            .collect();
-        order.retain(|id| !moving.contains(id));
-        let index = before
-            .and_then(|anchor| order.iter().position(|id| *id == anchor.get()))
-            .unwrap_or(order.len());
-        for (offset, id) in moving.iter().enumerate() {
-            order.insert(index + offset, *id);
-        }
-        {
-            let mut statement = transaction.prepare(
-                "UPDATE album_assets SET position = ? WHERE album_id = ? AND asset_id = ?",
-            )?;
-            for (position, id) in order.iter().enumerate() {
-                #[allow(clippy::cast_precision_loss)]
-                statement.execute(params![position as f64 + 1.0, album.get(), id])?;
-            }
-        }
-        transaction.execute(
-            "UPDATE albums SET sort = ?, updated_ms = ? WHERE id = ?",
-            params![AlbumSort::Manual.code(), now_ms(), album.get()],
-        )?;
         transaction.commit()?;
         Ok(())
     }
@@ -1219,34 +1050,11 @@ impl Writer {
                 "INSERT OR IGNORE INTO tags (name, norm, created_ms) VALUES (?, ?, ?)",
                 params![tidy_tag(name), norm, now],
             )?;
-            transaction.execute(
-                "INSERT OR IGNORE INTO asset_tags (asset_id, tag_id) SELECT ?, id FROM tags WHERE norm = ?",
-                params![asset.get(), norm],
-            )?;
-        }
-        for album in &edits.albums {
-            let id: Option<i64> = transaction
-                .query_row(
-                    "SELECT id FROM albums WHERE name = ? COLLATE NOCASE AND query IS NULL",
-                    [album],
-                    |row| row.get(0),
-                )
-                .optional()?;
-            let id = match id {
-                Some(id) => id,
-                None => {
-                    transaction.execute(
-                        "INSERT INTO albums (name, sort, created_ms, updated_ms) VALUES (?, 0, ?, ?)",
-                        params![album, now, now],
-                    )?;
-                    transaction.last_insert_rowid()
-                }
-            };
-            transaction.execute(
-                "INSERT OR IGNORE INTO album_assets (album_id, asset_id, position, added_ms) \
-                 VALUES (?1, ?2, (SELECT coalesce(max(position), 0) + 1 FROM album_assets WHERE album_id = ?1), ?3)",
-                params![id, asset.get(), now],
-            )?;
+            let tag: i64 =
+                transaction.query_row("SELECT id FROM tags WHERE norm = ?", [&norm], |row| {
+                    row.get(0)
+                })?;
+            tag_by_user(&transaction, asset, TagId(tag))?;
         }
         fts_refresh(&transaction, asset)?;
         transaction.commit()?;
@@ -1264,7 +1072,6 @@ pub struct UserMetadata {
     pub rotation: u16,
     pub manual_taken: Option<CaptureTime>,
     pub tags: Vec<String>,
-    pub albums: Vec<String>,
 }
 
 /// What a review item is about.
@@ -1740,7 +1547,7 @@ fn delete_if_orphan(transaction: &Transaction<'_>, asset: AssetId) -> Result<Opt
     Ok(uuid.as_deref().and_then(AssetUuid::from_slice))
 }
 
-/// Folds `other` into `keep`: files, tags, albums and user edits move over.
+/// Folds `other` into `keep`: files, tags and user edits move over.
 fn merge_into(transaction: &Transaction<'_>, keep: AssetId, other: AssetId) -> Result<()> {
     let (k, o) = (keep.get(), other.get());
     transaction.execute(
@@ -1753,17 +1560,15 @@ fn merge_into(transaction: &Transaction<'_>, keep: AssetId, other: AssetId) -> R
         params![k, o],
     )?;
     transaction.execute(
-        "INSERT OR IGNORE INTO asset_tags (asset_id, tag_id) SELECT ?1, tag_id FROM asset_tags WHERE asset_id = ?2",
+        "INSERT INTO asset_tags (asset_id, tag_id, score) SELECT ?1, tag_id, score FROM asset_tags WHERE asset_id = ?2 \
+         ON CONFLICT (asset_id, tag_id) DO UPDATE SET score = CASE \
+         WHEN asset_tags.score IS NULL OR excluded.score IS NULL THEN NULL \
+         ELSE max(asset_tags.score, excluded.score) END",
         params![k, o],
     )?;
     transaction.execute(
-        "INSERT OR IGNORE INTO album_assets (album_id, asset_id, position, added_ms) \
-         SELECT album_id, ?1, position, added_ms FROM album_assets WHERE asset_id = ?2",
-        params![k, o],
-    )?;
-    transaction.execute(
-        "INSERT OR IGNORE INTO label_examples (label_id, asset_id, shows, added_ms) \
-         SELECT label_id, ?1, shows, added_ms FROM label_examples WHERE asset_id = ?2",
+        "INSERT OR IGNORE INTO tag_examples (tag_id, asset_id, shows, added_ms) \
+         SELECT tag_id, ?1, shows, added_ms FROM tag_examples WHERE asset_id = ?2",
         params![k, o],
     )?;
     transaction.execute(
@@ -1803,12 +1608,41 @@ fn merge_into(transaction: &Transaction<'_>, keep: AssetId, other: AssetId) -> R
         "UPDATE operations SET asset_id = ?1 WHERE asset_id = ?2",
         params![k, o],
     )?;
-    transaction.execute(
-        "UPDATE albums SET cover_id = ?1 WHERE cover_id = ?2",
-        params![k, o],
-    )?;
     transaction.execute("DELETE FROM assets_fts WHERE rowid = ?", [o])?;
     transaction.execute("DELETE FROM assets WHERE id = ?", [o])?;
+    Ok(())
+}
+
+/// Gives a picture a tag the user chose. A tag the model looks for learns
+/// from it: the picture shows it.
+pub(crate) fn tag_by_user(connection: &Connection, asset: AssetId, tag: TagId) -> Result<()> {
+    connection.execute(
+        "INSERT INTO asset_tags (asset_id, tag_id) VALUES (?1, ?2) \
+         ON CONFLICT (asset_id, tag_id) DO UPDATE SET score = NULL",
+        params![asset.get(), tag.get()],
+    )?;
+    connection.execute(
+        "INSERT INTO tag_examples (tag_id, asset_id, shows, added_ms) \
+         SELECT id, ?1, 1, ?3 FROM tags WHERE id = ?2 AND phrases IS NOT NULL \
+         ON CONFLICT (tag_id, asset_id) DO UPDATE SET shows = 1, added_ms = ?3",
+        params![asset.get(), tag.get(), now_ms()],
+    )?;
+    Ok(())
+}
+
+/// Takes a tag off a picture. A tag the model looks for learns from it: the
+/// picture does not show it.
+pub(crate) fn untag_by_user(connection: &Connection, asset: AssetId, tag: TagId) -> Result<()> {
+    connection.execute(
+        "DELETE FROM asset_tags WHERE asset_id = ? AND tag_id = ?",
+        params![asset.get(), tag.get()],
+    )?;
+    connection.execute(
+        "INSERT INTO tag_examples (tag_id, asset_id, shows, added_ms) \
+         SELECT id, ?1, 0, ?3 FROM tags WHERE id = ?2 AND phrases IS NOT NULL \
+         ON CONFLICT (tag_id, asset_id) DO UPDATE SET shows = 0, added_ms = ?3",
+        params![asset.get(), tag.get(), now_ms()],
+    )?;
     Ok(())
 }
 
@@ -1826,37 +1660,13 @@ fn refresh_tagged(transaction: &Transaction<'_>, tag: TagId) -> Result<()> {
     Ok(())
 }
 
-fn refresh_album_members(transaction: &Transaction<'_>, album: AlbumId) -> Result<()> {
-    let assets: Vec<i64> = {
-        let mut statement =
-            transaction.prepare("SELECT asset_id FROM album_assets WHERE album_id = ?")?;
-        statement
-            .query_map([album.get()], |row| row.get(0))?
-            .collect::<rusqlite::Result<_>>()?
-    };
-    for asset in assets {
-        fts_refresh(transaction, AssetId(asset))?;
-    }
-    Ok(())
-}
-
 /// Rewrites the full-text index row of one asset.
 pub(crate) fn fts_refresh(connection: &Connection, asset: AssetId) -> Result<()> {
     connection
         .prepare_cached("DELETE FROM assets_fts WHERE rowid = ?")?
         .execute([asset.get()])?;
     connection
-        .prepare_cached(
-            "INSERT INTO assets_fts (rowid, name, tags, albums, camera, place, caption) \
-             SELECT a.id, \
-               a.name || ' ' || coalesce((SELECT group_concat(CAST(f.relpath AS TEXT), ' ') FROM files f WHERE f.asset_id = a.id), ''), \
-               coalesce((SELECT group_concat(t.name, ' ') FROM asset_tags at JOIN tags t ON t.id = at.tag_id WHERE at.asset_id = a.id), ''), \
-               coalesce((SELECT group_concat(al.name, ' ') FROM album_assets aa JOIN albums al ON al.id = aa.album_id WHERE aa.asset_id = a.id), ''), \
-               trim(coalesce(a.camera_make, '') || ' ' || coalesce(a.camera_model, '') || ' ' || coalesce(a.lens, '')), \
-               trim(coalesce(a.place_city, '') || ' ' || coalesce(a.place_region, '') || ' ' || coalesce(a.place_country, '')), \
-               coalesce(a.caption, '') \
-             FROM assets a WHERE a.id = ?",
-        )?
+        .prepare_cached(crate::schema::SEARCH_INSERT_ONE)?
         .execute([asset.get()])?;
     Ok(())
 }

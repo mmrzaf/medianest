@@ -1,7 +1,7 @@
 //! Translates search queries and browsing scopes into SQL.
 
 use medianest_core::query::{Filter, Query, Term};
-use medianest_core::{AlbumId, FileStatus, Format, MomentKind, PathBytes, SourceId, normalize_tag};
+use medianest_core::{FileStatus, Format, MomentKind, PathBytes, SourceId, normalize_tag};
 use rusqlite::types::Value;
 use serde::{Deserialize, Serialize};
 
@@ -12,8 +12,6 @@ pub enum Scope {
     Library,
     /// Recently deleted items.
     Trash,
-    /// The contents of a manual album.
-    Album(AlbumId),
     /// Assets with a file inside this folder of a source (recursively).
     Directory {
         source: SourceId,
@@ -29,8 +27,6 @@ pub enum Sort {
     NewestFirst,
     OldestFirst,
     RecentlyAdded,
-    /// The album's own order. Only meaningful with [`Scope::Album`].
-    AlbumOrder,
 }
 
 /// A scope narrowed by a query, in a given order.
@@ -118,26 +114,13 @@ fn term_sql(term: &Term, params: &mut Vec<Value>) -> Option<String> {
         Filter::Text(text) => {
             let matcher = fts_match(text)?;
             let placeholder = push(Value::Text(matcher));
-            let label = push(Value::Text(normalize_tag(text)));
-            // A word also finds pictures recognized as showing a label of that name.
-            format!(
-                "(a.id IN (SELECT rowid FROM assets_fts WHERE assets_fts MATCH {placeholder}) \
-                 OR EXISTS (SELECT 1 FROM asset_labels al JOIN labels l ON l.id = al.label_id \
-                 WHERE al.asset_id = a.id AND l.norm = {label}))"
-            )
+            format!("a.id IN (SELECT rowid FROM assets_fts WHERE assets_fts MATCH {placeholder})")
         }
         Filter::Tag(name) => {
             let placeholder = push(Value::Text(normalize_tag(name)));
             format!(
                 "EXISTS (SELECT 1 FROM asset_tags at JOIN tags t ON t.id = at.tag_id \
                  WHERE at.asset_id = a.id AND t.norm = {placeholder})"
-            )
-        }
-        Filter::Album(name) => {
-            let placeholder = push(Value::Text(name.trim().to_owned()));
-            format!(
-                "EXISTS (SELECT 1 FROM album_assets aa JOIN albums al ON al.id = aa.album_id \
-                 WHERE aa.asset_id = a.id AND al.name = {placeholder} COLLATE NOCASE)"
             )
         }
         Filter::Folder(fragment) => {
@@ -221,13 +204,6 @@ fn term_sql(term: &Term, params: &mut Vec<Value>) -> Option<String> {
             let placeholder = push(Value::Integer(trip.get()));
             format!("a.moment_id IN (SELECT id FROM moments WHERE trip_id = {placeholder})")
         }
-        Filter::Label(name) => {
-            let placeholder = push(Value::Text(normalize_tag(name)));
-            format!(
-                "EXISTS (SELECT 1 FROM asset_labels al JOIN labels l ON l.id = al.label_id \
-                 WHERE al.asset_id = a.id AND l.norm = {placeholder})"
-            )
-        }
     };
     Some(if term.negated {
         format!("NOT coalesce(({sql}), 0)")
@@ -246,7 +222,7 @@ fn like_escape(value: &str) -> String {
 
 pub(crate) fn compile(view: &View) -> CompiledView {
     let mut params = Vec::new();
-    let mut from = String::from("FROM assets a");
+    let from = String::from("FROM assets a");
     let mut conditions: Vec<String> = Vec::new();
     match &view.scope {
         Scope::Library | Scope::AddedSince(_) => {
@@ -261,11 +237,6 @@ pub(crate) fn compile(view: &View) -> CompiledView {
             }
         }
         Scope::Trash => conditions.push("a.trashed_ms IS NOT NULL".into()),
-        Scope::Album(album) => {
-            params.push(Value::Integer(album.get()));
-            from.push_str(" JOIN album_assets aa ON aa.asset_id = a.id AND aa.album_id = ?");
-            conditions.push("a.trashed_ms IS NULL".into());
-        }
         Scope::Directory { source, relpath } => {
             let (lower, upper) = directory_bounds(relpath);
             params.push(Value::Integer(source.get()));
@@ -286,12 +257,9 @@ pub(crate) fn compile(view: &View) -> CompiledView {
         }
     }
     let order_by = match (view.sort, &view.scope) {
-        (Sort::AlbumOrder, Scope::Album(_)) => "ORDER BY aa.position, a.id",
         (Sort::OldestFirst, _) => "ORDER BY a.taken_local IS NULL, a.taken_local ASC, a.id ASC",
         (Sort::RecentlyAdded, _) => "ORDER BY a.added_ms DESC, a.id DESC",
-        (Sort::NewestFirst | Sort::AlbumOrder, _) => {
-            "ORDER BY a.taken_local IS NULL, a.taken_local DESC, a.id DESC"
-        }
+        (Sort::NewestFirst, _) => "ORDER BY a.taken_local IS NULL, a.taken_local DESC, a.id DESC",
     };
     let from_where = if conditions.is_empty() {
         from

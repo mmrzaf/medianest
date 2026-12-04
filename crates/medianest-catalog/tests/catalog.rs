@@ -346,34 +346,6 @@ fn tags_rename_merge_and_delete() {
 }
 
 #[test]
-fn albums_keep_manual_order() {
-    let mut fx = Fixture::new();
-    let a = fx.add("a.jpg", &metadata(Format::Jpeg, "2020-01-01 00:00"), None);
-    let b = fx.add("b.jpg", &metadata(Format::Jpeg, "2020-01-02 00:00"), None);
-    let c = fx.add("c.jpg", &metadata(Format::Jpeg, "2020-01-03 00:00"), None);
-    let album = fx.writer.create_album("Best of", None).expect("album");
-    assert_eq!(
-        fx.writer.add_to_album(album, &[a, b, c, a]).expect("add"),
-        3
-    );
-    fx.writer
-        .reorder_album(album, &[c], Some(a))
-        .expect("reorder");
-    let view = View {
-        scope: Scope::Album(album),
-        query: Query::default(),
-        sort: Sort::AlbumOrder,
-    };
-    assert_eq!(fx.writer.view_ids(&view).expect("ids"), vec![c, a, b]);
-    assert_eq!(fx.ids("album:\"best of\""), vec![c, b, a]);
-    assert_eq!(fx.ids("best"), vec![c, b, a], "album names are searchable");
-    fx.writer.remove_from_album(album, &[a]).expect("remove");
-    assert_eq!(fx.writer.album(album).expect("album").count, 2);
-    fx.writer.delete_album(album).expect("delete");
-    assert_eq!(fx.ids("").len(), 3);
-}
-
-#[test]
 fn manual_dates_survive_metadata_refresh_and_can_be_reset() {
     let mut fx = Fixture::new();
     let a = fx.add("a.jpg", &metadata(Format::Jpeg, "2020-01-01 10:00"), None);
@@ -471,8 +443,6 @@ fn metadata_export_round_trips_into_a_new_catalog() {
     );
     fx.writer.add_tag(&[a], "Trip").expect("tag");
     fx.writer.set_rating(&[a], 5).expect("rating");
-    let album = fx.writer.create_album("Keepers", None).expect("album");
-    fx.writer.add_to_album(album, &[a]).expect("add");
     let export = fx.writer.export_metadata().expect("export");
     let json = serde_json::to_string(&export).expect("json");
     let parsed: medianest_catalog::MetadataExport = serde_json::from_str(&json).expect("parse");
@@ -496,7 +466,7 @@ fn metadata_export_round_trips_into_a_new_catalog() {
         .expect("apply");
     let asset = other.writer.asset(b).expect("asset");
     assert_eq!(asset.rating, 5);
-    assert_eq!(other.ids("tag:trip album:keepers"), vec![b]);
+    assert_eq!(other.ids("tag:trip"), vec![b]);
     let _unused = UserMetadata::default();
 }
 
@@ -889,26 +859,10 @@ fn sources_and_moments_combine_with_other_filters() {
         Vec::<AssetId>::new()
     );
     assert!(fx.ids("trip:999").is_empty());
-
-    // Smart albums are saved searches.
-    let album = fx
-        .writer
-        .create_album("Holidays", Some("is:trip"))
-        .expect("album");
-    fx.writer
-        .set_album_query(album, "-from:chats august 2024")
-        .expect("query");
-    let query = fx.writer.album(album).expect("album").query.expect("smart");
-    assert_eq!(
-        fx.writer
-            .view_ids(&View::library().with_query(Query::parse(&query)))
-            .expect("view"),
-        vec![rome]
-    );
 }
 
 #[test]
-fn labels_hold_phrases_corrections_and_found_pictures() {
+fn recognized_tags_hold_phrases_corrections_and_found_pictures() {
     let mut fx = Fixture::new();
     let dog = fx.add("dog.jpg", &metadata(Format::Jpeg, "2024-05-01 10:00"), None);
     let park = fx.add(
@@ -922,95 +876,116 @@ fn labels_hold_phrases_corrections_and_found_pictures() {
         None,
     );
     let phrases = |list: &[&str]| list.iter().map(|p| (*p).to_owned()).collect::<Vec<_>>();
-    let label = fx
+    let tag = fx
         .writer
-        .create_label(" Dog ", &phrases(&["a photo of a  dog", "", "a puppy"]))
-        .expect("label");
+        .create_recognized_tag(" Dog ", &phrases(&["a photo of a  dog", "", "a puppy"]))
+        .expect("tag");
     assert!(
-        fx.writer.create_label("dog", &phrases(&["x"])).is_err(),
-        "names are unique"
-    );
-    assert!(
-        fx.writer.create_label("cat", &phrases(&[" "])).is_err(),
+        fx.writer
+            .create_recognized_tag("cat", &phrases(&[" "]))
+            .is_err(),
         "phrases are needed"
     );
     let office = fx
         .writer
-        .create_label("office", &phrases(&["a photo of an office"]))
+        .create_recognized_tag("office", &phrases(&["a photo of an office"]))
         .expect("office");
-    let found = fx.writer.label_by_name("DOG").expect("find").expect("dog");
-    assert_eq!(found.name, "Dog");
+    let found = fx
+        .writer
+        .tags()
+        .expect("tags")
+        .into_iter()
+        .find(|tag| tag.name == "Dog")
+        .expect("dog");
     assert_eq!(found.phrases, vec!["a photo of a dog", "a puppy"]);
+    assert!(found.is_recognized());
 
     fx.writer
-        .replace_asset_labels(
+        .replace_recognized(
             None,
-            &[
-                (dog, label, 0.97),
-                (park, label, 0.61),
-                (desk, office, 0.88),
-            ],
+            &[(dog, tag, 0.97), (park, tag, 0.61), (desk, office, 0.88)],
         )
         .expect("store");
-    assert_eq!(fx.ids("label:dog"), vec![park, dog]);
-    assert_eq!(fx.ids("-label:dog"), vec![desk]);
-    assert_eq!(fx.ids("label:dog label:office"), Vec::<AssetId>::new());
-    let of_dog = fx.writer.labels_of(dog).expect("labels of");
+    assert_eq!(fx.ids("tag:dog"), vec![park, dog]);
+    assert_eq!(fx.ids("-tag:dog"), vec![desk]);
+    assert_eq!(fx.ids("tag:dog tag:office"), Vec::<AssetId>::new());
+    assert_eq!(fx.ids("dog"), vec![park, dog], "words find recognized tags");
+    let of_dog = fx.writer.tags_of(dog).expect("tags of");
     assert_eq!(of_dog.len(), 1);
-    assert_eq!(
-        (of_dog[0].name.as_str(), of_dog[0].confirmed),
-        ("Dog", false)
-    );
+    assert_eq!(of_dog[0].name, "Dog");
+    assert!(of_dog[0].score.is_some(), "found, not chosen");
 
-    // A correction, then only the dog label is recomputed.
+    // Saying a picture does not show a tag takes effect at once and lasts.
     fx.writer
-        .set_label_example(label, park, Some(false))
+        .set_tag_example(tag, park, Some(false))
         .expect("not a dog");
-    assert_eq!(
-        fx.ids("label:dog"),
-        vec![dog],
-        "a correction counts at once"
-    );
+    assert_eq!(fx.ids("tag:dog"), vec![dog]);
+    assert_eq!(fx.ids("dog"), vec![dog], "the index follows");
     fx.writer
-        .set_label_example(label, desk, Some(true))
+        .set_tag_example(tag, desk, Some(true))
         .expect("a dog");
-    assert_eq!(fx.ids("label:dog"), vec![desk, dog]);
+    assert_eq!(fx.ids("tag:dog"), vec![desk, dog]);
+    fx.writer.set_tag_example(tag, desk, None).expect("forget");
     fx.writer
-        .set_label_example(label, desk, None)
-        .expect("forget");
-    fx.writer
-        .set_label_example(label, dog, Some(true))
+        .set_tag_example(tag, dog, Some(true))
         .expect("a dog");
-    assert_eq!(fx.writer.label_examples().expect("examples").len(), 2);
-    fx.writer
-        .replace_asset_labels(Some(label), &[(dog, label, 0.99), (desk, office, 0.1)])
-        .expect("store dog");
-    assert_eq!(fx.ids("label:dog"), vec![dog]);
-    assert_eq!(fx.ids("label:office"), vec![desk], "other labels stay");
-    assert_eq!(fx.ids("office"), vec![desk], "words find labels too");
-    fx.writer
-        .replace_asset_labels(Some(label), &[(park, label, 0.9)])
-        .expect("store dog");
+    assert_eq!(fx.writer.tag_examples().expect("examples").len(), 2);
     assert_eq!(
-        fx.ids("label:dog"),
-        vec![dog],
-        "corrections outweigh what was found"
+        fx.writer.tags_of(dog).expect("tags")[0].score,
+        None,
+        "confirming makes the tag the user's"
     );
-    assert!(fx.writer.labels_of(dog).expect("labels")[0].confirmed);
-    fx.writer
-        .set_label_example(label, park, None)
-        .expect("forget");
-    assert_eq!(fx.writer.label_examples().expect("examples").len(), 1);
 
-    let labels = fx.writer.labels().expect("labels");
-    assert_eq!(labels.len(), 2);
-    assert_eq!((labels[0].count, labels[0].examples), (1, 1));
+    // Looking again replaces what was found and keeps what the user said.
+    fx.writer
+        .replace_recognized(Some(tag), &[(dog, tag, 0.99), (desk, office, 0.1)])
+        .expect("store dog");
+    assert_eq!(fx.ids("tag:dog"), vec![desk, dog]);
+    assert_eq!(fx.ids("tag:office"), vec![desk], "other tags stay");
+    fx.writer
+        .replace_recognized(Some(tag), &[(park, tag, 0.9)])
+        .expect("store dog");
     assert_eq!(
-        fx.writer.label_suggestions("d", 5).expect("suggest")[0].value,
+        fx.ids("tag:dog"),
+        vec![desk, dog],
+        "the user's marks outweigh what was found"
+    );
+    fx.writer.set_tag_example(tag, park, None).expect("forget");
+    assert_eq!(fx.writer.tag_examples().expect("examples").len(), 1);
+
+    // A tag the user adds or removes teaches the model, if it looks for it.
+    fx.writer.remove_tag(&[dog], tag).expect("remove");
+    assert!(
+        fx.writer
+            .tag_examples()
+            .expect("examples")
+            .iter()
+            .any(|example| example.asset == dog && !example.shows)
+    );
+    fx.writer.add_tag(&[dog], "dog").expect("add");
+    assert_eq!(fx.writer.tags_of(dog).expect("tags")[0].score, None);
+    let plain = fx.writer.add_tag(&[park], "work").expect("plain tag");
+    assert!(
+        fx.writer
+            .tag_examples()
+            .expect("examples")
+            .iter()
+            .all(|example| example.tag != plain),
+        "a tag the model does not look for has no examples"
+    );
+
+    let tags = fx.writer.tags().expect("tags");
+    let office_tag = tags
+        .iter()
+        .find(|tag| tag.name == "office")
+        .expect("office");
+    assert_eq!((office_tag.count, office_tag.examples), (1, 0));
+    assert_eq!(
+        fx.writer.tag_suggestions("d", 5).expect("suggest")[0].value,
         "Dog"
     );
 
-    // Moments are described by the labels a third of their pictures have.
+    // Moments are described by the tags a third of their pictures have.
     fx.writer
         .replace_moments(
             LocalRange::ALL,
@@ -1023,22 +998,26 @@ fn labels_hold_phrases_corrections_and_found_pictures() {
         )
         .expect("moment");
     let moment = fx.writer.moments().expect("moments")[0].id;
-    let described = fx.writer.moment_labels().expect("moment labels");
-    assert_eq!(described[&moment], vec!["Dog", "office"]);
+    let described = fx.writer.moment_tags().expect("moment tags");
+    assert_eq!(described[&moment], vec!["Dog", "office", "work"]);
 
+    // Without phrases the model stops looking, and what it found goes.
     fx.writer
-        .update_label(label, "Puppy", &phrases(&["a photo of a puppy"]))
-        .expect("rename");
+        .replace_recognized(Some(office), &[(desk, office, 0.9)])
+        .expect("store office");
+    fx.writer.set_tag_phrases(office, &[]).expect("stop");
+    assert!(fx.ids("tag:office").is_empty());
     assert!(
-        fx.writer
-            .update_label(label, "office", &phrases(&["x"]))
-            .is_err()
+        !fx.writer
+            .tags()
+            .expect("tags")
+            .iter()
+            .any(|tag| tag.name == "office" && tag.is_recognized())
     );
-    assert_eq!(fx.ids("label:puppy"), vec![dog]);
-    fx.writer.delete_label(label).expect("delete");
-    assert!(fx.ids("label:puppy").is_empty());
-    assert!(fx.writer.label_examples().expect("examples").is_empty());
-    let subjects = fx.writer.label_subjects().expect("subjects");
+    fx.writer.delete_tag(tag).expect("delete");
+    assert!(fx.ids("tag:dog").is_empty());
+    assert!(fx.writer.tag_examples().expect("examples").is_empty());
+    let subjects = fx.writer.recognition_subjects().expect("subjects");
     assert_eq!(subjects.len(), 3);
     assert_eq!(subjects[0].moment, Some(moment));
 }

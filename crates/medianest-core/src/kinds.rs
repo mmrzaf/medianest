@@ -139,15 +139,6 @@ int_enum!(
 );
 
 int_enum!(
-    /// How an album orders its contents.
-    AlbumSort {
-        OldestFirst = 0,
-        NewestFirst = 1,
-        Manual = 2,
-    }
-);
-
-int_enum!(
     /// Whose photo or video an asset is, judged from its name and metadata.
     #[derive(Default)]
     AssetSource {

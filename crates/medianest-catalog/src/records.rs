@@ -1,10 +1,10 @@
 //! Plain data returned by catalog queries.
 
 use medianest_core::{
-    AlbumId, AlbumSort, AssetId, AssetSource, AssetUuid, CaptureTime, FileId, FileStamp,
-    FileStatus, Format, GeoPoint, JobId, MediaKind, MomentId, OperationKind, OperationState,
-    OperationUuid, PathBytes, Place, ReviewId, ReviewKind, ReviewState, SourceId, SourceKind,
-    SourceStatus, TagId, ThumbState, camera_name, orientation_swaps_axes,
+    AssetId, AssetSource, AssetUuid, CaptureTime, FileId, FileStamp, FileStatus, Format, GeoPoint,
+    JobId, MediaKind, MomentId, OperationKind, OperationState, OperationUuid, PathBytes, Place,
+    ReviewId, ReviewKind, ReviewState, SourceId, SourceKind, SourceStatus, TagId, ThumbState,
+    camera_name, orientation_swaps_axes,
 };
 use serde::{Deserialize, Serialize};
 
@@ -144,32 +144,36 @@ impl FileLocation {
     }
 }
 
+/// A name for what pictures show or mean to the user.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Tag {
     pub id: TagId,
     pub name: String,
+    /// Pictures with it, outside the trash.
     pub count: u64,
+    /// Phrases describing what it looks like, such as "a photo of a dog".
+    /// A tag with phrases is also found in pictures by the recognition model.
+    pub phrases: Vec<String>,
+    /// Pictures the user marked as showing it or not.
+    pub examples: u64,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Album {
-    pub id: AlbumId,
-    pub name: String,
-    /// Saved search for smart albums; `None` for manual albums.
-    pub query: Option<String>,
-    pub cover: Option<AssetId>,
-    pub sort: AlbumSort,
-    /// Items in a manual album. Smart albums report zero; count them with a query.
-    pub count: u64,
-    pub created_ms: i64,
-    pub updated_ms: i64,
-}
-
-impl Album {
+impl Tag {
+    /// Whether the recognition model looks for this tag in pictures.
     #[must_use]
-    pub fn is_smart(&self) -> bool {
-        self.query.is_some()
+    pub fn is_recognized(&self) -> bool {
+        !self.phrases.is_empty()
     }
+}
+
+/// A tag a picture has.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AssetTag {
+    pub tag: TagId,
+    pub name: String,
+    /// Probability that the picture shows it when the recognition model
+    /// found it; `None` when the user chose it.
+    pub score: Option<f32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -345,7 +349,6 @@ pub struct LibraryStats {
     pub thumbs_pending: u64,
     pub thumbs_failed: u64,
     pub tags: u64,
-    pub albums: u64,
     pub open_reviews: u64,
     pub oldest_check_ms: Option<i64>,
 }

@@ -51,10 +51,6 @@ row_id!(
     TagId
 );
 row_id!(
-    /// A manual or smart album.
-    AlbumId
-);
-row_id!(
     /// An entry in the review inbox.
     ReviewId
 );
@@ -69,10 +65,6 @@ row_id!(
 row_id!(
     /// Consecutive moments spent far from home.
     TripId
-);
-row_id!(
-    /// Something MediaNest recognizes in photos, such as a dog or a beach.
-    LabelId
 );
 
 macro_rules! uuid_id {

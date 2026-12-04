@@ -8,7 +8,7 @@ use crate::{CatalogError, Result};
 pub const APPLICATION_ID: i32 = 0x4D4E_5354;
 
 /// Ordered migrations. Index `n` upgrades `user_version` from `n` to `n + 1`.
-const MIGRATIONS: &[&str] = &[V1, V2];
+const MIGRATIONS: &[&str] = &[V1, V2, V3];
 
 /// Current schema version written by this build.
 #[must_use]
@@ -356,6 +356,106 @@ CREATE TABLE asset_labels (
 CREATE INDEX asset_labels_label ON asset_labels (label_id, asset_id);
 "#;
 
+/// What the search index holds for an asset: its row id, then the columns of
+/// `assets_fts`, selected `FROM assets a`.
+macro_rules! search_document {
+    () => {
+        "a.id, \
+         a.name || ' ' || coalesce((SELECT group_concat(CAST(f.relpath AS TEXT), ' ') FROM files f WHERE f.asset_id = a.id), ''), \
+         coalesce((SELECT group_concat(t.name, ' ') FROM asset_tags at JOIN tags t ON t.id = at.tag_id WHERE at.asset_id = a.id), ''), \
+         trim(coalesce(a.camera_make, '') || ' ' || coalesce(a.camera_model, '') || ' ' || coalesce(a.lens, '')), \
+         trim(coalesce(a.place_city, '') || ' ' || coalesce(a.place_region, '') || ' ' || coalesce(a.place_country, '')), \
+         coalesce(a.caption, '')"
+    };
+}
+
+/// Inserts search index rows, to be followed by `FROM assets a` and a condition.
+macro_rules! search_insert {
+    () => {
+        concat!(
+            "INSERT INTO assets_fts (rowid, name, tags, camera, place, caption) SELECT ",
+            search_document!()
+        )
+    };
+}
+
+/// Inserts the search index row of the one asset whose id is the parameter.
+pub(crate) const SEARCH_INSERT_ONE: &str =
+    concat!(search_insert!(), " FROM assets a WHERE a.id = ?");
+
+/// Tags that recognize what pictures show, and no albums.
+///
+/// A tag is a name on a picture. Some are chosen by the user, and some are
+/// found by the recognition model: a tag with `phrases` (one per line,
+/// describing what it looks like) is recognized, and `asset_tags.score` is
+/// the probability of a recognized tag, `NULL` for one the user chose.
+/// `tag_examples` holds the user's corrections: pictures that show a tag
+/// (`shows = 1`) or do not (`shows = 0`).
+///
+/// Albums become tags of the same name. The labels of version 2 become
+/// recognized tags: the pictures they were found on keep them, and the ones
+/// the user marked keep their marks. Albums with a saved search have no
+/// pictures of their own and are dropped.
+const V3: &str = concat!(
+    r#"
+ALTER TABLE tags ADD COLUMN phrases TEXT;
+ALTER TABLE asset_tags ADD COLUMN score REAL;
+
+CREATE TABLE tag_examples (
+    tag_id   INTEGER NOT NULL REFERENCES tags (id) ON DELETE CASCADE,
+    asset_id INTEGER NOT NULL REFERENCES assets (id) ON DELETE CASCADE,
+    shows    INTEGER NOT NULL CHECK (shows IN (0, 1)),
+    added_ms INTEGER NOT NULL,
+    PRIMARY KEY (tag_id, asset_id)
+) STRICT, WITHOUT ROWID;
+
+CREATE INDEX tag_examples_asset ON tag_examples (asset_id);
+
+INSERT OR IGNORE INTO tags (name, norm, created_ms)
+SELECT name, lower(name), created_ms FROM albums WHERE query IS NULL;
+
+INSERT OR IGNORE INTO asset_tags (asset_id, tag_id)
+SELECT aa.asset_id, t.id FROM album_assets aa
+JOIN albums al ON al.id = aa.album_id AND al.query IS NULL
+JOIN tags t ON t.norm = lower(al.name);
+
+INSERT INTO tags (name, norm, phrases, created_ms)
+SELECT name, norm, phrases, created_ms FROM labels WHERE true
+ON CONFLICT (norm) DO UPDATE SET phrases = excluded.phrases;
+
+INSERT INTO tag_examples (tag_id, asset_id, shows, added_ms)
+SELECT t.id, le.asset_id, le.shows, le.added_ms FROM label_examples le
+JOIN labels l ON l.id = le.label_id
+JOIN tags t ON t.norm = l.norm;
+
+INSERT OR IGNORE INTO asset_tags (asset_id, tag_id, score)
+SELECT al.asset_id, t.id, al.score FROM asset_labels al
+JOIN labels l ON l.id = al.label_id
+JOIN tags t ON t.norm = l.norm;
+
+UPDATE asset_tags SET score = NULL WHERE EXISTS (
+    SELECT 1 FROM tag_examples te WHERE te.tag_id = asset_tags.tag_id
+    AND te.asset_id = asset_tags.asset_id AND te.shows = 1);
+
+DROP TABLE asset_labels;
+DROP TABLE label_examples;
+DROP TABLE labels;
+DROP TABLE album_assets;
+DROP TABLE albums;
+
+DROP TABLE assets_fts;
+CREATE VIRTUAL TABLE assets_fts USING fts5 (
+    name, tags, camera, place, caption,
+    content = '',
+    contentless_delete = 1,
+    tokenize = 'unicode61 remove_diacritics 2',
+    prefix = '2 3'
+);
+"#,
+    search_insert!(),
+    " FROM assets a;"
+);
+
 /// Applies pending migrations. Fails for catalogs written by a newer build.
 pub fn migrate(connection: &mut Connection) -> Result<()> {
     migrate_to(connection, latest_version())
@@ -465,6 +565,92 @@ mod tests {
         // Migrating again changes nothing.
         migrate(&mut connection).expect("migrate again");
         assert_eq!(version(&connection).expect("version"), latest_version());
+    }
+
+    #[test]
+    fn albums_and_labels_become_tags() {
+        let mut connection = version_one();
+        migrate_to(&mut connection, 2).expect("version 2");
+        connection
+            .execute_batch(
+                "INSERT INTO tags (name, norm, created_ms) VALUES ('Trip', 'trip', 1);
+                 INSERT INTO asset_tags (asset_id, tag_id) VALUES (1, 1);
+                 INSERT INTO albums (name, query, sort, created_ms, updated_ms)
+                 VALUES ('Best', NULL, 0, 1, 1), ('Smart', 'is:fav', 1, 1, 1);
+                 INSERT INTO album_assets (album_id, asset_id, position, added_ms)
+                 VALUES (1, 1, 1.0, 1), (1, 2, 2.0, 1);
+                 INSERT INTO labels (name, norm, phrases, created_ms, updated_ms)
+                 VALUES ('Dog', 'dog', 'a photo of a dog', 1, 1), ('Trip', 'trip', 'a trip', 1, 1);
+                 INSERT INTO asset_labels (asset_id, label_id, score)
+                 VALUES (1, 1, 0.9), (2, 1, 1.0), (2, 2, 0.7);
+                 INSERT INTO label_examples (label_id, asset_id, shows, added_ms)
+                 VALUES (1, 2, 1, 1);
+                 INSERT INTO assets_fts (rowid, name, tags, albums, camera, place, caption)
+                 VALUES (1, 'IMG_1.jpg', 'Trip', 'Best', '', '', '');",
+            )
+            .expect("data");
+        migrate(&mut connection).expect("migrate");
+        assert_eq!(version(&connection).expect("version"), 3);
+        let names = |sql: &str| -> Vec<String> {
+            connection
+                .prepare(sql)
+                .expect("prepare")
+                .query_map([], |row| row.get(0))
+                .expect("query")
+                .collect::<rusqlite::Result<_>>()
+                .expect("rows")
+        };
+        assert_eq!(
+            names("SELECT name FROM tags ORDER BY norm"),
+            vec!["Best", "Dog", "Trip"],
+            "albums with pictures and labels are tags; saved searches are dropped"
+        );
+        assert_eq!(
+            names("SELECT phrases FROM tags WHERE norm = 'trip'"),
+            vec!["a trip"],
+            "a label and a tag of one name become one tag"
+        );
+        // Picture 2 was marked as a dog, so the dog is its own; picture 1
+        // was found to have one.
+        assert_eq!(
+            names(
+                "SELECT t.name || ':' || coalesce(at.score, 'user') FROM asset_tags at \
+                 JOIN tags t ON t.id = at.tag_id ORDER BY at.asset_id, t.norm"
+            ),
+            vec![
+                "Best:user",
+                "Dog:0.9",
+                "Trip:user",
+                "Best:user",
+                "Dog:user",
+                "Trip:0.7"
+            ]
+        );
+        assert_eq!(count(&connection, "SELECT count(*) FROM tag_examples"), 1);
+        for gone in [
+            "albums",
+            "album_assets",
+            "labels",
+            "label_examples",
+            "asset_labels",
+        ] {
+            assert_eq!(
+                count(
+                    &connection,
+                    &format!("SELECT count(*) FROM sqlite_schema WHERE name = '{gone}'")
+                ),
+                0,
+                "{gone} is gone"
+            );
+        }
+        // The search index is rebuilt from the tags.
+        assert_eq!(
+            count(
+                &connection,
+                "SELECT count(*) FROM assets_fts WHERE assets_fts MATCH 'best'"
+            ),
+            2
+        );
     }
 
     #[test]

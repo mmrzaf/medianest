@@ -1,8 +1,8 @@
 //! Conversions between catalog rows and domain types.
 
 use medianest_core::{
-    AlbumSort, AssetId, AssetSource, AssetUuid, CaptureTime, Confidence, DateSource, FileId,
-    FileStamp, FileStatus, Format, GeoPoint, MediaKind, MomentId, OperationKind, OperationState,
+    AssetId, AssetSource, AssetUuid, CaptureTime, Confidence, DateSource, FileId, FileStamp,
+    FileStatus, Format, GeoPoint, MediaKind, MomentId, OperationKind, OperationState,
     OperationUuid, PathBytes, Place, ReviewKind, ReviewState, SourceId, SourceKind, SourceStatus,
     ThumbState, UnknownValue,
 };
@@ -248,8 +248,4 @@ pub(crate) fn review_kind(index: usize, value: i64) -> rusqlite::Result<ReviewKi
 
 pub(crate) fn review_state(index: usize, value: i64) -> rusqlite::Result<ReviewState> {
     code(index, ReviewState::from_code(value))
-}
-
-pub(crate) fn album_sort(index: usize, value: i64) -> rusqlite::Result<AlbumSort> {
-    code(index, AlbumSort::from_code(value))
 }

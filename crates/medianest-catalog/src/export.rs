@@ -1,6 +1,6 @@
 //! Portable metadata export.
 //!
-//! The export holds everything a person put into the library: tags, albums,
+//! The export holds everything a person put into the library: tags,
 //! favorites, ratings, captions, rotations, hidden flags and dates they set.
 //! Assets are identified by content hash and by path, so the document can be
 //! applied to a rebuilt catalog.
@@ -24,15 +24,7 @@ pub struct MetadataExport {
     pub version: u32,
     pub library: String,
     pub exported_ms: i64,
-    pub albums: Vec<ExportedAlbum>,
     pub assets: Vec<ExportedAsset>,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct ExportedAlbum {
-    pub name: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub query: Option<String>,
 }
 
 /// A path that survives JSON even when it is not valid UTF-8.
@@ -126,19 +118,10 @@ impl Db {
     /// Collects user metadata for every asset that has any.
     pub fn export_metadata(&self) -> Result<MetadataExport> {
         let library = self.library_uuid()?.to_string();
-        let albums = self
-            .albums()?
-            .into_iter()
-            .map(|album| ExportedAlbum {
-                name: album.name,
-                query: album.query,
-            })
-            .collect();
         let ids: Vec<AssetId> = {
             let mut statement = self.conn.prepare(
                 "SELECT id FROM assets a WHERE favorite = 1 OR rating > 0 OR hidden = 1 OR caption IS NOT NULL \
-                 OR rotation != 0 OR taken_source = 6 OR EXISTS (SELECT 1 FROM asset_tags t WHERE t.asset_id = a.id) \
-                 OR EXISTS (SELECT 1 FROM album_assets x WHERE x.asset_id = a.id) ORDER BY id",
+                 OR rotation != 0 OR taken_source = 6 OR EXISTS (SELECT 1 FROM asset_tags t WHERE t.asset_id = a.id AND t.score IS NULL) ORDER BY id",
             )?;
             statement
                 .query_map([], |row| row.get(0).map(AssetId))?
@@ -166,12 +149,11 @@ impl Db {
                     caption: asset.caption.clone(),
                     rotation: asset.rotation,
                     manual_taken,
-                    tags: self.tags_of(id)?.into_iter().map(|tag| tag.name).collect(),
-                    albums: self
-                        .albums_of(id)?
+                    tags: self
+                        .tags_of(id)?
                         .into_iter()
-                        .filter(|album| !album.is_smart())
-                        .map(|album| album.name)
+                        .filter(|tag| tag.score.is_none())
+                        .map(|tag| tag.name)
                         .collect(),
                 },
             });
@@ -181,7 +163,6 @@ impl Db {
             version: EXPORT_VERSION,
             library,
             exported_ms: now_ms(),
-            albums,
             assets,
         })
     }

@@ -5,17 +5,18 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use medianest_core::{
-    AlbumId, AssetId, FileId, FileStatus, Format, LibraryUuid, OperationState, OperationUuid,
-    PathBytes, ReviewId, ReviewKind, ReviewState, SourceId, SourceKind, TagId, ThumbState,
+    AssetId, FileId, FileStatus, Format, LibraryUuid, OperationState, OperationUuid, PathBytes,
+    ReviewId, ReviewKind, ReviewState, SourceId, SourceKind, TagId, ThumbState,
 };
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, params, params_from_iter};
 
 use crate::convert::{
-    ASSET_COLUMNS, FILE_COLUMNS, OPERATION_COLUMNS, album_sort, asset_from_row, file_from_row,
+    ASSET_COLUMNS, FILE_COLUMNS, OPERATION_COLUMNS, asset_from_row, file_from_row,
     operation_from_row, review_kind, review_state, source_kind, source_status, u64_of,
 };
+use crate::recognition::phrases_of;
 use crate::records::{
-    Album, Asset, Facet, FileLocation, FileRecord, JobRecord, JobState, LibraryStats, MapPoint,
+    Asset, AssetTag, Facet, FileLocation, FileRecord, JobRecord, JobState, LibraryStats, MapPoint,
     Operation, ReviewItem, Source, Tag, ThumbnailWork, TimelineItem, flags,
 };
 use crate::view::{View, compile};
@@ -434,7 +435,7 @@ impl Db {
         Ok(u64_of(count))
     }
 
-    /// The first asset of a view, used as an album or place cover.
+    /// The first asset of a view, used as a tag or place cover.
     pub fn first_of(&self, view: &View) -> Result<Option<AssetId>> {
         let compiled = compile(view);
         let sql = format!(
@@ -471,18 +472,23 @@ impl Db {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    // ----- tags and albums -------------------------------------------------
+    // ----- tags -----------------------------------------------------------
 
     pub fn tags(&self) -> Result<Vec<Tag>> {
         let mut statement = self.conn.prepare(
-            "SELECT t.id, t.name, (SELECT count(*) FROM asset_tags at JOIN assets a ON a.id = at.asset_id \
-             WHERE at.tag_id = t.id AND a.trashed_ms IS NULL) FROM tags t ORDER BY t.norm",
+            "SELECT t.id, t.name, t.phrases, \
+             (SELECT count(*) FROM asset_tags at JOIN assets a ON a.id = at.asset_id \
+              WHERE at.tag_id = t.id AND a.trashed_ms IS NULL), \
+             (SELECT count(*) FROM tag_examples te WHERE te.tag_id = t.id) \
+             FROM tags t ORDER BY t.norm",
         )?;
         let rows = statement.query_map([], |row| {
             Ok(Tag {
                 id: TagId(row.get(0)?),
                 name: row.get(1)?,
-                count: u64_of(row.get(2)?),
+                phrases: phrases_of(&row.get::<_, Option<String>>(2)?.unwrap_or_default()),
+                count: u64_of(row.get(3)?),
+                examples: u64_of(row.get(4)?),
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -499,16 +505,19 @@ impl Db {
             .optional()?)
     }
 
-    pub fn tags_of(&self, asset: AssetId) -> Result<Vec<Tag>> {
+    /// The tags of a picture, with how each came to be: chosen by the user
+    /// or recognized.
+    pub fn tags_of(&self, asset: AssetId) -> Result<Vec<AssetTag>> {
         let mut statement = self.conn.prepare_cached(
-            "SELECT t.id, t.name, 0 FROM asset_tags at JOIN tags t ON t.id = at.tag_id \
-             WHERE at.asset_id = ? ORDER BY t.norm",
+            "SELECT t.id, t.name, at.score FROM asset_tags at JOIN tags t ON t.id = at.tag_id \
+             WHERE at.asset_id = ? ORDER BY at.score IS NOT NULL, at.score DESC, t.norm",
         )?;
         let rows = statement.query_map([asset.get()], |row| {
-            Ok(Tag {
-                id: TagId(row.get(0)?),
+            #[allow(clippy::cast_possible_truncation)]
+            Ok(AssetTag {
+                tag: TagId(row.get(0)?),
                 name: row.get(1)?,
-                count: 0,
+                score: row.get::<_, Option<f64>>(2)?.map(|score| score as f32),
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -530,52 +539,11 @@ impl Db {
                 Ok(Tag {
                     id: TagId(row.get(0)?),
                     name: row.get(1)?,
+                    phrases: Vec::new(),
                     count: u64_of(row.get(2)?),
+                    examples: 0,
                 })
             })?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
-    }
-
-    const ALBUM_SELECT: &'static str = "SELECT al.id, al.name, al.query, al.cover_id, al.sort, \
-        (SELECT count(*) FROM album_assets aa JOIN assets a ON a.id = aa.asset_id \
-         WHERE aa.album_id = al.id AND a.trashed_ms IS NULL), al.created_ms, al.updated_ms FROM albums al";
-
-    fn album_from_row(row: &Row<'_>) -> rusqlite::Result<Album> {
-        Ok(Album {
-            id: AlbumId(row.get(0)?),
-            name: row.get(1)?,
-            query: row.get(2)?,
-            cover: row.get::<_, Option<i64>>(3)?.map(AssetId),
-            sort: album_sort(4, row.get(4)?)?,
-            count: u64_of(row.get(5)?),
-            created_ms: row.get(6)?,
-            updated_ms: row.get(7)?,
-        })
-    }
-
-    pub fn albums(&self) -> Result<Vec<Album>> {
-        let sql = format!("{} ORDER BY al.name COLLATE NOCASE", Self::ALBUM_SELECT);
-        let mut statement = self.conn.prepare(&sql)?;
-        let rows = statement.query_map([], Self::album_from_row)?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
-    }
-
-    pub fn album(&self, id: AlbumId) -> Result<Album> {
-        let sql = format!("{} WHERE al.id = ?", Self::ALBUM_SELECT);
-        self.conn
-            .query_row(&sql, [id.get()], Self::album_from_row)
-            .optional()?
-            .ok_or(CatalogError::NotFound("album"))
-    }
-
-    pub fn albums_of(&self, asset: AssetId) -> Result<Vec<Album>> {
-        let sql = format!(
-            "{} WHERE al.id IN (SELECT album_id FROM album_assets WHERE asset_id = ?) \
-             ORDER BY al.name COLLATE NOCASE",
-            Self::ALBUM_SELECT
-        );
-        let mut statement = self.conn.prepare(&sql)?;
-        let rows = statement.query_map([asset.get()], Self::album_from_row)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
@@ -641,15 +609,6 @@ impl Db {
             "SELECT t.name, NULL, count(at.asset_id) AS n FROM tags t \
              LEFT JOIN asset_tags at ON at.tag_id = t.id WHERE t.norm LIKE lower(?1) \
              GROUP BY t.id ORDER BY n DESC, t.norm LIMIT ?2",
-            prefix,
-            limit,
-        )
-    }
-
-    pub fn album_suggestions(&self, prefix: &str, limit: u32) -> Result<Vec<Facet>> {
-        self.facets(
-            "SELECT name, NULL, (SELECT count(*) FROM album_assets WHERE album_id = albums.id) AS n \
-             FROM albums WHERE query IS NULL AND name LIKE ?1 ORDER BY name COLLATE NOCASE LIMIT ?2",
             prefix,
             limit,
         )
@@ -970,7 +929,6 @@ impl Db {
             thumbs_pending: count("SELECT count(*) FROM assets WHERE thumb_state = 0")?,
             thumbs_failed: count("SELECT count(*) FROM assets WHERE thumb_state = 2")?,
             tags: count("SELECT count(*) FROM tags")?,
-            albums: count("SELECT count(*) FROM albums")?,
             open_reviews: count("SELECT count(*) FROM review_items WHERE state = 0")?,
             oldest_check_ms: self.conn.query_row(
                 "SELECT min(checked_ms) FROM files WHERE status IN (2, 4)",
