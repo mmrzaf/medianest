@@ -102,6 +102,24 @@ pub fn subtitle(start_local: i64, end_local: i64, items: u64) -> String {
     trf("{} · {}", &[&when, &crate::util::items(items)])
 }
 
+/// The short second line of a small card, its year being the heading above
+/// it: "13 Nov · 19:31", or "13 Nov" for a single picture, or "9–10 Oct".
+pub fn caption(start_local: i64, end_local: i64) -> String {
+    let date = format(start_local, &tr("%-e %b"));
+    if Day::from_local_ms(start_local) != Day::from_local_ms(end_local) {
+        let end = format(end_local, &tr("%-e %b"));
+        return if format(start_local, "%b") == format(end_local, "%b") {
+            trf("{}–{}", &[&format(start_local, "%-e"), &end])
+        } else {
+            trf("{} – {}", &[&date, &end])
+        };
+    }
+    if start_local == end_local {
+        return date;
+    }
+    trf("{} · {}", &[&date, &format(start_local, &tr("%H:%M"))])
+}
+
 /// "2 years ago".
 pub fn years_ago(years: i32) -> String {
     trn(
@@ -168,6 +186,12 @@ mod tests {
             "Beach"
         );
         assert_eq!(
+            moment_title(&nowhere, &["night".to_owned(), "beach".to_owned()]),
+            "Beach",
+            "the light does not name a moment"
+        );
+        assert_eq!(moment_title(&nowhere, &["Sky".to_owned()]), "14 Aug");
+        assert_eq!(
             moment_title(&home, &["beach".to_owned()]),
             "Karaj",
             "a place wins over a tag"
@@ -204,6 +228,16 @@ mod tests {
         assert_eq!(
             subtitle(AUGUST_14 + 14 * HOUR, AUGUST_14 + 14 * HOUR, 1),
             "14 Aug 2024 · 1 item"
+        );
+        assert_eq!(
+            caption(AUGUST_14 + 14 * HOUR, AUGUST_14 + 16 * HOUR),
+            "14 Aug · 14:00"
+        );
+        assert_eq!(caption(AUGUST_14, AUGUST_14), "14 Aug");
+        assert_eq!(caption(AUGUST_14, AUGUST_14 + 30 * HOUR), "14–15 Aug");
+        assert_eq!(
+            caption(AUGUST_14 + 16 * 24 * HOUR, AUGUST_14 + 19 * 24 * HOUR),
+            "30 Aug – 2 Sep"
         );
         assert_eq!(years_ago(1), "1 year ago");
         assert_eq!(years_ago(3), "3 years ago");

@@ -71,16 +71,23 @@ pub enum MomentName {
     Day,
 }
 
+/// Tags of the suggested list that tell the light or the weather, not what
+/// a moment was about. They describe a moment but never name it.
+const CONDITION_TAGS: [&str; 3] = ["night", "sky", "sunset"];
+
 impl Moment {
     /// The name of a moment that is not part of a trip: its place if it has
     /// one, else the most distinctive of its `tags` (see
-    /// [`crate::Db::moment_tags`]), else its day.
+    /// [`crate::Db::moment_tags`]) that says what it was about, else its day.
     #[must_use]
     pub fn name(&self, tags: &[String]) -> MomentName {
         if let Some(place) = self.place.name() {
             return MomentName::Place(place.to_owned());
         }
-        match tags.first() {
+        let subject = tags
+            .iter()
+            .find(|tag| !CONDITION_TAGS.contains(&tag.to_lowercase().as_str()));
+        match subject {
             Some(tag) => {
                 let mut letters = tag.chars();
                 let first = letters.next().into_iter().flat_map(char::to_uppercase);

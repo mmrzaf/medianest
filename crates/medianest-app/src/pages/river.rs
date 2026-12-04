@@ -58,6 +58,8 @@ struct Entry {
     size: Size,
     title: String,
     subtitle: String,
+    /// What a small card says under its title, shorter than `subtitle`.
+    caption: String,
     target: Destination,
     cover: Option<AssetId>,
     /// The query that finds its photos, for the pictures of a mosaic.
@@ -410,7 +412,11 @@ impl RiverPage {
         let button = Tile {
             textures,
             title: &entry.title,
-            subtitle: &entry.subtitle,
+            subtitle: if entry.size == Size::Small {
+                &entry.caption
+            } else {
+                &entry.subtitle
+            },
             height: rows * ROW_HEIGHT + (rows - 1) * GAP,
             placeholder_icon: Some("mn-moments-symbolic"),
             badge: None,
@@ -551,6 +557,7 @@ fn load_index(library: &Library) -> medianest_service::Result<Index> {
                 size: Size::Large,
                 title: moment_text::trip_title(trip),
                 subtitle: moment_text::subtitle(trip.start_local, trip.end_local, trip.item_count),
+                caption: String::new(),
                 target: Destination::Trip(trip.id),
                 cover: trip.cover,
                 query: format!("trip:{}", trip.id),
@@ -586,6 +593,7 @@ fn load_index(library: &Library) -> medianest_service::Result<Index> {
                 },
                 title,
                 subtitle,
+                caption: moment_text::caption(moment.start_local, moment.end_local),
                 target: Destination::Moment(moment.id),
                 cover: moment.cover,
                 query: format!("moment:{}", moment.id),

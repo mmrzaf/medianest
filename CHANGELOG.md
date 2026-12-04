@@ -23,8 +23,9 @@
   and a busy party are each judged by their own rhythm. Moments with fewer
   than four photos stay out of Home. Moments are named by their place, such
   as *Isfahan*, else by what their photos mostly show, such as *Beach*, else
-  by their day, such as *14 Aug*; a card shows the hours it covers, which
-  tells moments of one day apart. Everything is computed on this computer,
+  by their day, such as *14 Aug*; every card shows its date and the hour it
+  began, which tells moments of one day apart. The light (*night*, *sky*,
+  *sunset*) never names a moment. Everything is computed on this computer,
   first in a background job ("Getting to know your library") and then only
   for the days that change.
 - **On This Day** is the cover of Home when a trip or moment started on

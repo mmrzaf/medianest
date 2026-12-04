@@ -14,7 +14,7 @@ pub struct Tile<'a> {
     /// One cover, or three for a mosaic. Empty draws a placeholder.
     pub textures: &'a [gdk::Texture],
     pub title: &'a str,
-    /// A second line; small tiles leave it empty.
+    /// A second line, left out when empty.
     pub subtitle: &'a str,
     pub height: i32,
     /// Shown while there is no cover.
@@ -70,7 +70,7 @@ impl Tile<'_> {
                 })
                 .build(),
         );
-        if !self.small && !self.subtitle.is_empty() {
+        if !self.subtitle.is_empty() {
             text.append(
                 &gtk::Label::builder()
                     .label(self.subtitle)

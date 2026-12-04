@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: medianest 1.0.0\n"
 "Report-Msgid-Bugs-To: https://github.com/mmrzaf/medianest/issues\n"
-"POT-Creation-Date: 2026-12-04 01:39+0100\n"
+"POT-Creation-Date: 2026-12-04 01:47+0100\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -238,7 +238,7 @@ msgid "Library"
 msgstr ""
 
 #: crates/medianest-app/src/chrome.rs:25
-#: crates/medianest-app/src/pages/river.rs:229
+#: crates/medianest-app/src/pages/river.rs:231
 #: crates/medianest-app/src/pages/timeline.rs:223
 msgid "_Import…"
 msgstr ""
@@ -260,7 +260,7 @@ msgid "_Close Library"
 msgstr ""
 
 #: crates/medianest-app/src/chrome.rs:34
-#: crates/medianest-app/src/pages/river.rs:235
+#: crates/medianest-app/src/pages/river.rs:237
 msgid "_Preferences"
 msgstr ""
 
@@ -971,7 +971,7 @@ msgstr ""
 
 #: crates/medianest-app/src/dialogs/shortcuts.rs:54
 #: crates/medianest-app/src/library_view.rs:67
-#: crates/medianest-app/src/pages/river.rs:163
+#: crates/medianest-app/src/pages/river.rs:165
 msgid "Home"
 msgstr ""
 
@@ -1242,6 +1242,7 @@ msgstr[1] ""
 
 #: crates/medianest-app/src/moment_text.rs:31
 #: crates/medianest-app/src/moment_text.rs:102
+#: crates/medianest-app/src/moment_text.rs:120
 #: crates/medianest-app/src/pages/health.rs:141
 #: crates/medianest-app/src/pages/health.rs:151
 #: crates/medianest-app/src/pages/health.rs:275
@@ -1250,6 +1251,8 @@ msgstr ""
 
 #: crates/medianest-app/src/moment_text.rs:47
 #: crates/medianest-app/src/moment_text.rs:73
+#: crates/medianest-app/src/moment_text.rs:108
+#: crates/medianest-app/src/moment_text.rs:110
 #, c-format
 msgid "%-e %b"
 msgstr ""
@@ -1264,16 +1267,19 @@ msgid "%-e %b %Y"
 msgstr ""
 
 #: crates/medianest-app/src/moment_text.rs:63
+#: crates/medianest-app/src/moment_text.rs:112
 msgid "{}–{}"
 msgstr ""
 
 #: crates/medianest-app/src/moment_text.rs:71
 #: crates/medianest-app/src/moment_text.rs:79
+#: crates/medianest-app/src/moment_text.rs:114
 msgid "{} – {}"
 msgstr ""
 
 #: crates/medianest-app/src/moment_text.rs:95
 #: crates/medianest-app/src/moment_text.rs:96
+#: crates/medianest-app/src/moment_text.rs:120
 msgid "%H:%M"
 msgstr ""
 
@@ -1281,35 +1287,35 @@ msgstr ""
 msgid "{} · {}–{}"
 msgstr ""
 
-#: crates/medianest-app/src/moment_text.rs:108
+#: crates/medianest-app/src/moment_text.rs:126
 msgid "{} year ago"
 msgid_plural "{} years ago"
 msgstr[0] ""
 msgstr[1] ""
 
-#: crates/medianest-app/src/moment_text.rs:117
+#: crates/medianest-app/src/moment_text.rs:135
 #: crates/medianest-app/src/pages/places.rs:375
 msgid "Unknown"
 msgstr ""
 
-#: crates/medianest-app/src/moment_text.rs:118
+#: crates/medianest-app/src/moment_text.rs:136
 #: crates/medianest-app/src/viewer/info.rs:286
 msgid "Camera"
 msgstr ""
 
-#: crates/medianest-app/src/moment_text.rs:119
+#: crates/medianest-app/src/moment_text.rs:137
 msgid "Chats"
 msgstr ""
 
-#: crates/medianest-app/src/moment_text.rs:120
+#: crates/medianest-app/src/moment_text.rs:138
 msgid "Screenshot"
 msgstr ""
 
-#: crates/medianest-app/src/moment_text.rs:121
+#: crates/medianest-app/src/moment_text.rs:139
 msgid "Download"
 msgstr ""
 
-#: crates/medianest-app/src/moment_text.rs:122
+#: crates/medianest-app/src/moment_text.rs:140
 msgid "Scan"
 msgstr ""
 
@@ -1383,7 +1389,7 @@ msgid ""
 msgstr ""
 
 #: crates/medianest-app/src/pages/folders.rs:76
-#: crates/medianest-app/src/pages/river.rs:229
+#: crates/medianest-app/src/pages/river.rs:231
 #: crates/medianest-app/src/pages/timeline.rs:230
 msgid "_Add a Folder…"
 msgstr ""
@@ -1843,75 +1849,75 @@ msgstr[1] ""
 msgid "Some items could not be handled"
 msgstr ""
 
-#: crates/medianest-app/src/pages/river.rs:209
-#: crates/medianest-app/src/pages/river.rs:323
+#: crates/medianest-app/src/pages/river.rs:211
+#: crates/medianest-app/src/pages/river.rs:325
 msgid "Could not load the library"
 msgstr ""
 
-#: crates/medianest-app/src/pages/river.rs:227
+#: crates/medianest-app/src/pages/river.rs:229
 #: crates/medianest-app/src/pages/timeline.rs:106
 msgid "No Photos Yet"
 msgstr ""
 
-#: crates/medianest-app/src/pages/river.rs:228
+#: crates/medianest-app/src/pages/river.rs:230
 #: crates/medianest-app/src/pages/timeline.rs:107
 msgid "Import photos and videos from a camera, phone or folder to get started."
 msgstr ""
 
-#: crates/medianest-app/src/pages/river.rs:233
+#: crates/medianest-app/src/pages/river.rs:235
 msgid "Your Life, as Moments"
 msgstr ""
 
-#: crates/medianest-app/src/pages/river.rs:234
+#: crates/medianest-app/src/pages/river.rs:236
 msgid ""
 "Turn on Understand my library in Preferences and MediaNest groups your "
 "photos into trips and moments here."
 msgstr ""
 
-#: crates/medianest-app/src/pages/river.rs:235
-#: crates/medianest-app/src/pages/river.rs:241
+#: crates/medianest-app/src/pages/river.rs:237
+#: crates/medianest-app/src/pages/river.rs:243
 msgid "Open the _Gallery"
 msgstr ""
 
-#: crates/medianest-app/src/pages/river.rs:239
+#: crates/medianest-app/src/pages/river.rs:241
 msgid "Getting to Know Your Library"
 msgstr ""
 
-#: crates/medianest-app/src/pages/river.rs:240
+#: crates/medianest-app/src/pages/river.rs:242
 msgid ""
 "Moments appear here once MediaNest has looked at where and when your photos "
 "were taken."
 msgstr ""
 
-#: crates/medianest-app/src/pages/river.rs:382
+#: crates/medianest-app/src/pages/river.rs:384
 msgid "Undated"
 msgstr ""
 
-#: crates/medianest-app/src/pages/river.rs:440
+#: crates/medianest-app/src/pages/river.rs:446
 msgid "Nothing Here Anymore"
 msgstr ""
 
-#: crates/medianest-app/src/pages/river.rs:442
+#: crates/medianest-app/src/pages/river.rs:448
 msgid "The photos of this moment were moved to another day, hidden or deleted."
 msgstr ""
 
-#: crates/medianest-app/src/pages/river.rs:462
+#: crates/medianest-app/src/pages/river.rs:468
 msgid "Map"
 msgstr ""
 
-#: crates/medianest-app/src/pages/river.rs:466
+#: crates/medianest-app/src/pages/river.rs:472
 msgid "Gallery and Search"
 msgstr ""
 
-#: crates/medianest-app/src/pages/river.rs:619
+#: crates/medianest-app/src/pages/river.rs:627
 msgid "On this day"
 msgstr ""
 
-#: crates/medianest-app/src/pages/river.rs:633
+#: crates/medianest-app/src/pages/river.rs:641
 msgid "Your latest trip"
 msgstr ""
 
-#: crates/medianest-app/src/pages/river.rs:635
+#: crates/medianest-app/src/pages/river.rs:643
 msgid "Your latest moment"
 msgstr ""
 
