@@ -17,7 +17,7 @@ and runs on Wayland and X11.
 
 ## Features
 
-- **A fast timeline.** Photos grouped by day or month, justified or square
+- **A fast gallery.** Photos grouped by day or month, justified or square
   tiles, five zoom levels, a date scrubber, and smooth scrolling with
   hundreds of thousands of items.
 - **Safe imports.** See what an import would do before anything is copied:
@@ -25,21 +25,21 @@ and runs on Wayland and X11.
   reliable date. Copy, move (on the library's disk a rename, otherwise each original is
   removed as soon as its copy is verified, so two copies never pile up), or
   keep a folder in place and watch it.
-- **Organise.** Albums, smart albums that fill themselves from a search,
-  tags, ratings, favorites, captions, hiding, rotation and date
+- **Organise.** Tags, ratings, favorites, captions, hiding, rotation and date
   corrections — for one item or a thousand, with undo.
-- **Find anything.** Search words, places, cameras, tags, albums and dates
+- **Find anything.** Search words, places, cameras, tags and dates
   (`beach`, `place:Paris`, `tag:family -tag:work`, `2023`, `july`,
   `rating>=4`, `is:video`), with suggestions while you type.
 - **Places.** A map of where photos were taken. Place names come from an
   offline database; map images are optional.
-- **Moments and trips.** Photos are grouped into moments by time and place,
-  days far from home into trips, and On This Day brings back what happened a
-  year or more ago. Everything is worked out on your computer.
-- **Labels.** With an optional recognition model installed, MediaNest finds
-  what photos show (`label:motorcycle`, or just `motorcycle`) from a list of
-  labels you can change. Confirm or reject a label on a photo and the label
-  learns from it.
+- **Home.** MediaNest opens on a cover from this day in an earlier year or
+  your latest trip, then your life by year: photos are grouped into moments
+  by time and place and days far from home into trips, each card sized by how
+  much it mattered. Everything is worked out on your computer.
+- **Every photo tagged.** After one download, asked for once, a recognition
+  model on your computer tags every photo by what it shows (`tag:motorcycle`,
+  or just `motorcycle`). The tags it looks for are yours to change; confirm
+  or reject one on a photo and the tag learns from it.
 - **Formats.** JPEG, PNG, WebP, GIF, TIFF, HEIC/HEIF, AVIF, JPEG XL, RAW
   previews, common video formats, Apple Live Photos and Android motion photos.
 - **Look after the library.** A review inbox for photos without dates,

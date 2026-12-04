@@ -20,14 +20,14 @@ medianest-app (GTK)    medianest-cli
 Domain types shared by everything: identifiers, kinds and states,
 `CaptureTime` (a local wall-clock time, an optional UTC offset, where the
 date came from and how much to trust it), metadata, paths stored as raw
-bytes, and the search language (`Query::parse`) used by the search bar,
-smart albums and the command line.
+bytes, and the search language (`Query::parse`) used by the search bar
+and the command line.
 
 ## medianest-catalog
 
 The SQLite catalog. `Writer` owns the single writable connection; `Db` is a
 read-only connection, pooled by the service. `View` (a scope, a query and a
-sort order) compiles to SQL, so the timeline, search, smart albums, counts
+sort order) compiles to SQL, so the timeline, search, counts
 and the map all share one implementation. Full-text search uses FTS5.
 
 ## medianest-media
@@ -44,10 +44,10 @@ compact GeoNames table compiled into the binary.
 Recognizing what pictures show, on the CPU and in Rust alone. It runs a
 SigLIP model (`google/siglip-base-patch16-224` from Hugging Face, in its
 `model.safetensors` form) with Candle: picture and phrase vectors, its own
-SentencePiece tokenizer, and the small amount of statistics labels need
-(`labels.rs`). It knows nothing about libraries; the service feeds it
+SentencePiece tokenizer, and the small amount of statistics tags need
+(`tags.rs`). It knows nothing about libraries; the service feeds it
 thumbnails and phrases and stores what comes back. It also holds the list
-of labels suggested when recognition is first set up (`data/labels.txt`).
+of tags suggested when recognition is first set up (`data/tags.txt`).
 
 ## medianest-vault
 
@@ -81,16 +81,18 @@ my library** is on:
   changed or removed, and a watcher waits for two quiet seconds without
   foreground work before regrouping only the days around them. Moments and
   trips keep their ids across updates, so open pages stay where they are.
-- `labels.rs` looks at thumbnails with the model installed on this computer,
-  if any, keeps the picture vectors in a file next to the thumbnail cache,
-  and finds which labels each picture has. A label is a linear rule made
+- `recognition.rs` looks at thumbnails with the model installed on this
+  computer, if any, keeps the picture vectors in a file next to the thumbnail
+  cache, and finds which tags each picture has. The tags it looks for are the
+  tags that have phrases; what it finds is stored beside the tags the user
+  chose, with a probability. A tag is a linear rule made
   from its phrases with the model's own scale and bias, refined by a small
   logistic regression when you mark pictures as showing it or not. On each
-  picture a label yields to a similar label (one whose phrases point nearly
+  picture a tag yields to a similar tag (one whose phrases point nearly
   the same way) that fits far better, which keeps a tabby cat from also
   being a zebra; and pictures of the same moment lend each other some of
   their probability.
-  Recomputing every label for 10,000 pictures is a matter of a second or
+  Recomputing every tag for 10,000 pictures is a matter of a second or
   two; looking at a picture for the first time costs about half a second of
   CPU.
 
@@ -123,9 +125,14 @@ Blueprint or UI files.
   the controls. GTK's own GStreamer media backend is deliberately not used:
   it leaks descriptors and threads for every file it opens. `resources.rs`
   watches the process's descriptor count and stops playback near the limit.
-- `pages/` holds the sidebar sections, among them Moments with its trips,
-  and `dialogs/` the import, date, tag, album, export, labels and
-  preferences dialogs. On This Day is a card at the top of Photos.
+- `pages/` holds the pages: Home (`river.rs`, the moments of the library by
+  year), the Gallery (`timeline.rs`, which also lists the trash or a tag),
+  Places, Tags, Folders, Review and Library Health.
+  `chrome.rs` is the import button and main menu of Home, `frame.rs` the
+  header, width and empty state every page shares, and `tile.rs` the picture
+  card of Home and Tags. `dialogs/` holds the import, date, tag, export,
+  recognition (which also downloads the model, with libsoup) and
+  preferences dialogs.
 - All library work runs off the main thread; the interface reacts to the
   service's change events.
 

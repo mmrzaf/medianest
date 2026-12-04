@@ -2,32 +2,55 @@
 
 ## Unreleased
 
+- **A new way around.** The sidebar is gone. MediaNest opens on **Home**: a
+  cover from this day or your latest trip, then your moments by year as
+  cards sized by importance, trips as mosaics. **Map** and **Gallery**
+  buttons float in the corner; Tags, Folders, Review, Trash and Library
+  Health are in the main menu, with a dot while Review has items. The
+  Moments page is replaced by Home.
+- Favorites, Videos and Recently Added are a switcher above the Gallery.
+  Alt+1 opens Places, Alt+2 Tags, Ctrl+G the Gallery, Alt+Left goes back.
+- Every page shares one header, width, empty state and card style, and the
+  Gallery and Places look like Home: rounder tiles, large light headings
+  and a floating list over the map.
+- Places opens on where your photos are, follows the dark theme, and keeps
+  its markers from overlapping.
+- The information panel starts with tags, before the details and the map.
 - **Moments.** A new Moments page groups photos into moments by time and
   place, finds home from where photos were taken on the most days, and
   gathers days far from home into trips, shown as cards. Moments are named
-  by place and time of day, such as *Saturday evening* or *Isfahan ·
-  Tuesday*. Everything is computed on this computer, first in a background
+  by their place, such as *Isfahan*, or by their day, such as *14 Aug*. Everything is computed on this computer, first in a background
   job ("Getting to know your library") and then only for the days that
   change.
-- **On This Day** at the top of Photos brings back a trip or moment that
-  started on today's date in an earlier year.
+- **On This Day** is the cover of Home when a trip or moment started on
+  today's date in an earlier year.
 - Every item now records whose photo it is (camera, chats, screenshot,
   download or scan), judged from its original name and metadata; only
   photos of your own life go into moments. Search with `from:camera`,
   `from:chats` and so on; `is:trip`, `is:dayout`, `moment:` and `trip:`
   find the photos of trips, day outs and single moments.
-- **Labels.** With a recognition model installed (SigLIP, which runs on the
-  CPU in Rust), MediaNest finds what photos show from a list of labels you
-  can edit, each described by phrases. Confirm or reject a label in the
-  information panel and the label learns from it; photos of one moment help
-  each other. Search with `label:cat` or just `cat`. Nothing leaves the
-  computer, and without a model nothing changes.
+- **Every photo tagged.** Albums and labels are gone; there are only tags.
+  A tag is a word on a photo that you chose or that MediaNest found by
+  looking at the photo with a recognition model (SigLIP, which runs on the
+  CPU in Rust, on this computer). MediaNest asks once to download the model,
+  about 800 MB from Hugging Face, then tags every photo in the background and
+  every new one as it arrives. Found tags appear at once, in search and on the
+  **Tags** page, which shows each tag as a card with one of its photos and
+  marks the ones MediaNest finds. Confirm or reject a tag in the information
+  panel, or choose **Not This Tag** on a tag's page, and the tag learns from
+  it; photos of one moment help each other. Add your own tag for MediaNest to
+  look for with **+** on the **Tags** page. Search with `tag:cat` or just
+  `cat`. Existing albums with photos become tags of the same name, and
+  existing labels become tags that are looked for. Nothing but the model
+  leaves the computer, and nothing is downloaded without asking.
 - **Understand my library** in Preferences turns moments, On This Day and
-  labels on or off.
+  recognition on or off.
 - `medianest-cli moments [--trips] [--year N]`, `moments rebuild`,
-  `home [show|set|auto]` and `labels` (list, add, edit, remove, confirm,
-  reject, suggested, model, status, update). `show` lists labels.
-- The catalog moves to schema version 2. Libraries are upgraded when they
+  `home [show|set|auto]`, `tag find` and `tag unfind` (have the model look
+  for a tag), and `recognition` (status, suggested, model, update). `show`
+  lists tags with how sure the model was. The `album` commands and the
+  `album:` and `label:` searches are gone.
+- The catalog moves to schema version 3. Libraries are upgraded when they
   are opened and cannot be opened by 1.0.0 afterwards.
 - Fix crashes with "Too many open files" after browsing many videos. Videos
   now play through MediaNest's own GStreamer player; GTK's built-in media
