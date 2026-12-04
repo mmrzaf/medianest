@@ -3,7 +3,7 @@
 //!
 //! A full rebuild judges the source of every asset, finds home, recomputes
 //! every moment and trip, then looks at pictures the recognition model has
-//! not seen and finds their labels. Afterwards, changes to capture times,
+//! not seen and finds their tags. Afterwards, changes to capture times,
 //! visibility and the trash are recorded by the catalog, and only the days
 //! around them are recomputed, once things have been quiet for a moment;
 //! new thumbnails are looked at the same way.
@@ -189,7 +189,7 @@ impl Library {
         ))
     }
 
-    /// Starts whatever moments and labels need: a full rebuild when moments
+    /// Starts whatever moments and tags need: a full rebuild when moments
     /// were never built or were built by an older version, otherwise an
     /// update of the days that changed and a look at new pictures. Nothing
     /// starts while such a job is waiting or running; what changes meanwhile
@@ -220,7 +220,7 @@ impl Library {
         )
     }
 
-    /// The moments and labels job that is waiting or running, if any.
+    /// The moments and tags job that is waiting or running, if any.
     #[must_use]
     pub fn understanding_job(&self) -> Option<JobId> {
         self.jobs()
@@ -378,12 +378,12 @@ impl Library {
         self.emit(Event::MomentsChanged);
         tracing::info!(?changes, changed_sources, "moments rebuilt");
         let looked = self.look_at_pictures(context)?;
-        self.relabel(None)?;
+        self.recognize(None)?;
         Ok(summary(plan.moments.len(), plan.trips.len(), looked))
     }
 
     /// Brings the moments around recorded changes up to date, then looks at
-    /// new pictures and finds their labels.
+    /// new pictures and finds their tags.
     fn update_changed_days(&self, context: &JobContext) -> Result<String> {
         context.checkpoint()?;
         let (newest, times) = self.read(|db| db.moments_pending())?;
@@ -398,7 +398,7 @@ impl Library {
         };
         let looked = self.look_at_pictures(context)?;
         if moments_changed || looked > 0 {
-            self.relabel(None)?;
+            self.recognize(None)?;
         }
         self.finish_summary(looked)
     }

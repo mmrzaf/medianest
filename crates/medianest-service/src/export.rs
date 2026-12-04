@@ -28,7 +28,6 @@ pub struct MetadataImportReport {
     pub entries: usize,
     pub matched: usize,
     pub unmatched: usize,
-    pub albums_created: usize,
     pub applied: bool,
 }
 
@@ -160,7 +159,7 @@ impl Library {
         )
     }
 
-    /// Writes tags, albums, ratings and other edits to a JSON file.
+    /// Writes tags, ratings and other edits to a JSON file.
     pub fn export_metadata(&self, path: &Path) -> Result<usize> {
         let document = self.read(medianest_catalog::Db::export_metadata)?;
         let json = serde_json::to_vec_pretty(&document)
@@ -226,31 +225,16 @@ impl Library {
             }
         }
         report.matched = matches.len();
-        let existing: Vec<String> = self
-            .read(|db| db.albums())?
-            .into_iter()
-            .map(|album| album.name.to_lowercase())
-            .collect();
-        let new_smart: Vec<_> = document
-            .albums
-            .iter()
-            .filter(|album| album.query.is_some() && !existing.contains(&album.name.to_lowercase()))
-            .collect();
-        report.albums_created = new_smart.len();
         if dry_run {
             return Ok(report);
         }
         self.backup_now()?;
-        for album in new_smart {
-            self.write(|writer| writer.create_album(&album.name, album.query.as_deref()))?;
-        }
         for (asset, metadata) in &matches {
             self.write(|writer| writer.apply_user_metadata(*asset, metadata))?;
         }
         report.applied = true;
         self.emit(Event::ContentChanged);
         self.emit(Event::TagsChanged);
-        self.emit(Event::AlbumsChanged);
         Ok(report)
     }
 }

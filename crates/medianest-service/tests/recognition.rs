@@ -1,4 +1,4 @@
-//! Labels in a running library, with a tiny model of random weights: what
+//! Recognized tags in a running library, with a tiny model of random weights: what
 //! it recognizes is meaningless, but every step around it is real.
 
 #![allow(clippy::expect_used, clippy::unwrap_used)]
@@ -283,27 +283,38 @@ impl Session {
     }
 }
 
+fn recognized(session: &Session) -> Vec<medianest_catalog::Tag> {
+    session
+        .library
+        .read(|db| db.tags())
+        .expect("tags")
+        .into_iter()
+        .filter(medianest_catalog::Tag::is_recognized)
+        .collect()
+}
+
 #[test]
 fn without_a_model_nothing_is_recognized() {
     let session = Session::new();
     let status = session.library.vision_status().expect("status");
     assert_eq!((status.model, status.pictures, status.seen), (None, 4, 0));
     session.settle();
-    assert!(session.library.labels().expect("labels").is_empty());
-    assert!(session.ids("label:dog").is_empty());
+    assert!(recognized(&session).is_empty());
+    assert!(session.ids("tag:dog").is_empty());
 
-    // Photos marked by hand have their labels all the same.
+    // Photos marked by hand have their tags all the same.
     let first = session.photos[0];
+    let dog = session.library.add_recognized_tag("dog", &[]).expect("add");
     session
         .library
-        .correct_label(&[first], "dog", true)
+        .correct_tag(&[first], dog, true)
         .expect("correct");
-    assert_eq!(session.ids("label:dog"), vec![first]);
+    assert_eq!(session.ids("tag:dog"), vec![first]);
     session
         .library
-        .correct_label(&[first], "dog", false)
+        .correct_tag(&[first], dog, false)
         .expect("correct");
-    assert!(session.ids("label:dog").is_empty());
+    assert!(session.ids("tag:dog").is_empty());
 }
 
 #[test]
@@ -330,36 +341,36 @@ fn a_model_is_installed_checked_and_used() {
             .is_file()
     );
 
-    // The suggested labels are offered once, and the photos are looked at.
-    let suggested = medianest_service::vision::suggested_labels().len();
-    assert_eq!(session.library.labels().expect("labels").len(), suggested);
+    // The suggested tags are offered once, and the photos are looked at.
+    let suggested = medianest_service::vision::suggested_tags().len();
+    assert_eq!(recognized(&session).len(), suggested);
     session.settle();
     let status = session.library.vision_status().expect("status");
     assert_eq!(status.model.as_deref(), Some("siglip-tiny"));
     assert_eq!((status.pictures, status.seen), (4, 4));
-    let mut saw_labels = false;
+    let mut saw_tags = false;
     while let Ok(event) = events.try_recv() {
-        saw_labels |= event == Event::LabelsChanged;
+        saw_tags |= event == Event::TagsChanged;
     }
-    assert!(saw_labels);
+    assert!(saw_tags);
 
-    // Removing every suggested label is final: installing again adds none.
-    for label in session.library.labels().expect("labels") {
-        session.library.remove_label(label.id).expect("remove");
+    // Deleting every suggested tag is final: installing again adds none.
+    for tag in recognized(&session) {
+        session.library.delete_tag(tag.id).expect("remove");
     }
     session
         .library
         .install_model(&session.model_folder())
         .expect("install again");
-    assert!(session.library.labels().expect("labels").is_empty());
+    assert!(recognized(&session).is_empty());
     assert_eq!(
-        session.library.add_suggested_labels().expect("suggest"),
+        session.library.add_suggested_tags().expect("suggest"),
         suggested
     );
 }
 
 #[test]
-fn corrections_decide_and_labels_can_be_edited() {
+fn corrections_decide_and_tags_can_be_edited() {
     let session = Session::new();
     session
         .library
@@ -368,23 +379,18 @@ fn corrections_decide_and_labels_can_be_edited() {
     session.settle();
     let (first, second) = (session.photos[0], session.photos[1]);
 
-    // Marking a photo with a label that does not exist yet adds the label.
-    let label = session
+    // A tag made from its name alone is described by "a photo of" it.
+    let bike = session
         .library
-        .correct_label(&[first], "Red Bike", true)
-        .expect("correct");
-    let found = session
+        .add_recognized_tag("Red Bike", &[])
+        .expect("add");
+    let made = session
         .library
-        .read(|db| db.labels_of(first))
-        .expect("labels");
-    let bike = found
-        .iter()
-        .find(|found| found.label == label)
-        .expect("the photo has the label");
-    assert!(bike.confirmed);
-    assert!((bike.score - 1.0).abs() < f32::EPSILON);
-    assert!(session.ids("label:\"red bike\"").contains(&first));
-    let made = session.library.read(|db| db.label(label)).expect("label");
+        .read(|db| db.tags())
+        .expect("tags")
+        .into_iter()
+        .find(|tag| tag.id == bike)
+        .expect("tag");
     assert_eq!(
         made.phrases,
         vec!["a photo of Red Bike", "a photo of a Red Bike"]
@@ -392,31 +398,45 @@ fn corrections_decide_and_labels_can_be_edited() {
 
     session
         .library
-        .correct_label(&[second], "red bike", false)
-        .expect("not a bike");
-    assert!(!session.ids("label:\"red bike\"").contains(&second));
-    let detail = session.library.asset_detail(second).expect("detail");
-    assert!(detail.labels.iter().all(|found| found.label != label));
+        .correct_tag(&[first], bike, true)
+        .expect("a bike");
+    let found = session.library.read(|db| db.tags_of(first)).expect("tags");
+    let tag = found
+        .iter()
+        .find(|found| found.tag == bike)
+        .expect("the photo has the tag");
+    assert_eq!(tag.score, None, "confirming makes it the user's");
+    assert!(session.ids("tag:\"red bike\"").contains(&first));
 
     session
         .library
-        .edit_label(label, "tandem", &["a photo of a tandem bicycle".into()])
+        .correct_tag(&[second], bike, false)
+        .expect("not a bike");
+    assert!(!session.ids("tag:\"red bike\"").contains(&second));
+    let detail = session.library.asset_detail(second).expect("detail");
+    assert!(detail.tags.iter().all(|found| found.tag != bike));
+
+    let bike = session
+        .library
+        .edit_tag(
+            bike,
+            "tandem",
+            true,
+            &["a photo of a tandem bicycle".into()],
+        )
         .expect("edit");
     assert!(
-        session.ids("label:tandem").contains(&first),
+        session.ids("tag:tandem").contains(&first),
         "corrections stay"
     );
-    assert!(session.ids("label:\"red bike\"").is_empty());
-    session.library.remove_label(label).expect("remove");
-    assert!(session.ids("label:tandem").is_empty());
+    assert!(session.ids("tag:\"red bike\"").is_empty());
 
-    let plain = session.library.add_label("lighthouse", &[]).expect("add");
-    let lighthouse = session
+    // Without recognition the tag stays on the photos the user chose.
+    let bike = session
         .library
-        .read(|db| db.label(plain))
-        .expect("lighthouse");
-    assert_eq!(
-        lighthouse.phrases,
-        vec!["a photo of lighthouse", "a photo of a lighthouse"]
-    );
+        .edit_tag(bike, "tandem", false, &[])
+        .expect("stop looking");
+    assert!(session.ids("tag:tandem").contains(&first));
+    session.library.delete_tag(bike).expect("remove");
+    assert!(session.ids("tag:tandem").is_empty());
 }

@@ -377,7 +377,7 @@ fn photos_are_sorted_by_source_and_grouped_into_moments_and_trips() {
         .expect("detail");
     assert_eq!(detail.moment.and_then(|moment| moment.trip), Some(trip.id));
 
-    // Searches and smart albums.
+    // Searches.
     assert_eq!(session.ids("is:trip from:camera").len(), 15);
     assert_eq!(session.ids("is:trip has:location").len(), 10);
     assert_eq!(session.ids(&format!("trip:{}", trip.id)).len(), 15);
@@ -385,15 +385,11 @@ fn photos_are_sorted_by_source_and_grouped_into_moments_and_trips() {
     assert_eq!(session.ids("from:chats").len(), 1);
     assert_eq!(session.ids("-from:camera").len(), 3);
     assert!(session.ids("is:dayout").is_empty());
-    let album = session
-        .library
-        .create_album("Rome", Some("is:trip -from:chats place:rome"))
-        .expect("album");
-    let album = session.library.read(|db| db.album(album)).expect("album");
-    let query = Query::parse(album.query.as_deref().expect("smart"));
     let count = session
         .library
-        .read(|db| db.count(&View::library().with_query(query)))
+        .read(|db| {
+            db.count(&View::library().with_query(Query::parse("is:trip -from:chats place:rome")))
+        })
         .expect("count");
     assert_eq!(count, 10);
 
@@ -626,7 +622,8 @@ fn downgrade_to_version_one(catalog: &Path) {
     let tables: Vec<String> = connection
         .prepare(
             "SELECT name FROM main.sqlite_schema WHERE type = 'table' \
-             AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'assets_fts%'",
+             AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'assets_fts%' \
+             AND name IN (SELECT name FROM old.sqlite_schema WHERE type = 'table')",
         )
         .expect("tables")
         .query_map([], |row| row.get(0))

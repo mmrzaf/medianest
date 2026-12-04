@@ -66,7 +66,7 @@ pub(crate) struct Scheduler {
 }
 
 /// Waits for content changes and new thumbnails, and brings moments and
-/// labels up to date after them.
+/// tags up to date after them.
 fn watch_for_moments(
     library: &Weak<Inner>,
     events: &async_channel::Receiver<Event>,

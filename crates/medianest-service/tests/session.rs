@@ -253,7 +253,7 @@ fn moves_are_approved_through_the_review_inbox() {
 }
 
 #[test]
-fn edits_search_and_albums_work_end_to_end() {
+fn edits_and_search_work_end_to_end() {
     let session = Session::new();
     let pictures = session.folder("Pictures");
     photo(&pictures.join("beach/IMG_20230701_101500.png"), 30);
@@ -272,20 +272,15 @@ fn edits_search_and_albums_work_end_to_end() {
         beach,
         "folder names are searchable"
     );
-    let album = session.library.create_album("Best", None).expect("album");
-    session
+    let cover = session
         .library
-        .add_to_album(album, &[city, beach])
-        .expect("add");
-    assert_eq!(session.timeline("album:best").len(), 2);
-    let smart = session
-        .library
-        .create_album("Five stars", Some("rating:5"))
-        .expect("smart");
-    let albums = session.library.read(|db| db.albums()).expect("albums");
-    let smart_album = albums.iter().find(|a| a.id == smart).expect("smart album");
+        .read(|db| db.tags())
+        .expect("tags")
+        .into_iter()
+        .find(|tag| tag.name == "Summer")
+        .expect("tag");
     assert_eq!(
-        session.library.album_cover(smart_album).expect("cover"),
+        session.library.tag_cover(&cover).expect("cover"),
         Some(beach)
     );
     session.library.set_hidden(&[city], true).expect("hide");

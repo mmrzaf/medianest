@@ -134,7 +134,7 @@ impl Library {
         {
             issues.push(Issue {
                 title: "No recent catalog backup".into(),
-                detail: "Back up the catalog to keep your tags, albums and dates safe.".into(),
+                detail: "Back up the catalog to keep your tags and dates safe.".into(),
                 review: None,
             });
         }

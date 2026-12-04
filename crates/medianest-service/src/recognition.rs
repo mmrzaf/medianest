@@ -1,23 +1,21 @@
-//! Labels: recognizing what is in pictures with a model on this computer.
+//! Recognition: finding tags in pictures with a model on this computer.
 //!
 //! The model is installed once per computer, under
-//! `$XDG_DATA_HOME/medianest/models/<name>/`. Pictures are looked at from
-//! their thumbnails; their vectors are kept next to the thumbnail cache.
-//! Labels, their phrases and the user's corrections live in the catalog, and
-//! so do the labels each picture was found to have, recomputed whenever
-//! labels, corrections, pictures or moments change. Nothing here reaches the
-//! network.
+//! `$XDG_DATA_HOME/medianest/models/<name>/`, from a folder that holds its
+//! files. Pictures are looked at from their thumbnails; their vectors are
+//! kept next to the thumbnail cache. The tags that are looked for, their
+//! phrases and the user's corrections live in the catalog, and so do the
+//! tags each picture was found to have, recomputed whenever tags,
+//! corrections, pictures or moments change. Nothing here reaches the network.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::MutexGuard;
 
-use medianest_catalog::{Label, LabelSubject, ModelScale, VectorStore};
-use medianest_core::{AssetId, AssetUuid, LabelId, MomentId};
-use medianest_vision::labels::{
-    Classifier, mean_direction, sigmoid, similar_labels, smooth, yielding,
-};
-use medianest_vision::{MODEL_FILES, Model, suggested_labels};
+use medianest_catalog::{ModelScale, Subject, Tag, VectorStore};
+use medianest_core::{AssetId, AssetUuid, MomentId, TagId};
+use medianest_vision::tags::{Classifier, mean_direction, sigmoid, similar_tags, smooth, yielding};
+use medianest_vision::{MODEL_FILES, Model, suggested_tags};
 use serde::Serialize;
 
 use crate::events::Event;
@@ -26,8 +24,8 @@ use crate::{Error, Library, Result, lock};
 
 /// Pictures looked at together.
 const BATCH: usize = 8;
-/// Set once the suggested labels were offered, so removing them is final.
-const SUGGESTED_KEY: &str = "labels_suggested";
+/// Set once the suggested tags were offered, so removing them is final.
+const SUGGESTED_KEY: &str = "tags_suggested";
 
 /// Where recognition models are installed, following the XDG specification.
 #[must_use]
@@ -41,9 +39,9 @@ pub fn models_home() -> PathBuf {
         .join("models")
 }
 
-/// A label ready to be found in pictures.
-struct ScoredLabel {
-    id: LabelId,
+/// A tag ready to be found in pictures.
+struct ScoredTag {
+    id: TagId,
     direction: Vec<f32>,
     /// The user marked some picture as showing it.
     taught: bool,
@@ -56,13 +54,13 @@ struct ScoredLabel {
 pub struct VisionStatus {
     /// The installed model, if any.
     pub model: Option<String>,
-    /// Pictures that can have labels.
+    /// Pictures the model can look at.
     pub pictures: u64,
     /// Of those, pictures the model has looked at.
     pub seen: u64,
 }
 
-/// The phrases a label made from its name alone starts with: the name as
+/// The phrases a tag made from its name alone starts with: the name as
 /// it is and with an article, which the model reads as one thing, so
 /// "rocket" means the vehicle more than the salad or a pet's name, while a
 /// name such as "snow" keeps its own sense.
@@ -162,40 +160,45 @@ impl Library {
         }
         std::fs::rename(&staging, &target).map_err(Error::io(&target))?;
         tracing::info!(model = %name, "recognition model installed");
-        self.offer_suggested_labels()?;
+        self.offer_suggested_tags()?;
         let _job = self.schedule_understanding();
         Ok(name)
     }
 
-    /// Adds the suggested labels the first time a model is available.
-    fn offer_suggested_labels(&self) -> Result<()> {
+    /// Adds the suggested tags the first time a model is available.
+    fn offer_suggested_tags(&self) -> Result<()> {
         let offered = self.read(|db| db.meta(SUGGESTED_KEY))?.is_some();
         if !offered {
-            self.add_suggested_labels()?;
+            self.add_suggested_tags()?;
             self.write(|writer| writer.set_meta(SUGGESTED_KEY, "1"))?;
         }
         Ok(())
     }
 
-    /// Adds every suggested label the library does not have yet. Returns how
-    /// many were added.
-    pub fn add_suggested_labels(&self) -> Result<usize> {
+    /// Makes the model look for every suggested tag the library is not
+    /// looking for yet. Returns how many it started looking for.
+    pub fn add_suggested_tags(&self) -> Result<usize> {
+        let known = self.read(|db| db.tags())?;
         let mut added = 0;
-        for label in suggested_labels() {
-            if self.read(|db| db.label_by_name(&label.name))?.is_none() {
-                self.write(|writer| writer.create_label(&label.name, &label.phrases))?;
+        for tag in suggested_tags() {
+            let norm = medianest_core::normalize_tag(&tag.name);
+            let looked_for = known.iter().any(|known| {
+                medianest_core::normalize_tag(&known.name) == norm && known.is_recognized()
+            });
+            if !looked_for {
+                self.write(|writer| writer.create_recognized_tag(&tag.name, &tag.phrases))?;
                 added += 1;
             }
         }
         if added > 0 {
-            self.labels_edited(None)?;
+            self.tags_edited(None)?;
         }
         Ok(added)
     }
 
     /// Whether a model is installed and how much of the library it has seen.
     pub fn vision_status(&self) -> Result<VisionStatus> {
-        let subjects = self.read(|db| db.label_subjects())?;
+        let subjects = self.read(|db| db.recognition_subjects())?;
         let model = self.installed_model().map(|(name, _)| name);
         let seen = match &model {
             Some(name) => {
@@ -219,63 +222,66 @@ impl Library {
         })
     }
 
-    pub fn labels(&self) -> Result<Vec<Label>> {
-        self.read(|db| db.labels())
-    }
-
-    /// Adds a label described by `phrases`; with none, by "a photo of" its name.
-    pub fn add_label(&self, name: &str, phrases: &[String]) -> Result<LabelId> {
+    /// Adds a tag the model looks for, described by `phrases`; with none, by
+    /// "a photo of" its name. A tag of that name starts being looked for.
+    pub fn add_recognized_tag(&self, name: &str, phrases: &[String]) -> Result<TagId> {
         let phrases = if phrases.iter().all(|phrase| phrase.trim().is_empty()) {
             default_phrases(name)
         } else {
             phrases.to_vec()
         };
-        let id = self.write(|writer| writer.create_label(name, &phrases))?;
-        self.labels_edited(Some(id))?;
+        let id = self.write(|writer| writer.create_recognized_tag(name, &phrases))?;
+        self.tags_edited(Some(id))?;
         Ok(id)
     }
 
-    /// Renames a label and replaces its phrases.
-    pub fn edit_label(&self, id: LabelId, name: &str, phrases: &[String]) -> Result<()> {
-        self.write(|writer| writer.update_label(id, name, phrases))?;
-        self.labels_edited(Some(id))
-    }
-
-    /// Deletes a label and the corrections made to it. Pictures stay.
-    pub fn remove_label(&self, id: LabelId) -> Result<()> {
-        self.write(|writer| writer.delete_label(id))?;
-        self.emit(Event::LabelsChanged);
-        Ok(())
-    }
-
-    /// Corrects the label `name` on pictures: they show it (`true`) or do
-    /// not (`false`). A label that does not exist yet is added first. The
-    /// label is then refitted to every correction made to it.
-    pub fn correct_label(&self, ids: &[AssetId], name: &str, shows: bool) -> Result<LabelId> {
-        let label = match self.read(|db| db.label_by_name(name))? {
-            Some(label) => label.id,
-            None => self.write(|writer| writer.create_label(name, &default_phrases(name)))?,
+    /// Renames a tag and changes what the model looks for. With no phrases the
+    /// model looks for the tag by its name when `recognized`, and does not
+    /// look for it otherwise.
+    pub fn edit_tag(
+        &self,
+        id: TagId,
+        name: &str,
+        recognized: bool,
+        phrases: &[String],
+    ) -> Result<TagId> {
+        let id = self.rename_tag(id, name)?;
+        let phrases = if !recognized {
+            Vec::new()
+        } else if phrases.iter().all(|phrase| phrase.trim().is_empty()) {
+            default_phrases(name)
+        } else {
+            phrases.to_vec()
         };
-        for id in ids {
-            self.write(|writer| writer.set_label_example(label, *id, Some(shows)))?;
-        }
-        self.labels_edited(Some(label))?;
-        Ok(label)
+        self.write(|writer| writer.set_tag_phrases(id, &phrases))?;
+        self.tags_edited(Some(id))?;
+        Ok(id)
     }
 
-    /// After the user changed labels: finds which pictures have them again
-    /// and tells the interface.
-    fn labels_edited(&self, only: Option<LabelId>) -> Result<()> {
-        self.score_labels(only)?;
-        self.emit(Event::LabelsChanged);
+    /// Says that pictures show the tag (`true`) or do not (`false`), and
+    /// refits the tag to every such correction made to it.
+    pub fn correct_tag(&self, ids: &[AssetId], tag: TagId, shows: bool) -> Result<()> {
+        for id in ids {
+            self.write(|writer| writer.set_tag_example(tag, *id, Some(shows)))?;
+        }
+        self.tags_edited(Some(tag))
+    }
+
+    /// After the user changed what is looked for: finds which pictures have
+    /// the tags again and tells the interface.
+    fn tags_edited(&self, only: Option<TagId>) -> Result<()> {
+        self.score_tags(only)?;
+        self.emit(Event::TagsChanged);
+        self.emit(Event::ContentChanged);
         Ok(())
     }
 
-    /// Recomputes the labels pictures have, for one label or all, and tells
-    /// the interface when anything was computed.
-    pub(crate) fn relabel(&self, only: Option<LabelId>) -> Result<()> {
-        if self.score_labels(only)? {
-            self.emit(Event::LabelsChanged);
+    /// Recomputes the tags pictures have, for one tag or all, and tells the
+    /// interface when anything was computed.
+    pub(crate) fn recognize(&self, only: Option<TagId>) -> Result<()> {
+        if self.score_tags(only)? {
+            self.emit(Event::TagsChanged);
+            self.emit(Event::ContentChanged);
         }
         Ok(())
     }
@@ -325,18 +331,22 @@ impl Library {
         Ok(found)
     }
 
-    /// Finds which pictures have which labels and stores it. Returns whether
+    /// Finds which pictures have which tags and stores it. Returns whether
     /// anything was computed: nothing is without a model or picture vectors.
-    pub(crate) fn score_labels(&self, only: Option<LabelId>) -> Result<bool> {
+    pub(crate) fn score_tags(&self, only: Option<TagId>) -> Result<bool> {
         let Some((model, folder)) = self.installed_model() else {
             return Ok(false);
         };
-        // Every label is scored, even when only one is stored, because
-        // labels are compared with one another on each picture.
-        let labels = self.read(|db| db.labels())?;
-        let phrases: Vec<&str> = labels
+        // Every tag is scored, even when only one is stored, because
+        // tags are compared with one another on each picture.
+        let tags: Vec<Tag> = self
+            .read(|db| db.tags())?
+            .into_iter()
+            .filter(Tag::is_recognized)
+            .collect();
+        let phrases: Vec<&str> = tags
             .iter()
-            .flat_map(|label| label.phrases.iter().map(String::as_str))
+            .flat_map(|tag| tag.phrases.iter().map(String::as_str))
             .collect();
         let phrase_vectors = self.phrase_vectors(&model, &folder, &phrases)?;
         let (scale, pictures) = {
@@ -349,8 +359,8 @@ impl Library {
                 None => return Ok(false),
             }
         };
-        let subjects: Vec<(LabelSubject, &[f32])> = self
-            .read(|db| db.label_subjects())?
+        let subjects: Vec<(Subject, &[f32])> = self
+            .read(|db| db.recognition_subjects())?
             .into_iter()
             .filter_map(|subject| {
                 let vector = pictures.get(&subject.uuid)?.as_slice();
@@ -361,12 +371,12 @@ impl Library {
             .iter()
             .map(|(subject, vector)| (subject.id, *vector))
             .collect();
-        let examples = self.read(|db| db.label_examples())?;
+        let examples = self.read(|db| db.tag_examples())?;
 
-        // One rule per label that has phrase vectors.
+        // One rule per tag that has phrase vectors.
         let mut scored = Vec::new();
-        for label in &labels {
-            let found: Vec<&[f32]> = label
+        for tag in &tags {
+            let found: Vec<&[f32]> = tag
                 .phrases
                 .iter()
                 .filter_map(|phrase| phrase_vectors.get(phrase).map(Vec::as_slice))
@@ -377,7 +387,7 @@ impl Library {
             let direction = mean_direction(&found);
             let corrections: HashMap<AssetId, bool> = examples
                 .iter()
-                .filter(|example| example.label == label.id)
+                .filter(|example| example.tag == tag.id)
                 .map(|example| (example.asset, example.shows))
                 .collect();
             let fitting: Vec<(&[f32], bool)> = corrections
@@ -386,30 +396,29 @@ impl Library {
                 .collect();
             let classifier =
                 Classifier::from_phrases(&direction, scale.scale, scale.bias).fitted(&fitting);
-            scored.push(ScoredLabel {
-                id: label.id,
+            scored.push(ScoredTag {
+                id: tag.id,
                 direction,
                 taught: corrections.values().any(|shows| *shows),
                 classifier,
                 corrections,
             });
         }
-        let directions: Vec<Vec<f32>> =
-            scored.iter().map(|label| label.direction.clone()).collect();
-        let similar = similar_labels(&directions);
-        let taught: Vec<bool> = scored.iter().map(|label| label.taught).collect();
+        let directions: Vec<Vec<f32>> = scored.iter().map(|tag| tag.direction.clone()).collect();
+        let similar = similar_tags(&directions);
+        let taught: Vec<bool> = scored.iter().map(|tag| tag.taught).collect();
 
-        // probabilities[label][picture], zero where the label yields.
+        // probabilities[tag][picture], zero where the tag yields.
         let mut probabilities = vec![vec![0.0f32; subjects.len()]; scored.len()];
         for (picture, (_, vector)) in subjects.iter().enumerate() {
             let logits: Vec<f32> = scored
                 .iter()
-                .map(|label| label.classifier.logit(vector))
+                .map(|tag| tag.classifier.logit(vector))
                 .collect();
             let yields = yielding(&logits, &similar, &taught);
-            for (label, (logit, yields)) in logits.iter().zip(yields).enumerate() {
+            for (tag, (logit, yields)) in logits.iter().zip(yields).enumerate() {
                 if !yields {
-                    probabilities[label][picture] = sigmoid(*logit);
+                    probabilities[tag][picture] = sigmoid(*logit);
                 }
             }
         }
@@ -422,8 +431,8 @@ impl Library {
             }
         }
         let mut rows = Vec::new();
-        for (label, mut found) in scored.iter().zip(probabilities) {
-            if only.is_some_and(|id| id != label.id) {
+        for (tag, mut found) in scored.iter().zip(probabilities) {
+            if only.is_some_and(|id| id != tag.id) {
                 continue;
             }
             for members in moments.values() {
@@ -434,12 +443,12 @@ impl Library {
             }
             // Corrected pictures are decided by their corrections, in the catalog.
             for ((subject, _), probability) in subjects.iter().zip(found) {
-                if probability >= 0.5 && !label.corrections.contains_key(&subject.id) {
-                    rows.push((subject.id, label.id, probability));
+                if probability >= 0.5 && !tag.corrections.contains_key(&subject.id) {
+                    rows.push((subject.id, tag.id, probability));
                 }
             }
         }
-        self.write(|writer| writer.replace_asset_labels(only, &rows))?;
+        self.write(|writer| writer.replace_recognized(only, &rows))?;
         Ok(true)
     }
 
@@ -449,7 +458,7 @@ impl Library {
         let Some((model, folder)) = self.installed_model() else {
             return Ok(0);
         };
-        let subjects = self.read(|db| db.label_subjects())?;
+        let subjects = self.read(|db| db.recognition_subjects())?;
         let seen = {
             let mut store = self.vectors()?;
             let Some(store) = store.as_mut() else {
@@ -459,7 +468,7 @@ impl Library {
             store.retain_pictures(&model, &keep)?;
             store.picture_ids(&model)?
         };
-        let waiting: Vec<&LabelSubject> = subjects
+        let waiting: Vec<&Subject> = subjects
             .iter()
             .filter(|subject| subject.thumbnail_ready && !seen.contains(&subject.uuid))
             .collect();
@@ -514,7 +523,7 @@ impl Library {
         let Some((model, _)) = self.installed_model() else {
             return false;
         };
-        let Ok(subjects) = self.read(|db| db.label_subjects()) else {
+        let Ok(subjects) = self.read(|db| db.recognition_subjects()) else {
             return false;
         };
         let Ok(store) = self.vectors() else {
@@ -537,7 +546,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn labels_from_a_name_describe_a_photo_of_it() {
+    fn tags_from_a_name_describe_a_photo_of_it() {
         assert_eq!(
             default_phrases(" red  car "),
             vec!["a photo of red car", "a photo of a red car"]
