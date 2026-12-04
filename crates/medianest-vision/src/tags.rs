@@ -1,37 +1,37 @@
-//! Deciding which labels a picture has, from picture and phrase vectors.
+//! Deciding which tags a picture has, from picture and phrase vectors.
 //!
-//! A label starts as its phrases: a linear rule on picture vectors with the
+//! A tag starts as its phrases: a linear rule on picture vectors with the
 //! model's own scale and bias, shifted so that it fires at
-//! [`THRESHOLD_LOGIT`]. Pictures the user marked as showing the label, or
+//! [`THRESHOLD_LOGIT`]. Pictures the user marked as showing the tag, or
 //! not, refine the rule with a small logistic regression held close to the
-//! phrases, so a few examples adjust a label without overturning it.
+//! phrases, so a few examples adjust a tag without overturning it.
 //!
-//! The model scores every label on its own, so a picture that clearly shows
+//! The model scores every tag on its own, so a picture that clearly shows
 //! one thing also scores fairly well for things described alike: a tabby cat
-//! for "dog" or "zebra", a motorcycle for "bicycle". Such a label yields to a
-//! similar label that fits the picture far better ([`yielding`]).
+//! for "dog" or "zebra", a motorcycle for "bicycle". Such a tag yields to a
+//! similar tag that fits the picture far better ([`yielding`]).
 
-/// A label applies when the model's logit for a picture and the label's
+/// A tag applies when the model's logit for a picture and the tag's
 /// phrases reaches this. SigLIP scores whole captions, so even pictures that
 /// clearly show a single named thing have low caption probabilities; this
 /// separates them from pictures that do not.
 pub const THRESHOLD_LOGIT: f32 = -7.5;
 
 /// How much the other pictures of a moment count towards each picture's
-/// probability of a label.
+/// probability of a tag.
 pub const NEIGHBOUR_WEIGHT: f32 = 0.3;
 
-/// Labels whose phrase directions are at least this close are similar: they
+/// Tags whose phrase directions are at least this close are similar: they
 /// describe things that look alike, as cat and dog or motorcycle and
 /// bicycle do, unlike cat and night.
-pub const SIMILAR_LABELS: f32 = 0.85;
+pub const SIMILAR_TAGS: f32 = 0.85;
 
-/// A label yields to a similar label whose logit for the picture is higher
-/// by at least this much. Labels that are both really in a picture, such as
+/// A tag yields to a similar tag whose logit for the picture is higher
+/// by at least this much. Tags that are both really in a picture, such as
 /// a beach and the sea, stay closer than this.
 pub const YIELD_MARGIN: f32 = 4.0;
 
-/// Pull of the phrases on a label fitted to examples. Larger keeps the label
+/// Pull of the phrases on a tag fitted to examples. Larger keeps the tag
 /// closer to what its phrases say.
 const PRIOR_STRENGTH: f32 = 0.05;
 const FIT_STEPS: usize = 300;
@@ -46,7 +46,7 @@ fn dot(a: &[f32], b: &[f32]) -> f32 {
     a.iter().zip(b).map(|(x, y)| x * y).sum()
 }
 
-/// The unit-length mean of vectors, for a label with several phrases.
+/// The unit-length mean of vectors, for a tag with several phrases.
 #[must_use]
 pub fn mean_direction(vectors: &[&[f32]]) -> Vec<f32> {
     let Some(first) = vectors.first() else {
@@ -65,7 +65,7 @@ pub fn mean_direction(vectors: &[&[f32]]) -> Vec<f32> {
     sum
 }
 
-/// A linear rule: a picture vector has the label when `weights · v + bias`
+/// A linear rule: a picture vector has the tag when `weights · v + bias`
 /// is positive.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Classifier {
@@ -74,7 +74,7 @@ pub struct Classifier {
 }
 
 impl Classifier {
-    /// The rule a label's phrase vector gives with the model's logit scale
+    /// The rule a tag's phrase vector gives with the model's logit scale
     /// and bias.
     #[must_use]
     pub fn from_phrases(phrases: &[f32], scale: f32, bias: f32) -> Self {
@@ -94,7 +94,7 @@ impl Classifier {
         sigmoid(self.logit(picture))
     }
 
-    /// The rule refined by examples: pictures that show the label (`true`)
+    /// The rule refined by examples: pictures that show the tag (`true`)
     /// and pictures that do not (`false`).
     #[must_use]
     pub fn fitted(&self, examples: &[(&[f32], bool)]) -> Self {
@@ -128,10 +128,10 @@ impl Classifier {
     }
 }
 
-/// Which labels are similar to which, from their phrase directions:
-/// `similar[a][b]` for distinct labels `a` and `b`.
+/// Which tags are similar to which, from their phrase directions:
+/// `similar[a][b]` for distinct tags `a` and `b`.
 #[must_use]
-pub fn similar_labels(directions: &[Vec<f32>]) -> Vec<Vec<bool>> {
+pub fn similar_tags(directions: &[Vec<f32>]) -> Vec<Vec<bool>> {
     directions
         .iter()
         .enumerate()
@@ -139,22 +139,22 @@ pub fn similar_labels(directions: &[Vec<f32>]) -> Vec<Vec<bool>> {
             directions
                 .iter()
                 .enumerate()
-                .map(|(b, second)| a != b && dot(first, second) >= SIMILAR_LABELS)
+                .map(|(b, second)| a != b && dot(first, second) >= SIMILAR_TAGS)
                 .collect()
         })
         .collect()
 }
 
-/// Which labels of one picture yield to a similar label, given the logits of
-/// every label for the picture. A label in `kept` never yields.
+/// Which tags of one picture yield to a similar tag, given the logits of
+/// every tag for the picture. A tag in `kept` never yields.
 #[must_use]
 pub fn yielding(logits: &[f32], similar: &[Vec<bool>], kept: &[bool]) -> Vec<bool> {
     logits
         .iter()
         .enumerate()
-        .map(|(label, own)| {
-            !kept.get(label).copied().unwrap_or(false)
-                && similar.get(label).is_some_and(|others| {
+        .map(|(tag, own)| {
+            !kept.get(tag).copied().unwrap_or(false)
+                && similar.get(tag).is_some_and(|others| {
                     others
                         .iter()
                         .zip(logits)
@@ -164,8 +164,8 @@ pub fn yielding(logits: &[f32], similar: &[Vec<bool>], kept: &[bool]) -> Vec<boo
         .collect()
 }
 
-/// Blends each picture's probability of a label with the mean of the other
-/// pictures of the same moment, so a label seen across a moment survives one
+/// Blends each picture's probability of a tag with the mean of the other
+/// pictures of the same moment, so a tag seen across a moment survives one
 /// unclear picture and a lone false match fades.
 #[must_use]
 pub fn smooth(probabilities: &[f32]) -> Vec<f32> {
@@ -198,24 +198,24 @@ mod tests {
     }
 
     #[test]
-    fn labels_fire_at_the_threshold() {
+    fn tags_fire_at_the_threshold() {
         let phrase = unit(&[1.0, 0.0, 0.0]);
-        let label = Classifier::from_phrases(&phrase, 100.0, -12.0);
+        let tag = Classifier::from_phrases(&phrase, 100.0, -12.0);
         // Model logit of a picture = 100 · cos − 12; the threshold is −7.5.
-        let at = |cos: f32| label.probability(&[cos, (1.0 - cos * cos).sqrt(), 0.0]);
+        let at = |cos: f32| tag.probability(&[cos, (1.0 - cos * cos).sqrt(), 0.0]);
         assert!((at(0.045) - 0.5).abs() < 1e-3);
         assert!(at(0.10) > 0.99);
         assert!(at(-0.05) < 0.01);
     }
 
     #[test]
-    fn examples_move_a_label_without_overturning_it() {
-        let label = Classifier::from_phrases(&unit(&[1.0, 0.0, 0.0]), 100.0, -12.0);
+    fn examples_move_a_tag_without_overturning_it() {
+        let tag = Classifier::from_phrases(&unit(&[1.0, 0.0, 0.0]), 100.0, -12.0);
         let missed = unit(&[0.03, 1.0, 0.0]);
         let wrong = unit(&[0.08, 0.0, 1.0]);
-        assert!(label.probability(&missed) < 0.5);
-        assert!(label.probability(&wrong) > 0.5);
-        let fitted = label.fitted(&[(&missed, true), (&wrong, false)]);
+        assert!(tag.probability(&missed) < 0.5);
+        assert!(tag.probability(&wrong) > 0.5);
+        let fitted = tag.fitted(&[(&missed, true), (&wrong, false)]);
         assert!(
             fitted.probability(&missed) > 0.5,
             "the missed picture now shows it"
@@ -224,15 +224,15 @@ mod tests {
         // A clear match from the phrases stays a match.
         let clear = unit(&[0.15, 0.0, 0.0]);
         assert!(fitted.probability(&clear) > 0.9);
-        assert_eq!(label.fitted(&[]), label);
+        assert_eq!(tag.fitted(&[]), tag);
     }
 
     #[test]
-    fn labels_yield_to_similar_labels_that_fit_far_better() {
+    fn tags_yield_to_similar_tags_that_fit_far_better() {
         let cat = unit(&[1.0, 0.0, 0.0]);
         let dog = unit(&[1.0, 0.4, 0.0]);
         let night = unit(&[0.3, 0.0, 1.0]);
-        let similar = similar_labels(&[cat, dog, night]);
+        let similar = similar_tags(&[cat, dog, night]);
         assert!(similar[0][1] && similar[1][0], "cat and dog look alike");
         assert!(!similar[0][2] && !similar[2][0], "cat and night do not");
         assert!(!similar[0][0]);
@@ -249,7 +249,7 @@ mod tests {
             yielding(&[5.0, 3.0, -2.0], &similar, &none),
             vec![false, false, false]
         );
-        // A label the user confirmed somewhere never yields.
+        // A tag the user confirmed somewhere never yields.
         let taught = [false, true, false];
         assert_eq!(
             yielding(&[6.0, 1.0, 1.0], &similar, &taught),

@@ -1,6 +1,6 @@
-# Labels MediaNest suggests when recognizing photos is first set up.
-# One label per line: its name, a colon, then one or more phrases describing
-# it, separated by semicolons. Every label can be renamed, rephrased or
+# Tags MediaNest suggests when recognizing photos is first set up.
+# One tag per line: its name, a colon, then one or more phrases describing
+# it, separated by semicolons. Every tag can be renamed, rephrased or
 # removed in the application; this list is only a starting point.
 
 people: a photo of a person standing outdoors; a photo of people together

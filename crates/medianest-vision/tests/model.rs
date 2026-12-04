@@ -10,7 +10,7 @@
 use std::path::PathBuf;
 
 use image::RgbImage;
-use medianest_vision::{Model, suggested_labels};
+use medianest_vision::{Model, suggested_tags};
 use serde_json::Value;
 
 fn golden() -> Value {
@@ -86,8 +86,8 @@ fn phrases_are_read_like_the_reference_tokenizer() {
     .expect("tokenizer");
     let golden = golden();
     let tokens = golden["tokens"].as_object().expect("tokens");
-    for label in suggested_labels() {
-        for phrase in &label.phrases {
+    for tag in suggested_tags() {
+        for phrase in &tag.phrases {
             assert!(tokens.contains_key(phrase), "{phrase} has reference tokens");
         }
     }

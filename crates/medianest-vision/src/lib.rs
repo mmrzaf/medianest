@@ -3,11 +3,11 @@
 //! A [`Model`] turns pictures and short English phrases into vectors in one
 //! space, so a picture can be compared with any phrase. It runs SigLIP on the
 //! CPU from a model folder in the Hugging Face layout (`config.json`,
-//! `model.safetensors`, `spiece.model`). [`labels`] decides from those vectors
-//! which labels a picture has. Nothing here reaches the network.
+//! `model.safetensors`, `spiece.model`). [`tags`] decides from those vectors
+//! which tags a picture has. Nothing here reaches the network.
 
-pub mod labels;
 mod model;
+pub mod tags;
 pub mod tokenizer;
 
 use std::path::Path;
@@ -17,15 +17,19 @@ use candle_nn::VarBuilder;
 use image::RgbImage;
 use image::imageops::FilterType;
 
-pub use labels::Classifier;
+pub use tags::Classifier;
 pub use tokenizer::Tokenizer;
+
+/// The model MediaNest uses, as named on Hugging Face. Its folder takes the
+/// part after the slash for a name.
+pub const MODEL_REPOSITORY: &str = "google/siglip-base-patch16-224";
 
 /// The files a model folder holds.
 pub const MODEL_FILES: [&str; 3] = ["config.json", "model.safetensors", "spiece.model"];
 
-/// Phrases the model can read, offered as a starting vocabulary: one label
+/// Phrases the model can read, offered as a starting vocabulary: one tag
 /// per line, its name, a colon, and phrases separated by semicolons.
-pub const SUGGESTED_LABELS: &str = include_str!("../data/labels.txt");
+pub const SUGGESTED_TAGS: &str = include_str!("../data/tags.txt");
 
 #[derive(Debug, thiserror::Error)]
 pub enum VisionError {
@@ -41,23 +45,23 @@ pub enum VisionError {
 
 pub type Result<T, E = VisionError> = std::result::Result<T, E>;
 
-/// A label of the suggested vocabulary.
+/// A tag of the suggested vocabulary.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SuggestedLabel {
+pub struct SuggestedTag {
     pub name: String,
     pub phrases: Vec<String>,
 }
 
-/// The labels of [`SUGGESTED_LABELS`].
+/// The tags of [`SUGGESTED_TAGS`].
 #[must_use]
-pub fn suggested_labels() -> Vec<SuggestedLabel> {
-    SUGGESTED_LABELS
+pub fn suggested_tags() -> Vec<SuggestedTag> {
+    SUGGESTED_TAGS
         .lines()
         .map(str::trim)
         .filter(|line| !line.is_empty() && !line.starts_with('#'))
         .filter_map(|line| {
             let (name, phrases) = line.split_once(':')?;
-            Some(SuggestedLabel {
+            Some(SuggestedTag {
                 name: name.trim().to_owned(),
                 phrases: phrases
                     .split(';')
@@ -215,16 +219,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn suggested_labels_are_well_formed() {
-        let labels = suggested_labels();
-        assert!(labels.len() >= 30, "{}", labels.len());
-        let mut names: Vec<&str> = labels.iter().map(|label| label.name.as_str()).collect();
+    fn suggested_tags_are_well_formed() {
+        let tags = suggested_tags();
+        assert!(tags.len() >= 30, "{}", tags.len());
+        let mut names: Vec<&str> = tags.iter().map(|tag| tag.name.as_str()).collect();
         names.sort_unstable();
         names.dedup();
-        assert_eq!(names.len(), labels.len(), "names are unique");
-        for label in &labels {
-            assert!(!label.phrases.is_empty(), "{} has phrases", label.name);
-            assert_eq!(label.name, label.name.to_lowercase());
+        assert_eq!(names.len(), tags.len(), "names are unique");
+        for tag in &tags {
+            assert!(!tag.phrases.is_empty(), "{} has phrases", tag.name);
+            assert_eq!(tag.name, tag.name.to_lowercase());
         }
     }
 
