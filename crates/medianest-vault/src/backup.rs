@@ -1,6 +1,6 @@
 //! Catalog backups.
 //!
-//! Backups hold the catalog only: tags, albums, dates and everything else
+//! Backups hold the catalog only: tags, dates and everything else
 //! people add. They do not replace backing up the photos themselves.
 
 use std::fs;

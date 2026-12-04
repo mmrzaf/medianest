@@ -69,10 +69,9 @@ impl Vault<'_> {
     ///
     /// Unchanged files cost a `stat` and nothing else. New files are probed in
     /// parallel and catalogued in batches. A file that disappeared from one
-    /// path and appeared at another with the same content keeps its tags and
-    /// albums. If the folder is unreachable, or suddenly empty while the
-    /// catalog knows files in it (an unmounted drive), nothing is marked
-    /// missing.
+    /// path and appeared at another with the same content keeps its tags. If
+    /// the folder is unreachable, or suddenly empty while the catalog knows
+    /// files in it (an unmounted drive), nothing is marked missing.
     pub fn scan_source(
         &self,
         source_id: SourceId,
