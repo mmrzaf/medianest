@@ -24,16 +24,21 @@ jobs:
         run: |
           apt-get update
           apt-get install --yes --no-install-recommends build-essential ca-certificates curl git \
-            pkg-config cmake patchelf libde265-dev libdav1d-dev \
+            pkg-config cmake patchelf nasm meson ninja-build libde265-dev libdav1d-dev \
             libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev gstreamer1.0-plugins-base \
-            gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav \
-            gstreamer1.0-pulseaudio
+            gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-pulseaudio
 
       - uses: actions/checkout@v4
 
       - uses: dtolnay/rust-toolchain@stable
 
       - uses: Swatinem/rust-cache@v2
+
+      - name: Reuse the FFmpeg and libav plugin built for this script
+        uses: actions/cache@v4
+        with:
+          path: build/libav/prefix
+          key: libav-debian12-${{ hashFiles('scripts/build-libav.sh') }}
 
       - name: Package
         run: scripts/package-linux.sh

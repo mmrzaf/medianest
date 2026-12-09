@@ -11,7 +11,8 @@ never modified, nothing is ever overwritten, and every deletion can be
 undone.
 
 It is written in Rust, draws its own interface, and needs nothing else
-installed: no codec packs, no ffmpeg, no account.
+installed: it carries the decoders for the photos and videos that phones
+and cameras make, and it needs no account.
 
 ## Features
 

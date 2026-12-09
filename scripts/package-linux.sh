@@ -7,8 +7,9 @@
 # graphics drivers, the display server and the sound server.
 #
 # Needs: cargo, cmake, patchelf, the GStreamer development files and plugins
-# (base, good, bad, libav), and libde265 for libheif. Build it on the oldest
-# system the archive should run on: its C library sets the floor.
+# (base, good, bad), libde265 and dav1d for libheif, and what
+# scripts/build-libav.sh needs. Build it on the oldest system the archive
+# should run on: its C library sets the floor.
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -20,6 +21,8 @@ plugins=$lib/gstreamer-1.0
 
 echo "==> building MediaNest $version"
 cargo build --release --locked -p medianest-app --features embedded-libheif
+libav_plugin=$(scripts/build-libav.sh)
+libav_libs=$(dirname "$(dirname "$libav_plugin")")
 
 rm -rf "$stage" "dist/$name.tar.gz"
 mkdir -p "$plugins"
@@ -29,10 +32,9 @@ install -m 755 "${CARGO_TARGET_DIR:-target}/release/medianest" "$lib/medianest"
 # Plugins by the name of their file. Required ones fail the build when
 # missing; the others are taken where the system has them.
 required="coreelements typefindfunctions playback app audioconvert audioresample
-volume autodetect pulseaudio isomp4 matroska videofilter audioparsers
-videoparsersbad libav"
-optional="videoconvertscale videoconvert videoscale va vpx dav1d opus vorbis
-id3demux"
+volume autodetect pulseaudio isomp4 matroska avi mpegtsdemux videofilter
+audioparsers videoparsersbad aom vpx"
+optional="videoconvertscale videoconvert videoscale va dav1d opus vorbis id3demux"
 source_plugins=$(pkg-config --variable=pluginsdir gstreamer-1.0)
 for plugin in $required; do
     install -m 644 "$source_plugins/libgst$plugin.so" "$plugins/"
@@ -42,6 +44,8 @@ for plugin in $optional; do
         install -m 644 "$source_plugins/libgst$plugin.so" "$plugins/"
     fi
 done
+# Decoding, from the FFmpeg built for MediaNest instead of the system's.
+install -m 644 "$libav_plugin" "$plugins/"
 
 # Libraries every desktop has, or that must come from the machine itself.
 host_only='^(ld-linux|libc|libm|libdl|libpthread|librt|libresolv|libutil|libgcc_s|libstdc\+\+|libGL|libGLX|libGLdispatch|libEGL|libOpenGL|libgbm|libdrm|libvulkan|libX[A-Za-z0-9]*|libxcb|libxkbcommon|libwayland|libasound|libjack|libpipewire|libdbus-1|libsystemd|libudev|libva|libva-drm|libva-x11|libva-wayland|libfontconfig|libfreetype|libexpat|libz)[.-]'
@@ -61,10 +65,12 @@ bundle_needs() {
 }
 
 echo "==> collecting libraries"
+export LD_LIBRARY_PATH="$libav_libs"
 bundle_needs "$lib/medianest"
 for plugin in "$plugins"/*.so; do
     bundle_needs "$plugin"
 done
+unset LD_LIBRARY_PATH
 
 # Each file finds the bundled libraries next to it, without LD_LIBRARY_PATH,
 # so programs MediaNest opens never load them.
@@ -76,10 +82,13 @@ for plugin in "$plugins"/*.so; do
     patchelf --set-rpath '$ORIGIN/..' "$plugin"
 done
 
-# libheif finds whichever encoders the build machine has; MediaNest only
-# decodes, and the GPL ones must not come along.
-if ldd "$lib/medianest" | grep -Eq 'libx26[45]'; then
-    echo "error: libheif was built with a GPL encoder; remove its development files" >&2
+# MediaNest only decodes; no GPL encoder may come along, whether libheif or
+# anything else found one on the build machine.
+gpl=$(for file in "$lib"/libx264.* "$lib"/libx265.* "$lib"/libxvidcore.* "$lib"/libpostproc.*; do
+    if [ -e "$file" ]; then basename "$file"; fi
+done)
+if [ -n "$gpl" ]; then
+    echo "error: a GPL library was bundled: $gpl" >&2
     exit 1
 fi
 

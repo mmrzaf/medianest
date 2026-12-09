@@ -27,10 +27,10 @@ New-Item -ItemType Directory -Force $plugins | Out-Null
 Copy-Item target\release\medianest.exe $stage
 
 $required = @('coreelements', 'typefindfunctions', 'playback', 'app', 'audioconvert',
-    'audioresample', 'volume', 'autodetect', 'wasapi', 'isomp4', 'matroska',
-    'videofilter', 'audioparsers', 'videoparsersbad', 'libav', 'videoconvertscale')
-$optional = @('wasapi2', 'directsound', 'd3d11', 'd3d12', 'dav1d', 'vpx', 'opus',
-    'vorbis', 'id3demux')
+    'audioresample', 'volume', 'autodetect', 'wasapi', 'isomp4', 'matroska', 'avi',
+    'mpegtsdemux', 'videofilter', 'audioparsers', 'videoparsersbad', 'libav',
+    'videoconvertscale', 'dav1d', 'vpx')
+$optional = @('wasapi2', 'directsound', 'd3d11', 'd3d12', 'opus', 'vorbis', 'id3demux')
 foreach ($plugin in $required) {
     Copy-Item (Join-Path $gstreamer "lib\gstreamer-1.0\gst$plugin.dll") $plugins
 }

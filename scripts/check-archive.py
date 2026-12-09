@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Checks an unpacked release archive on a system without GStreamer or
-libheif: its media helper must decode a HEIC photo and a frame of a video
-with what the archive carries.
+libheif: its media helper must decode a HEIC photo, and a frame of a video
+in each container and codec family that phones and cameras record, with
+what the archive carries.
 
 Usage: check-archive.py PROGRAM FIXTURES
   PROGRAM   what starts MediaNest: the launcher on Linux, medianest.exe on Windows
@@ -14,6 +15,14 @@ import subprocess
 import sys
 
 HELPER_FLAG = "--medianest-media-worker"
+VIDEOS = [
+    "clip.mp4",  # H.264 in MP4
+    "phone-hevc.mov",  # HEVC and AAC, as phones record
+    "av1.mp4",  # AV1 and Opus
+    "clip.webm",  # VP9 in WebM
+    "camcorder.mts",  # H.264 and AC-3 in MPEG-TS
+    "camera.avi",  # Motion JPEG in AVI, as older cameras record
+]
 
 
 def path_bytes(path):
@@ -48,20 +57,21 @@ def main():
             }
         },
     )
-    frames = ask(
-        helper,
-        {
-            "VideoFrames": {
-                "path": path_bytes(os.path.join(fixtures, "clip.mp4")),
-                "times_ms": [500],
-                "max_edge": 64,
-            }
-        },
-    )
+    for clip in VIDEOS:
+        ask(
+            helper,
+            {
+                "VideoFrames": {
+                    "path": path_bytes(os.path.join(fixtures, clip)),
+                    "times_ms": [500],
+                    "max_edge": 64,
+                }
+            },
+        )
     helper.stdin.close()
     if helper.wait(timeout=30) != 0:
         sys.exit(f"the helper exited with {helper.returncode}")
-    print(f"HEIC decoded at {photo[0]}, video frame at {frames[0]}")
+    print(f"HEIC decoded at {photo[0]}; a frame from each of {', '.join(VIDEOS)}")
 
 
 if __name__ == "__main__":
