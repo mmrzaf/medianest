@@ -1146,9 +1146,9 @@ impl Viewer {
             .spacing(space::M)
             .align_y(Alignment::Center),
         )
-        .padding(Padding::from([space::M, space::L]))
+        .padding(Padding::new(space::L).bottom(space::XXL))
         .width(Length::Fill)
-        .style(theme::over_photo_band)
+        .style(theme::over_photo_top)
         .into()
     }
 }

@@ -570,7 +570,21 @@ pub fn stage(_theme: &Theme) -> container::Style {
     }
 }
 
-/// A darkened band over a photo, for text on it.
+/// The top edge of a photo darkened toward the window's edge, for the
+/// title and buttons over it.
+pub fn over_photo_top(_theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(Background::Gradient(iced::Gradient::Linear(
+            iced::gradient::Linear::new(iced::Radians(std::f32::consts::PI))
+                .add_stop(0.0, SCRIM)
+                .add_stop(1.0, Color::TRANSPARENT),
+        ))),
+        text_color: Some(ON_PHOTO),
+        ..container::Style::default()
+    }
+}
+
+/// A darkened pill over a photo, for controls on it.
 pub fn over_photo_band(_theme: &Theme) -> container::Style {
     container::Style {
         background: Some(Background::Color(SCRIM)),
