@@ -207,12 +207,7 @@ fn generate(shared: &Shared, work: &ThumbnailWork) {
         duration_ms: duration,
     };
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        shared.cache.generate(
-            work.uuid,
-            &source,
-            &shared.toolkit.decoder,
-            &shared.toolkit.video,
-        )
+        shared.cache.generate(work.uuid, &source, &shared.toolkit)
     }));
     match result {
         Ok(Ok(facts)) => {

@@ -104,13 +104,13 @@ impl Library {
                         || asset.name.clone(),
                         |name| name.to_string_lossy().into_owned(),
                     );
-                    if options.include_motion {
-                        if let Ok(Some(video)) = library.motion_video(*id) {
-                            let stem = name
-                                .rsplit_once('.')
-                                .map_or(name.as_str(), |(stem, _)| stem);
-                            work.push((video, format!("{stem}.mp4"), asset.taken.local_ms));
-                        }
+                    if options.include_motion
+                        && let Ok(Some(video)) = library.motion_video(*id)
+                    {
+                        let stem = name
+                            .rsplit_once('.')
+                            .map_or(name.as_str(), |(stem, _)| stem);
+                        work.push((video, format!("{stem}.mp4"), asset.taken.local_ms));
                     }
                     work.push((path, name, asset.taken.local_ms));
                 }
@@ -205,15 +205,13 @@ impl Library {
                         continue;
                     };
                     for source in &sources {
-                        if source.path.display() == exported.source
+                        if (source.path.display() == exported.source
                             || PathBytes::from_vec(exported.source.as_bytes().to_vec())
-                                == source.path
-                        {
-                            if let Some(file) =
+                                == source.path)
+                            && let Some(file) =
                                 self.read(|db| db.file_by_path(source.id, &relpath))?
-                            {
-                                return Ok(Some(file.asset_id));
-                            }
+                        {
+                            return Ok(Some(file.asset_id));
                         }
                     }
                 }

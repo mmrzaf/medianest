@@ -1,8 +1,7 @@
 //! Recognition: finding tags in pictures with a model on this computer.
 //!
-//! The model is installed once per computer, under
-//! `$XDG_DATA_HOME/medianest/models/<name>/`, from a folder that holds its
-//! files. Pictures are looked at from their thumbnails; their vectors are
+//! The model is installed once per computer, under [`models_home`], from a
+//! folder that holds its files. Pictures are looked at from their thumbnails; their vectors are
 //! kept next to the thumbnail cache. The tags that are looked for, their
 //! phrases and the user's corrections live in the catalog, and so do the
 //! tags each picture was found to have, recomputed whenever tags,
@@ -27,16 +26,10 @@ const BATCH: usize = 8;
 /// Set once the suggested tags were offered, so removing them is final.
 const SUGGESTED_KEY: &str = "tags_suggested";
 
-/// Where recognition models are installed, following the XDG specification.
+/// Where recognition models are installed.
 #[must_use]
 pub fn models_home() -> PathBuf {
-    std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute())
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share")))
-        .unwrap_or_else(std::env::temp_dir)
-        .join("medianest")
-        .join("models")
+    medianest_media::folders::data().join("models")
 }
 
 /// A tag ready to be found in pictures.

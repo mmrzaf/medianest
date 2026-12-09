@@ -568,8 +568,11 @@ fn dispatch(library: &Library, command: &Command, json: bool) -> Outcome {
                 size_text(health.cache.thumbnails),
                 size_text(health.cache.previews)
             );
-            if !health.video_tools {
-                println!("Video tools (ffmpeg) are not installed: videos have no thumbnails.");
+            if !health.missing_video_decoders.is_empty() {
+                println!(
+                    "No decoder for {} video: such videos show no picture.",
+                    health.missing_video_decoders.join(", ")
+                );
             }
             Ok(())
         }
@@ -1215,10 +1218,10 @@ fn home(library: &Library, action: Option<&HomeCommand>, json: bool) -> Outcome 
         }) => Some(Some((*latitude, *longitude))),
         Some(HomeCommand::Auto) => Some(None),
     };
-    if let Some(chosen) = chosen {
-        if let Some(job) = library.set_home(chosen).map_err(fail)? {
-            follow(library, job, json)?;
-        }
+    if let Some(chosen) = chosen
+        && let Some(job) = library.set_home(chosen).map_err(fail)?
+    {
+        follow(library, job, json)?;
     }
     let status = library.home().map_err(fail)?;
     if json {

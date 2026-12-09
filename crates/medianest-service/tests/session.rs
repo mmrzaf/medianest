@@ -106,11 +106,11 @@ fn linking_a_folder_indexes_it_and_makes_thumbnails() {
             .iter()
             .all(|item| session.library.thumbnail_path(item.uuid).is_file())
     });
-    let mut saw_ready = false;
-    while let Ok(event) = events.try_recv() {
-        saw_ready |= matches!(event, Event::ThumbnailReady(..));
-    }
-    assert!(saw_ready);
+    // The file is written before its event is sent, so wait for the event too.
+    wait_until("thumbnail events", || {
+        std::iter::from_fn(|| events.try_recv().ok())
+            .any(|event| matches!(event, Event::ThumbnailReady(..)))
+    });
     // Hashing the new linked files happens in the background.
     wait_until("background hashing", || {
         session
@@ -130,9 +130,6 @@ fn linking_a_folder_indexes_it_and_makes_thumbnails() {
 
 #[test]
 fn videos_get_a_hover_filmstrip() {
-    if !MediaToolkit::in_process().video.available() {
-        return;
-    }
     let session = Session::new();
     let videos = session.folder("Videos");
     let clip =

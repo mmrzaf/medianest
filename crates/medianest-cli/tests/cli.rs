@@ -150,9 +150,9 @@ fn moments_trips_and_home_from_the_command_line() {
         cli.json(&["home", "show"])["found"],
         serde_json::Value::Null
     );
-    let chosen = cli.ok(&["home", "set", "35.69", "51.39"]);
+    let chosen = cli.ok(&["home", "set", "38.72", "-9.14"]);
     assert!(chosen.contains("chosen by you"), "{chosen}");
-    assert!(chosen.contains("Tehran"), "{chosen}");
+    assert!(chosen.contains("Lisbon"), "{chosen}");
     let far = cli.ok(&["moments", "--year", "2019"]);
     assert!(far.contains("day out"), "{far}");
     assert!(far.contains("Paris"), "{far}");

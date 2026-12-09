@@ -278,7 +278,7 @@ pub fn median_distance(items: &[MomentItem], home: Option<(f64, f64)>) -> Option
     }
     distances.sort_unstable_by(f64::total_cmp);
     let middle = distances.len() / 2;
-    Some(if distances.len() % 2 == 0 {
+    Some(if distances.len().is_multiple_of(2) {
         (distances[middle - 1] + distances[middle]) / 2.0
     } else {
         distances[middle]
@@ -388,8 +388,8 @@ pub fn plan_window(items: &[MomentItem], window: Range<usize>, home: Option<(f64
 mod tests {
     use super::*;
 
-    const HOME: (f64, f64) = (35.70, 51.40); // Tehran
-    const KARAJ: (f64, f64) = (35.83, 50.97); // about 40 km away
+    const HOME: (f64, f64) = (35.70, 139.70); // Tokyo
+    const OME: (f64, f64) = (35.83, 139.27); // about 40 km away
     const ROME: (f64, f64) = (41.90, 12.50);
     const PARIS: (f64, f64) = (48.86, 2.35);
 
@@ -462,7 +462,7 @@ mod tests {
                     .expect("time")
                     .format("%Y-%m-%d %H:%M")
                     .to_string();
-                self.add(&text, Some(HOME), "Tehran");
+                self.add(&text, Some(HOME), "Tokyo");
             }
         }
 
@@ -568,22 +568,22 @@ mod tests {
     #[test]
     fn jumps_between_geotagged_items_start_a_new_moment() {
         let mut timeline = Timeline::new();
-        timeline.add("2024-05-01 09:00", Some(HOME), "Tehran");
+        timeline.add("2024-05-01 09:00", Some(HOME), "Tokyo");
         // Items without a location in between are ignored for the distance.
         timeline.add("2024-05-01 09:30", None, "");
-        timeline.add("2024-05-01 10:00", Some(KARAJ), "Karaj");
-        timeline.add("2024-05-01 10:10", Some((35.84, 50.98)), "Karaj");
+        timeline.add("2024-05-01 10:00", Some(OME), "Ome");
+        timeline.add("2024-05-01 10:10", Some((35.84, 139.28)), "Ome");
         let plan = plan(&timeline.sorted(), None);
         assert_eq!(sizes(&plan), vec![2, 2]);
-        assert_eq!(plan.moments[1].place.name(), Some("Karaj"));
+        assert_eq!(plan.moments[1].place.name(), Some("Ome"));
     }
 
     #[test]
     fn small_moves_stay_in_one_moment() {
         let mut timeline = Timeline::new();
-        timeline.add("2024-05-01 09:00", Some(HOME), "Tehran");
-        timeline.add("2024-05-01 09:20", Some((35.75, 51.45)), "Tehran");
-        timeline.add("2024-05-01 09:40", Some((35.80, 51.50)), "Tehran");
+        timeline.add("2024-05-01 09:00", Some(HOME), "Tokyo");
+        timeline.add("2024-05-01 09:20", Some((35.75, 139.75)), "Tokyo");
+        timeline.add("2024-05-01 09:40", Some((35.80, 139.80)), "Tokyo");
         assert_eq!(sizes(&plan(&timeline.sorted(), None)), vec![3]);
     }
 
@@ -608,7 +608,7 @@ mod tests {
     fn a_town_split_by_the_grid_still_has_its_days_counted() {
         // The same town, either side of a cell edge, five days each.
         let mut timeline = Timeline::new();
-        let edge = (35.70, 51.40);
+        let edge = (35.70, 139.70);
         let west = (edge.0, edge.1 - HOME_GRID_DEGREES * 0.4);
         let east = (edge.0, edge.1 + HOME_GRID_DEGREES * 0.4);
         for day in 1..=10 {
@@ -744,8 +744,8 @@ mod tests {
     #[test]
     fn day_outs_are_some_way_from_home() {
         let mut timeline = Timeline::new();
-        timeline.add("2024-05-01 09:00", Some(HOME), "Tehran");
-        timeline.add("2024-05-02 09:00", Some(KARAJ), "Karaj");
+        timeline.add("2024-05-01 09:00", Some(HOME), "Tokyo");
+        timeline.add("2024-05-02 09:00", Some(OME), "Ome");
         timeline.add("2024-05-03 09:00", None, "");
         let plan = plan(&timeline.sorted(), Some(HOME));
         assert_eq!(
@@ -780,13 +780,13 @@ mod tests {
         let mut timeline = Timeline::new();
         timeline.add("2024-05-01 09:00", Some(HOME), "");
         timeline.add("2024-05-01 09:10", None, "");
-        timeline.add("2024-05-01 09:20", Some((35.71, 51.40)), "");
-        timeline.add("2024-05-01 09:30", Some((35.72, 51.40)), "");
+        timeline.add("2024-05-01 09:20", Some((35.71, 139.70)), "");
+        timeline.add("2024-05-01 09:30", Some((35.72, 139.70)), "");
         let items = timeline.sorted();
         let median = median_distance(&items, Some(HOME)).expect("median");
-        assert!((median - distance_km(HOME, (35.71, 51.40))).abs() < 1e-9);
+        assert!((median - distance_km(HOME, (35.71, 139.70))).abs() < 1e-9);
         let even = median_distance(&items[..3], Some(HOME)).expect("even");
-        assert!((even - distance_km(HOME, (35.71, 51.40)) / 2.0).abs() < 1e-9);
+        assert!((even - distance_km(HOME, (35.71, 139.70)) / 2.0).abs() < 1e-9);
         assert_eq!(median_distance(&items[1..2], Some(HOME)), None);
         assert_eq!(median_distance(&items, None), None);
     }

@@ -188,10 +188,8 @@ impl Library {
             let due = newest.is_none_or(|created| {
                 now_ms() - created > i64::from(settings.backup_every_hours) * 3_600_000
             });
-            if due {
-                if let Err(error) = self.backup_now() {
-                    tracing::warn!(%error, "scheduled catalog backup failed");
-                }
+            if due && let Err(error) = self.backup_now() {
+                tracing::warn!(%error, "scheduled catalog backup failed");
             }
         }
         if settings.background_hashing {

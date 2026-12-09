@@ -16,6 +16,7 @@ medianest-vision.workspace = true
 async-channel.workspace = true
 chrono.workspace = true
 crossbeam-channel.workspace = true
+dunce.workspace = true
 futures-channel.workspace = true
 image.workspace = true
 jpeg-decoder.workspace = true
@@ -31,6 +32,9 @@ chrono.workspace = true
 image.workspace = true
 rusqlite.workspace = true
 tempfile.workspace = true
+
+[features]
+embedded-libheif = ["medianest-media/embedded-libheif"]
 
 [lints]
 workspace = true

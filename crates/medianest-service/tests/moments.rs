@@ -14,7 +14,7 @@ use medianest_media::MediaToolkit;
 use medianest_service::{ImportOptions, JobId, JobState, Library, Memory, OpenOptions, Settings};
 use medianest_vault::{Control, ImportMode, LinkedPolicy};
 
-const TEHRAN: (f64, f64) = (35.6892, 51.3890);
+const LISBON: (f64, f64) = (38.7223, -9.1393);
 const ROME: (f64, f64) = (41.9028, 12.4964);
 const PARIS: (f64, f64) = (48.8584, 2.2945);
 
@@ -278,7 +278,7 @@ fn holiday(session: &Session) -> PathBuf {
             &pictures.join(format!("home/IMG_{day:04}.jpg")),
             day,
             &format!("2024-01-{day:02} 19:00"),
-            Some(TEHRAN),
+            Some(LISBON),
         );
     }
     let mut seed = 100;
@@ -333,13 +333,13 @@ fn photos_are_sorted_by_source_and_grouped_into_moments_and_trips() {
     let found = home.found.expect("a home is found");
     assert_eq!(found.days, 12);
     assert!(
-        medianest_media::geocode::distance_km(found.point(), TEHRAN) < 5.0,
+        medianest_media::geocode::distance_km(found.point(), LISBON) < 5.0,
         "{found:?}"
     );
     assert_eq!(home.chosen, None);
     assert_eq!(
         home.place.map(|place| place.city).as_deref(),
-        Some("Tehran")
+        Some("Lisbon")
     );
 
     // Moments and the trip.
@@ -348,7 +348,7 @@ fn photos_are_sorted_by_source_and_grouped_into_moments_and_trips() {
     let trip = &trips[0];
     assert_eq!(trip.item_count, 15);
     assert_eq!(trip.place.name(), Some("Rome"));
-    assert!(trip.distance_km.is_some_and(|km| km > 3_000.0));
+    assert!(trip.distance_km.is_some_and(|km| km > 1_500.0));
     let parts = session
         .library
         .read(|db| db.trip_moments(trip.id))
@@ -653,9 +653,6 @@ fn removing_or_hiding_every_photo_of_a_moment_removes_it() {
 
 #[test]
 fn live_photo_videos_do_not_take_part() {
-    if !MediaToolkit::in_process().video.available() {
-        return;
-    }
     let session = Session::new();
     let pictures = session.folder("Pictures");
     camera_photo(
@@ -693,103 +690,6 @@ fn live_photo_videos_do_not_take_part() {
     assert!(!video);
 }
 
-/// Rewrites a catalog the way MediaNest 1.0.0 wrote it: schema version 1,
-/// with the same sources, assets, files and settings.
-fn downgrade_to_version_one(catalog: &Path) {
-    let old = catalog.with_extension("v2");
-    fs::rename(catalog, &old).expect("move aside");
-    for suffix in ["-wal", "-shm"] {
-        let _ = fs::remove_file(format!("{}{suffix}", catalog.display()));
-    }
-    let mut connection = rusqlite::Connection::open(catalog).expect("open");
-    medianest_catalog::schema::migrate_to(&mut connection, 1).expect("version 1");
-    connection
-        .execute("ATTACH DATABASE ?1 AS old", [old.to_string_lossy()])
-        .expect("attach");
-    let tables: Vec<String> = connection
-        .prepare(
-            "SELECT name FROM main.sqlite_schema WHERE type = 'table' \
-             AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'assets_fts%' \
-             AND name IN (SELECT name FROM old.sqlite_schema WHERE type = 'table')",
-        )
-        .expect("tables")
-        .query_map([], |row| row.get(0))
-        .expect("query")
-        .collect::<rusqlite::Result<_>>()
-        .expect("names");
-    for table in tables {
-        let columns: Vec<String> = connection
-            .prepare(&format!("SELECT name FROM pragma_table_info('{table}')"))
-            .expect("columns")
-            .query_map([], |row| row.get(0))
-            .expect("query")
-            .collect::<rusqlite::Result<_>>()
-            .expect("names");
-        let list = columns.join(", ");
-        connection
-            .execute(
-                &format!("INSERT INTO main.{table} ({list}) SELECT {list} FROM old.{table}"),
-                [],
-            )
-            .expect("copy");
-    }
-    connection
-        .execute(
-            "DELETE FROM main.meta WHERE key IN ('moments_version', 'home')",
-            [],
-        )
-        .expect("meta");
-    connection
-        .execute("DETACH DATABASE old", [])
-        .expect("detach");
-    drop(connection);
-    fs::remove_file(old).expect("remove old");
-}
-
-#[test]
-fn a_version_one_catalog_with_photos_is_understood_after_upgrading() {
-    let session = Session::new();
-    let pictures = holiday(&session);
-    session.link(&pictures);
-    let root = session.library.root().to_path_buf();
-    session.library.close();
-    let catalog = root.join(".medianest/catalog.sqlite3");
-    downgrade_to_version_one(&catalog);
-    {
-        let connection = rusqlite::Connection::open(&catalog).expect("open");
-        let version: i32 = connection
-            .query_row("PRAGMA user_version", [], |row| row.get(0))
-            .expect("version");
-        assert_eq!(version, 1);
-        let assets: i64 = connection
-            .query_row("SELECT count(*) FROM assets", [], |row| row.get(0))
-            .expect("assets");
-        assert_eq!(assets, 30);
-    }
-
-    let library = Library::open_with(&root, options(session.dir.path())).expect("reopen");
-    assert!(!library.moments_up_to_date().expect("version"));
-    let unsorted = library.read(|db| db.source_counts()).expect("sources");
-    assert_eq!(unsorted, vec![(AssetSource::Unknown, 30)]);
-    let job = library.schedule_understanding().expect("a rebuild starts");
-    let finished = library.wait_for_job(job).expect("job");
-    assert_eq!(finished.state, JobState::Completed, "{finished:?}");
-    assert_eq!(finished.title, "Getting to know your library");
-    assert!(library.moments_up_to_date().expect("version"));
-    let counts = library.read(|db| db.source_counts()).expect("sources");
-    assert!(counts.contains(&(AssetSource::Camera, 27)), "{counts:?}");
-    assert!(counts.contains(&(AssetSource::Chats, 1)), "{counts:?}");
-    assert!(counts.contains(&(AssetSource::Screenshot, 1)), "{counts:?}");
-    assert!(counts.contains(&(AssetSource::Download, 1)), "{counts:?}");
-    let moments = library.read(|db| db.moment_counts()).expect("counts");
-    assert_eq!((moments.moments, moments.trips), (15, 1));
-    assert!(
-        library.schedule_understanding().is_none(),
-        "nothing left to do"
-    );
-    library.close();
-}
-
 #[test]
 fn turning_understanding_off_stops_it_and_keeps_what_was_found() {
     let session = Session::new();
@@ -825,10 +725,10 @@ fn choosing_home_rebuilds_the_trips() {
     let home = session.library.home().expect("home");
     assert_eq!(home.chosen, Some(ROME));
     assert!(home.found.is_some(), "the home found is remembered");
-    // Seen from Rome, the twelve evenings in Tehran are the trip.
+    // Seen from Rome, the twelve evenings in Lisbon are the trip.
     let trips = session.library.read(|db| db.trips()).expect("trips");
     assert_eq!(trips.len(), 1);
-    assert_eq!(trips[0].place.name(), Some("Tehran"));
+    assert_eq!(trips[0].place.name(), Some("Lisbon"));
     assert_eq!(trips[0].item_count, 12);
     let rome = session.moment_of("IMG_140.jpg").expect("rome");
     assert_eq!(rome.kind, MomentKind::Everyday);

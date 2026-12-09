@@ -241,12 +241,12 @@ impl Library {
     /// Chooses home, or with `None` goes back to the home found in the
     /// library. Moments are rebuilt; the rebuild job is returned.
     pub fn set_home(&self, home: Option<(f64, f64)>) -> Result<Option<JobId>> {
-        if let Some((latitude, longitude)) = home {
-            if medianest_core::GeoPoint::new(latitude, longitude, None).is_none() {
-                return Err(Error::Invalid(format!(
-                    "{latitude}, {longitude} is not a place on Earth"
-                )));
-            }
+        if let Some((latitude, longitude)) = home
+            && medianest_core::GeoPoint::new(latitude, longitude, None).is_none()
+        {
+            return Err(Error::Invalid(format!(
+                "{latitude}, {longitude} is not a place on Earth"
+            )));
         }
         let mut settings = self.settings();
         if settings.home == home {

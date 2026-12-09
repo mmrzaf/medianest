@@ -1,7 +1,6 @@
 //! Planning and running imports into the managed folder.
 
 use std::collections::HashMap;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use medianest_catalog::ReviewSubject;
@@ -172,14 +171,14 @@ impl Library {
         progress: &(dyn Fn(u64, u64) + Sync),
     ) -> Result<ImportPlan> {
         let mut plan = ImportPlan::default();
-        let library_device = std::fs::metadata(self.layout().media())
+        let library_device = medianest_vault::stamp(&self.layout().media())
             .ok()
-            .map(|meta| meta.dev());
+            .map(|stamp| stamp.device);
         let candidates = collect_candidates(paths, control, &mut plan.other_files)?;
         for path in paths {
             if self
                 .layout()
-                .contains(&path.canonicalize().unwrap_or_else(|_| path.clone()))
+                .contains(&dunce::canonicalize(path).unwrap_or_else(|_| path.clone()))
             {
                 return Err(Error::Vault(VaultError::InsideLibrary(path.clone())));
             }
@@ -205,7 +204,7 @@ impl Library {
                                     let done = examined
                                         .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
                                         + 1;
-                                    if done % 16 == 0 || done == total {
+                                    if done.is_multiple_of(16) || done == total {
                                         progress(done, total);
                                     }
                                     Some((path.clone(), *size, result))
@@ -254,21 +253,19 @@ impl Library {
             let mut state = ImportItemState::New;
             let needs_hash =
                 !library_candidates.is_empty() || by_size.get(&size).copied().unwrap_or(0) > 1;
-            if needs_hash {
-                if let Ok((hash, _)) = medianest_vault::hash_file(&path, control) {
-                    let in_library = library_candidates
-                        .iter()
-                        .any(|location| location.file.hash == Some(hash))
-                        || self.read(|db| db.asset_by_hash(&hash))?.is_some();
-                    if in_library {
-                        state = ImportItemState::AlreadyInLibrary;
-                    } else if let std::collections::hash_map::Entry::Vacant(slot) =
-                        seen_hashes.entry(hash)
-                    {
-                        slot.insert(path.clone());
-                    } else {
-                        state = ImportItemState::DuplicateInSelection;
-                    }
+            if needs_hash && let Ok((hash, _)) = medianest_vault::hash_file(&path, control) {
+                let in_library = library_candidates
+                    .iter()
+                    .any(|location| location.file.hash == Some(hash))
+                    || self.read(|db| db.asset_by_hash(&hash))?.is_some();
+                if in_library {
+                    state = ImportItemState::AlreadyInLibrary;
+                } else if let std::collections::hash_map::Entry::Vacant(slot) =
+                    seen_hashes.entry(hash)
+                {
+                    slot.insert(path.clone());
+                } else {
+                    state = ImportItemState::DuplicateInSelection;
                 }
             }
             let name = path.file_name().unwrap_or_default().to_owned();
@@ -305,7 +302,7 @@ impl Library {
                 ImportItemState::Unreadable(_) => plan.unreadable += 1,
             }
             let on_library_volume = library_device.is_some_and(|device| {
-                std::fs::metadata(&path).is_ok_and(|meta| meta.dev() == device)
+                medianest_vault::stamp(&path).is_ok_and(|stamp| stamp.device == device)
             });
             let source_removable = path.parent().is_some_and(medianest_vault::can_remove_from);
             plan.items.push(ImportItem {
@@ -327,7 +324,8 @@ impl Library {
 
     /// Checks that `plan` fits on the library's disk when run in `mode`.
     pub fn space_check(&self, plan: &ImportPlan, mode: ImportMode) -> Result<SpaceCheck> {
-        let available = medianest_vault::available_space(&self.layout().media())?;
+        let media = self.layout().media();
+        let available = medianest_vault::available_space(&media).map_err(Error::io(&media))?;
         Ok(SpaceCheck::for_items(&plan.items, mode, available))
     }
 

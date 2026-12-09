@@ -40,7 +40,7 @@ pub use edits::AssetDetail;
 pub use error::{Error, Result};
 pub use events::{Event, EventBus};
 pub use export::{ExportOptions, MetadataImportReport};
-pub use health::{CacheUsage, HealthReport, Issue, group_digits};
+pub use health::{CacheUsage, Fix, HealthReport, Issue, group_digits};
 pub use import::{ImportItem, ImportItemState, ImportOptions, ImportPlan, SpaceCheck};
 pub use jobs::{JobContext, JobId, JobSnapshot, JobState, Lane};
 pub use maintenance::Settings;
@@ -289,10 +289,10 @@ impl Library {
     /// [`Self::set_settings`], returning the moments job it started, if any.
     pub(crate) fn apply_settings(&self, settings: Settings) -> Option<JobId> {
         let before = self.settings();
-        if let Ok(json) = serde_json::to_string(&settings) {
-            if let Err(error) = self.write(|writer| writer.set_meta(SETTINGS_KEY, &json)) {
-                tracing::warn!(%error, "could not save the library settings");
-            }
+        if let Ok(json) = serde_json::to_string(&settings)
+            && let Err(error) = self.write(|writer| writer.set_meta(SETTINGS_KEY, &json))
+        {
+            tracing::warn!(%error, "could not save the library settings");
         }
         *lock(&self.inner.settings) = settings.clone();
         if before.watch_folders != settings.watch_folders {
@@ -445,12 +445,10 @@ impl Library {
             motion_video_length: work.motion_video_offset,
             duration_ms: duration,
         };
-        Ok(self.inner.cache.preview(
-            work.uuid,
-            &source,
-            &self.inner.toolkit.decoder,
-            &self.inner.toolkit.video,
-        )?)
+        Ok(self
+            .inner
+            .cache
+            .preview(work.uuid, &source, &self.inner.toolkit)?)
     }
 
     /// The hover filmstrip of a video: [`medianest_media::FILMSTRIP_FRAMES`]
@@ -473,7 +471,7 @@ impl Library {
         Ok(self
             .inner
             .cache
-            .filmstrip(work.uuid, &source, &self.inner.toolkit.video)?)
+            .filmstrip(work.uuid, &source, &self.inner.toolkit)?)
     }
 
     /// A photo at full resolution with its orientation applied, as RGBA
@@ -521,7 +519,7 @@ impl Library {
             if let Some(parent) = target.parent() {
                 std::fs::create_dir_all(parent).map_err(Error::io(parent))?;
             }
-            medianest_media::VideoTools::extract_tail(&source, length, &target)
+            medianest_media::video::extract_tail(&source, length, &target)
                 .map_err(Error::io(&target))?;
         }
         Ok(Some(target))
