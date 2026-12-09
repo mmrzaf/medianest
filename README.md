@@ -58,7 +58,8 @@ time Windows may say "Windows protected your PC": choose **More info**, then
 `medianest-1.0.0-linux-x86_64.tar.gz` and run `medianest/medianest`. To add
 it to your applications menu, run `medianest/install-desktop-entry`.
 
-Everything MediaNest needs, including the video engine, comes in the archive.
+Everything MediaNest needs, including the video engine, comes in the archive;
+on Linux it uses the graphics, sound and font libraries every desktop has.
 A library belongs to the system it was made on: a Windows library is opened
 on Windows, a Linux one on Linux.
 
