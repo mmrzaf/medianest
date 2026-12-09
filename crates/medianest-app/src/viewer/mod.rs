@@ -855,8 +855,13 @@ impl Viewer {
         if let Some(item) = self.current().copied()
             && !item.has(flags::VIDEO)
         {
-            let width = window.width - if self.info { info::WIDTH } else { 0.0 };
-            let bounds = iced::Rectangle::new(iced::Point::ORIGIN, Size::new(width, window.height));
+            // The picture's share of the window, as `view` lays it out.
+            let shown = match (self.info, window.width >= info::BESIDE_FROM) {
+                (false, _) => window,
+                (true, true) => Size::new(window.width - info::WIDTH, window.height),
+                (true, false) => Size::new(window.width, window.height * 2.0 / 5.0),
+            };
+            let bounds = iced::Rectangle::new(iced::Point::ORIGIN, shown);
             let natural = self.natural_size(&item).unwrap_or(Size::new(1.0, 1.0));
             if let Some(zoom) =
                 picture::zoom_key(self.zoom, shortcut, bounds, natural, item.quarter_turns)
@@ -887,7 +892,12 @@ impl Viewer {
         self.update(library, message)
     }
 
-    pub fn view<'a>(&'a self, thumbnails: &'a Thumbnails) -> Element<'a, Message> {
+    /// The viewer in a window `window_width` wide.
+    pub fn view<'a>(
+        &'a self,
+        thumbnails: &'a Thumbnails,
+        window_width: f32,
+    ) -> Element<'a, Message> {
         let Some(item) = self.current() else {
             return center(text("Nothing to show").color(theme::ON_PHOTO.scale_alpha(0.7)))
                 .style(theme::stage)
@@ -973,7 +983,7 @@ impl Viewer {
                 .interaction(mouse::Interaction::Hidden)
                 .into();
         }
-        let mut layers = stack![stage, self.top_bar(item)];
+        let mut layers = stack![stage, self.top_bar(item, window_width < info::BESIDE_FROM)];
         if item.has(flags::LIVE) && !item.has(flags::VIDEO) {
             layers = layers.push(
                 container(
@@ -1035,24 +1045,35 @@ impl Viewer {
                 .padding(space::XL),
             );
         }
-        if self.info {
-            row![
-                layers,
-                info::view(
-                    self.detail.as_deref(),
-                    self.detail_error.as_deref(),
-                    item.rating,
-                    &self.caption,
-                    !self.in_trash,
-                )
+        if !self.info {
+            return layers.into();
+        }
+        let beside = window_width >= info::BESIDE_FROM;
+        let panel = info::view(
+            self.detail.as_deref(),
+            self.detail_error.as_deref(),
+            item.rating,
+            &self.caption,
+            !self.in_trash,
+            if beside {
+                Length::Fixed(info::WIDTH)
+            } else {
+                Length::Fill
+            },
+        );
+        if beside {
+            row![layers, panel].into()
+        } else {
+            column![
+                container(layers).height(Length::FillPortion(2)),
+                container(panel).height(Length::FillPortion(3)),
             ]
             .into()
-        } else {
-            layers.into()
         }
     }
 
-    fn top_bar(&self, item: &TimelineItem) -> Element<'_, Message> {
+    /// The bar over the picture; `compact` in a narrow window.
+    fn top_bar(&self, item: &TimelineItem, compact: bool) -> Element<'_, Message> {
         let (title, detail) = match item.local_ms {
             Some(ms) => {
                 let mut detail = format::time(ms);
@@ -1062,7 +1083,12 @@ impl Viewer {
                     detail.push_str(" · ");
                     detail.push_str(&place.city);
                 }
-                (format::long_date(ms), detail)
+                let date = if compact {
+                    format::short_date(ms)
+                } else {
+                    format::long_date(ms)
+                };
+                (date, detail)
             }
             None => (
                 "Unknown date".to_owned(),

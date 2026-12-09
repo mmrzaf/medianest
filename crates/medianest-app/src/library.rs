@@ -935,7 +935,9 @@ impl LibraryView {
 
     pub fn view<'a>(&'a self, config: &'a Config) -> Element<'a, Message> {
         let mut content: Element<'a, Message> = match (&self.viewer, self.pages.last()) {
-            (Some((_, viewer)), _) => viewer.view(&self.thumbnails).map(Message::Viewer),
+            (Some((_, viewer)), _) => viewer
+                .view(&self.thumbnails, self.window.width)
+                .map(Message::Viewer),
             (None, Some(slot)) => {
                 let id = slot.id;
                 slot.page

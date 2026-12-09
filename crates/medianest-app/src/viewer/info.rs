@@ -15,6 +15,8 @@ use crate::theme::{self, size, space};
 use crate::widgets;
 
 pub const WIDTH: f32 = 340.0;
+/// Narrower windows show the panel under the picture, across the window.
+pub const BESIDE_FROM: f32 = 2.0 * WIDTH;
 
 /// A number without trailing zeros: 1.8, 50, 0.3.
 fn trim_float(value: f32) -> String {
@@ -258,6 +260,7 @@ pub fn view<'a>(
     rating: u8,
     caption: &'a str,
     editable: bool,
+    width: Length,
 ) -> Element<'a, Message> {
     let body: Element<'a, Message> = match (detail, error) {
         (_, Some(error)) => widgets::muted(error).into(),
@@ -377,7 +380,7 @@ pub fn view<'a>(
             .style(theme::scrollbars)
             .height(Length::Fill),
     )
-    .width(WIDTH)
+    .width(width)
     .height(Length::Fill)
     .style(theme::panel)
     .into()
