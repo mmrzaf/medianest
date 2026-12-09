@@ -1,0 +1,129 @@
+#!/bin/sh
+# Builds the self-contained Linux archive: dist/medianest-VERSION-linux-x86_64.tar.gz
+#
+# The archive carries MediaNest, the GStreamer plugins it plays and reads
+# videos with, and every library those need that a desktop may lack. It
+# leans on the system only for what must match the machine: the C library,
+# graphics drivers, the display server and the sound server.
+#
+# Needs: cargo, cmake, patchelf, the GStreamer development files and plugins
+# (base, good, bad, libav), and libde265 for libheif. Build it on the oldest
+# system the archive should run on: its C library sets the floor.
+set -eu
+cd "$(dirname "$0")/.."
+
+version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+name="medianest-$version-linux-x86_64"
+stage=dist/medianest
+lib=$stage/lib
+plugins=$lib/gstreamer-1.0
+
+echo "==> building MediaNest $version"
+cargo build --release --locked -p medianest-app --features embedded-libheif
+
+rm -rf "$stage" "dist/$name.tar.gz"
+mkdir -p "$plugins"
+
+install -m 755 "${CARGO_TARGET_DIR:-target}/release/medianest" "$lib/medianest"
+
+# Plugins by the name of their file. Required ones fail the build when
+# missing; the others are taken where the system has them.
+required="coreelements typefindfunctions playback app audioconvert audioresample
+volume autodetect pulseaudio isomp4 matroska videofilter audioparsers
+videoparsersbad libav"
+optional="videoconvertscale videoconvert videoscale va vpx dav1d opus vorbis
+id3demux"
+source_plugins=$(pkg-config --variable=pluginsdir gstreamer-1.0)
+for plugin in $required; do
+    install -m 644 "$source_plugins/libgst$plugin.so" "$plugins/"
+done
+for plugin in $optional; do
+    if [ -f "$source_plugins/libgst$plugin.so" ]; then
+        install -m 644 "$source_plugins/libgst$plugin.so" "$plugins/"
+    fi
+done
+
+# Libraries every desktop has, or that must come from the machine itself.
+host_only='^(ld-linux|libc|libm|libdl|libpthread|librt|libresolv|libutil|libgcc_s|libstdc\+\+|libGL|libGLX|libGLdispatch|libEGL|libOpenGL|libgbm|libdrm|libvulkan|libX[A-Za-z0-9]*|libxcb|libxkbcommon|libwayland|libasound|libjack|libpipewire|libdbus-1|libsystemd|libudev|libva|libva-drm|libva-x11|libva-wayland|libfontconfig|libfreetype|libexpat|libz)[.-]'
+
+# Copies the libraries a file needs, and theirs, into lib/.
+bundle_needs() {
+    ldd "$1" | awk '/=> \// { print $3 }' | while read -r needed; do
+        base=$(basename "$needed")
+        if echo "$base" | grep -Eq "$host_only"; then
+            continue
+        fi
+        if [ ! -e "$lib/$base" ]; then
+            install -m 644 "$(readlink -f "$needed")" "$lib/$base"
+            bundle_needs "$lib/$base"
+        fi
+    done
+}
+
+echo "==> collecting libraries"
+bundle_needs "$lib/medianest"
+for plugin in "$plugins"/*.so; do
+    bundle_needs "$plugin"
+done
+
+# Each file finds the bundled libraries next to it, without LD_LIBRARY_PATH,
+# so programs MediaNest opens never load them.
+patchelf --set-rpath '$ORIGIN' "$lib/medianest"
+for library in "$lib"/*.so*; do
+    patchelf --set-rpath '$ORIGIN' "$library"
+done
+for plugin in "$plugins"/*.so; do
+    patchelf --set-rpath '$ORIGIN/..' "$plugin"
+done
+
+# libheif finds whichever encoders the build machine has; MediaNest only
+# decodes, and the GPL ones must not come along.
+if ldd "$lib/medianest" | grep -Eq 'libx26[45]'; then
+    echo "error: libheif was built with a GPL encoder; remove its development files" >&2
+    exit 1
+fi
+
+for file in "$lib"/*.so* "$plugins"/*.so; do
+    if ldd "$file" | grep -q 'not found'; then
+        echo "error: $file misses a library:" >&2
+        ldd "$file" | grep 'not found' >&2
+        exit 1
+    fi
+done
+
+cat > "$stage/medianest" <<'EOF'
+#!/bin/sh
+# Starts MediaNest with the GStreamer plugins that came with it.
+here=$(dirname "$(readlink -f "$0")")
+export GST_PLUGIN_SYSTEM_PATH="$here/lib/gstreamer-1.0"
+export GST_REGISTRY="${XDG_CACHE_HOME:-$HOME/.cache}/medianest/gstreamer-registry.bin"
+export GST_REGISTRY_FORK=no
+unset GST_PLUGIN_PATH
+exec "$here/lib/medianest" "$@"
+EOF
+chmod 755 "$stage/medianest"
+
+cat > "$stage/install-desktop-entry" <<'EOF'
+#!/bin/sh
+# Adds MediaNest, from where it was unpacked, to your applications menu.
+set -eu
+here=$(dirname "$(readlink -f "$0")")
+data=${XDG_DATA_HOME:-$HOME/.local/share}
+mkdir -p "$data/applications" "$data/icons/hicolor/scalable/apps"
+cp "$here/medianest.svg" "$data/icons/hicolor/scalable/apps/medianest.svg"
+sed "s|^Exec=.*|Exec=\"$here/medianest\" %U|" "$here/medianest.desktop" \
+    > "$data/applications/medianest.desktop"
+echo "MediaNest is in your applications menu."
+EOF
+chmod 755 "$stage/install-desktop-entry"
+
+install -m 644 data/medianest.desktop "$stage/medianest.desktop"
+install -m 644 data/icons/medianest.svg "$stage/medianest.svg"
+mkdir -p "$stage/licenses"
+install -m 644 LICENSE "$stage/LICENSE"
+install -m 644 data/fonts/OFL.txt "$stage/licenses/Inter-OFL.txt"
+install -m 644 data/third-party.md "$stage/licenses/third-party.md"
+
+echo "==> packing"
+tar -C dist -czf "dist/$name.tar.gz" medianest
+echo "dist/$name.tar.gz"
