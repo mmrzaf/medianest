@@ -41,9 +41,8 @@ pub fn view<'a>() -> Element<'a, Message> {
         .center_x(Length::Fill),
         Space::new().height(space::S),
         widgets::label(
-            "A calm home for your photos and videos. MediaNest keeps your originals safe, \
-             organizes them by date and place, and never changes a file without a verified \
-             copy."
+            "A photo and video library for Linux and Windows. Imports are checked byte \
+             for byte, originals are never changed, and every deletion can be undone."
         )
         .align_x(text::Alignment::Center),
         Space::new().height(space::S),

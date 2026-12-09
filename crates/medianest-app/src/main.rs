@@ -1,4 +1,4 @@
-//! MediaNest: a calm home for your photos and videos.
+//! MediaNest: a photo and video library for Linux and Windows.
 
 // No console window behind the application on Windows.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]

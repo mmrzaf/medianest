@@ -138,8 +138,8 @@ fn start(config: &Config) -> Element<'_, Message> {
         Space::new().height(space::S),
         widgets::heading("Welcome to MediaNest", size::HEADLINE),
         widgets::muted(
-            "A calm home for your photos and videos. Your originals stay safe, sorted by \
-             date, and nothing is ever changed without a verified copy."
+            "A library is a folder on your disk where MediaNest keeps your photos and \
+             videos, sorted by the date they were taken."
         )
         .size(size::LEAD)
         .align_x(text::Alignment::Center),

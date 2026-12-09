@@ -406,7 +406,7 @@ fn status(report: &HealthReport, healthy: bool) -> Element<'_, Message> {
         column![
             widgets::heading(report.headline(), size::TITLE),
             widgets::muted(if healthy {
-                "Your photos and videos are safe. MediaNest keeps checking them quietly."
+                "Every file matches what was imported. They are checked again from time to time."
             } else {
                 "A few things need a look. Nothing has been changed or deleted."
             })

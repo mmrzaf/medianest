@@ -314,7 +314,7 @@ impl Home {
                 icons::PHOTO,
                 "No Photos Yet",
                 "Import photos and videos from a camera, phone or folder, or add a folder \
-                 MediaNest keeps an eye on.",
+                 to show its photos where they are.",
                 vec![
                     widgets::text_button(
                         Some(icons::IMPORT),
@@ -336,9 +336,9 @@ impl Home {
                 understanding: false,
             })) => widgets::empty(
                 icons::MOMENTS,
-                "Your Life, as Moments",
-                "Turn on “Understand my library” in Preferences and MediaNest groups your \
-                 photos into trips and moments here.",
+                "Moments Are Off",
+                "Turn on Moments and Trips in Preferences to group your photos by when and \
+                 where they were taken.",
                 vec![
                     widgets::text_button(
                         Some(icons::SETTINGS),
@@ -360,7 +360,7 @@ impl Home {
                 understanding: true,
             })) => widgets::empty(
                 icons::MOMENTS,
-                "Getting to Know Your Library",
+                "Grouping Photos Into Moments",
                 "Moments appear here once MediaNest has looked at where and when your photos \
                  were taken.",
                 vec![
