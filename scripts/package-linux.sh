@@ -33,7 +33,7 @@ install -m 755 "${CARGO_TARGET_DIR:-target}/release/medianest" "$lib/medianest"
 # missing; the others are taken where the system has them.
 required="coreelements typefindfunctions playback app audioconvert audioresample
 volume autodetect pulseaudio isomp4 matroska avi mpegtsdemux videofilter
-audioparsers videoparsersbad aom vpx"
+audioparsers videoparsersbad aom vpx mulaw alaw adpcmdec"
 optional="videoconvertscale videoconvert videoscale va dav1d opus vorbis id3demux"
 source_plugins=$(pkg-config --variable=pluginsdir gstreamer-1.0)
 for plugin in $required; do
