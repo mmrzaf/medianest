@@ -17,8 +17,11 @@ pub(crate) enum Opened {
     Link,
 }
 
-/// Bytes an unprivileged user can still write on the filesystem holding `path`.
+/// Bytes an unprivileged user can still write on the filesystem holding `path`,
+/// which must exist: Windows would otherwise measure the volume a missing
+/// path names, where Linux fails.
 pub fn available_space(path: &Path) -> io::Result<u64> {
+    std::fs::metadata(path)?;
     fs4::available_space(path)
 }
 
