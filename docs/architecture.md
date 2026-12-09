@@ -4,7 +4,7 @@ MediaNest is a Cargo workspace of eight crates. Each layer depends only on
 the ones below it.
 
 ```
-medianest-app (GTK)    medianest-cli
+medianest-app (iced)   medianest-cli
           \              /
         medianest-service             the running library
        /        |        \      \
@@ -33,11 +33,22 @@ and the map all share one implementation. Full-text search uses FTS5.
 ## medianest-media
 
 Everything about reading media files: sniffing formats by content, reading
-EXIF, XMP and HEIF/MP4 boxes, dates from file names, `ffprobe` for videos,
-decoding images (with HEIC and AVIF decoded in a helper process so a
-malformed file cannot take the application down), thumbnails and previews,
-average colors and perceptual hashes, and offline reverse geocoding from a
-compact GeoNames table compiled into the binary.
+EXIF, XMP and HEIF/MP4 boxes, dates from file names, decoding images (JPEG
+XL in Rust; HEIC and AVIF with libheif), thumbnails and previews, average
+colors and perceptual hashes, and offline reverse geocoding from a compact
+GeoNames table compiled into the binary.
+
+Videos are read by MediaNest's own MP4 and QuickTime parser where it can
+(length, size, rotation, date, place, camera) and by GStreamer otherwise,
+which also decodes their frames: thumbnails, hover filmstrips and playback
+(`player.rs`, a pipeline that decodes into frames in memory, on the GPU
+through `vapostproc` when that is available, and releases everything when
+dropped). No external program is needed.
+
+Decoding a file someone else wrote is the riskiest thing MediaNest does, so
+HEIC, AVIF and video frames are decoded in a helper process (`worker.rs`):
+MediaNest's own executable started with a flag. A malformed file can only
+take the helper down, which is started again.
 
 ## medianest-vision
 
@@ -57,6 +68,11 @@ originals after approval, moves deleted items to the system trash and back,
 scans and watches linked folders, verifies files, backs up the catalog, and
 recovers interrupted operations. Its tests inject a crash at every
 checkpoint and check that recovery always ends in a correct state.
+
+What differs between Linux and Windows (identifying a file, opening it
+without following links, renaming without replacing, making directory
+changes durable) is in `platform.rs`; the rest is written once. A library
+belongs to the system that created it and is refused on the other.
 
 ## medianest-service
 
@@ -103,39 +119,40 @@ A thin command-line front end over the service, with `--json` output.
 
 ## medianest-app
 
-The GNOME application, written in Rust with GTK 4 and libadwaita, without
-Blueprint or UI files.
+The application, written with iced, the same on Linux and Windows. It
+follows iced's shape: state, messages that change it, and a view drawn from
+it. `app.rs` switches between the welcome screen and an open library;
+`library.rs` owns the open library: the page stack, the viewer, the
+selection, undo and the notes at the bottom.
 
+- `theme.rs` is the design system: colors for light and dark, the type
+  scale, spacing and radii. Every page takes its look from there, and
+  `widgets.rs`, `card.rs` and `menu.rs` are the pieces they share.
 - `grid/` is the photo grid: one custom widget that lays out and draws every
-  tile with GTK snapshots instead of creating a widget per photo. Layout is
-  pure computation, tested separately, and takes a few milliseconds for
-  100,000 items. Thumbnails are decoded on worker threads; only what is on
-  screen (and a screen ahead) is queued, and textures are kept within a
-  memory budget. Hovering a video scrubs through a cached filmstrip
-  (`filmstrips.rs`): one strip is fetched at a time, for the tile the pointer
-  rested on, and no video is decoded for it.
-- `viewer/` shows one item at a time: a zoomable image that starts from the
-  grid thumbnail, sharpens to a cached preview, and loads the full
-  resolution only when zoomed in; videos; Live Photos; and the information
-  panel.
-- `player/` plays videos. `pipeline.rs` is a GStreamer pipeline that decodes
-  to frames in memory and releases everything when dropped (a test opens and
-  drops videos repeatedly and checks that no descriptors are left behind);
-  it decodes on the GPU through `vapostproc` when that is available and on the
-  CPU otherwise; `stream.rs` presents it as a `gtk::MediaStream`, so `gtk::Video` supplies
-  the controls. GTK's own GStreamer media backend is deliberately not used:
-  it leaks descriptors and threads for every file it opens. `resources.rs`
-  watches the process's descriptor count and stops playback near the limit.
-- `pages/` holds the pages: Home (`river.rs`, the moments of the library by
-  year), the Gallery (`timeline.rs`, which also lists the trash or a tag),
-  Places, Tags, Folders, Review and Library Health.
-  `chrome.rs` is the import button and main menu of Home, `frame.rs` the
-  header, width and empty state every page shares, and `tile.rs` the picture
-  card of Home and Tags. `dialogs/` holds the import, date, tag, export,
-  recognition (which also downloads the model, with libsoup) and
-  preferences dialogs.
-- All library work runs off the main thread; the interface reacts to the
-  service's change events.
+  tile instead of creating a widget per photo. Layout is pure computation,
+  tested separately, and takes a few milliseconds for 100,000 items.
+- `thumbnails.rs` decodes thumbnails on worker threads; only what is on
+  screen (and a screen ahead) is queued, and decoded pictures are kept
+  within a memory budget. Hovering a video shows frames from its cached
+  filmstrip, fetched one at a time for the tile the pointer rests on.
+- `viewer/` shows one item at a time: a zoomable picture that starts from
+  the grid thumbnail, sharpens to a cached preview, and loads the full
+  resolution only when zoomed in; videos and Live Photos; a slideshow; and
+  the information panel, where the date, rating, caption and tags change.
+- `pages/` holds the pages: Home (`home.rs`, the moments of the library by
+  year), the Gallery (`timeline.rs`, which also lists the trash, a tag or a
+  search), Places (over `map.rs`, which draws OpenStreetMap tiles from
+  `tiles.rs` when online maps are on, and a plain map otherwise), Tags,
+  Folders, Review, Similar, Library Health and Preferences. `dialogs/` holds
+  the import, date, tag, export, folder, recognition and review dialogs.
+- `inert.rs` keeps a page's state while a dialog is open over it, and
+  `mosaic.rs` lays out cards of different sizes.
+- `net.rs` is the only way MediaNest talks to the network: map tiles, and
+  the recognition model, which `model.rs` downloads once.
+- `system.rs` opens files in other applications and shows them in the file
+  manager.
+- All library work runs off the interface thread, through `Library::run`
+  and `work.rs`; the interface reacts to the service's change events.
 
 ## Performance budget
 

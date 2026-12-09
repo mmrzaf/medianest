@@ -134,7 +134,7 @@ next to the pauses around it, so a slow day and a busy party are each judged
 by their own rhythm, and never when it is under three hours or always when it
 is over twelve. Photos more than 25 km apart start a new moment. MediaNest finds **home**,
 the place you took photos on the most days, and names moments by their place,
-such as *Karaj* or *Isfahan*; without one, by what their photos mostly
+such as *Sintra* or *Porto*; without one, by what their photos mostly
 show, such as *Beach* (the tag that is common in the moment and rare in the
 rest of the library; *night*, *sky* and *sunset* describe the light, so they
 never name a moment); and by their day, such as *14 Aug*, when neither is
