@@ -1,5 +1,9 @@
 //! Geometry of the photo grid: sections, rows and tile rectangles.
 //!
+//! A section that fills a line or more is laid out across the whole width.
+//! Smaller ones share a line with their neighbours, each under its own
+//! header, so a week of one or two photos a day is a line, not a page.
+//!
 //! This module is pure computation, so it can be tested without a display
 //! and stays fast for hundreds of thousands of items.
 
@@ -30,6 +34,10 @@ pub struct Params {
     pub gap: f32,
     pub padding: f32,
     pub header_height: f32,
+    /// Between sections that share a line.
+    pub section_gap: f32,
+    /// The narrowest a section sharing a line may be, so its header reads.
+    pub min_section_width: f32,
     pub square: bool,
     pub grouping: Grouping,
 }
@@ -71,7 +79,9 @@ pub struct Section {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum RowKind {
-    Header(usize),
+    /// The headers of these sections, side by side.
+    Header(Range<usize>),
+    /// These items, which may span sections sharing a line.
     Items(Range<usize>),
 }
 
@@ -113,6 +123,29 @@ pub fn group_key(local_ms: Option<i64>, grouping: Grouping) -> i64 {
     }
 }
 
+/// Runs of cells with the same grouping key, as (key, cells).
+fn groups(cells: &[Cell], grouping: Grouping) -> Vec<(i64, Range<usize>)> {
+    if cells.is_empty() {
+        return Vec::new();
+    }
+    if grouping == Grouping::None {
+        return vec![(0, 0..cells.len())];
+    }
+    let mut groups = Vec::new();
+    let mut start = 0;
+    let mut key = group_key(cells[0].local_ms, grouping);
+    for (index, cell) in cells.iter().enumerate().skip(1) {
+        let next = group_key(cell.local_ms, grouping);
+        if next != key {
+            groups.push((key, start..index));
+            start = index;
+            key = next;
+        }
+    }
+    groups.push((key, start..cells.len()));
+    groups
+}
+
 impl Layout {
     #[must_use]
     pub fn compute(cells: &[Cell], params: &Params) -> Self {
@@ -122,56 +155,184 @@ impl Layout {
             ..Self::default()
         };
         let inner = (params.width - 2.0 * params.padding).max(params.target.min(48.0));
+        let groups = groups(cells, params.grouping);
         let mut y = params.padding;
-        let mut start = 0;
-        while start < cells.len() {
-            let key = group_key(cells[start].local_ms, params.grouping);
-            let mut end = start + 1;
-            if params.grouping != Grouping::None {
-                while end < cells.len() && group_key(cells[end].local_ms, params.grouping) == key {
-                    end += 1;
-                }
+        let mut next = 0;
+        while next < groups.len() {
+            let shared = if params.grouping == Grouping::None {
+                0
             } else {
-                end = cells.len();
-            }
-            let section = layout.sections.len();
-            let header = if params.grouping == Grouping::None {
-                Rect {
-                    x: params.padding,
-                    y,
-                    width: inner,
-                    height: 0.0,
-                }
-            } else {
-                let rect = Rect {
-                    x: params.padding,
-                    y,
-                    width: inner,
-                    height: params.header_height,
-                };
-                layout.rows.push(Row {
-                    y,
-                    height: params.header_height,
-                    kind: RowKind::Header(section),
-                });
-                y += params.header_height;
-                rect
+                layout.sharing_a_line(cells, &groups[next..], inner, params)
             };
-            layout.sections.push(Section {
-                key,
-                items: start..end,
-                header,
-            });
-            y = if params.square {
-                layout.place_square(start..end, y, inner, params)
+            y = if shared == 0 {
+                let (key, items) = groups[next].clone();
+                let section = layout.sections.len();
+                let header = Rect {
+                    x: params.padding,
+                    y,
+                    width: inner,
+                    height: if params.grouping == Grouping::None {
+                        0.0
+                    } else {
+                        params.header_height
+                    },
+                };
+                if header.height > 0.0 {
+                    layout.rows.push(Row {
+                        y,
+                        height: header.height,
+                        kind: RowKind::Header(section..section + 1),
+                    });
+                }
+                layout.sections.push(Section {
+                    key,
+                    items: items.clone(),
+                    header,
+                });
+                let top = y + header.height;
+                if params.square {
+                    layout.place_square(items, top, inner, params)
+                } else {
+                    layout.place_justified(cells, items, top, inner, params)
+                }
             } else {
-                layout.place_justified(cells, start..end, y, inner, params)
+                layout.place_line(cells, &groups[next..next + shared], y, inner, params)
             };
             y += params.gap * 2.0;
-            start = end;
+            next += shared.max(1);
         }
         layout.height = y + params.padding;
         layout
+    }
+
+    /// The side of a square tile, and how many fit across.
+    fn square_size(inner: f32, params: &Params) -> (f32, usize) {
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            clippy::cast_precision_loss
+        )]
+        let columns =
+            (((inner + params.gap) / (params.target + params.gap)).floor() as usize).max(1);
+        #[allow(clippy::cast_precision_loss)]
+        let size = (inner - params.gap * (columns as f32 - 1.0)) / columns as f32;
+        (size, columns)
+    }
+
+    /// The tiles' height in a shared line, and the tiles' width of a section
+    /// in it.
+    fn natural_width(
+        cells: &[Cell],
+        items: &Range<usize>,
+        inner: f32,
+        params: &Params,
+    ) -> (f32, f32) {
+        let height = if params.square {
+            Self::square_size(inner, params).0
+        } else {
+            params.target
+        };
+        let tiles: f32 = if params.square {
+            #[allow(clippy::cast_precision_loss)]
+            let count = items.len() as f32;
+            count * height
+        } else {
+            cells[items.clone()]
+                .iter()
+                .map(|cell| cell.aspect.max(0.05) * height)
+                .sum()
+        };
+        #[allow(clippy::cast_precision_loss)]
+        let gaps = params.gap * (items.len().saturating_sub(1)) as f32;
+        (height, tiles + gaps)
+    }
+
+    /// How many of `groups`, from the first, share one line: 0 when the
+    /// first needs the whole width to itself.
+    fn sharing_a_line(
+        &self,
+        cells: &[Cell],
+        groups: &[(i64, Range<usize>)],
+        inner: f32,
+        params: &Params,
+    ) -> usize {
+        let mut used = 0.0f32;
+        let mut count = 0;
+        for (_, items) in groups {
+            let (_, width) = Self::natural_width(cells, items, inner, params);
+            let width = width.max(params.min_section_width);
+            let needed = if count == 0 {
+                width
+            } else {
+                used + params.section_gap + width
+            };
+            if needed > inner {
+                break;
+            }
+            used = needed;
+            count += 1;
+        }
+        count
+    }
+
+    /// Lays out sections that share a line: headers side by side, then
+    /// their tiles at the target height, left aligned.
+    fn place_line(
+        &mut self,
+        cells: &[Cell],
+        groups: &[(i64, Range<usize>)],
+        y: f32,
+        inner: f32,
+        params: &Params,
+    ) -> f32 {
+        let first_section = self.sections.len();
+        let top = y + params.header_height;
+        let mut x = params.padding;
+        let mut height = 0.0f32;
+        for (position, (key, items)) in groups.iter().enumerate() {
+            let (tile_height, width) = Self::natural_width(cells, items, inner, params);
+            height = tile_height;
+            let slot = width.max(params.min_section_width);
+            let last = position + 1 == groups.len();
+            self.sections.push(Section {
+                key: *key,
+                items: items.clone(),
+                header: Rect {
+                    x,
+                    y,
+                    width: if last {
+                        params.padding + inner - x
+                    } else {
+                        slot
+                    },
+                    height: params.header_height,
+                },
+            });
+            let mut tile_x = x;
+            for item in items.clone() {
+                let width = if params.square {
+                    tile_height
+                } else {
+                    cells[item].aspect.max(0.05) * tile_height
+                };
+                self.rects[item] = Rect {
+                    x: tile_x,
+                    y: top,
+                    width,
+                    height: tile_height,
+                };
+                tile_x += width + params.gap;
+            }
+            x += slot + params.section_gap;
+        }
+        self.rows.push(Row {
+            y,
+            height: params.header_height,
+            kind: RowKind::Header(first_section..self.sections.len()),
+        });
+        let items = groups[0].1.start..groups[groups.len() - 1].1.end;
+        self.push_row(top, height, items);
+        top + height
     }
 
     fn push_row(&mut self, y: f32, height: f32, items: Range<usize>) {
@@ -193,15 +354,7 @@ impl Layout {
         inner: f32,
         params: &Params,
     ) -> f32 {
-        #[allow(
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
-            clippy::cast_precision_loss
-        )]
-        let columns =
-            (((inner + params.gap) / (params.target + params.gap)).floor() as usize).max(1);
-        #[allow(clippy::cast_precision_loss)]
-        let size = (inner - params.gap * (columns as f32 - 1.0)) / columns as f32;
+        let (size, columns) = Self::square_size(inner, params);
         let mut index = items.start;
         while index < items.end {
             let row_end = (index + columns).min(items.end);
@@ -298,11 +451,11 @@ impl Layout {
     #[must_use]
     pub fn header_at(&self, x: f32, y: f32) -> Option<usize> {
         let rows = self.rows_between(y, y);
-        self.rows[rows].iter().find_map(|row| match row.kind {
-            RowKind::Header(section) if self.sections[section].header.contains(x, y) => {
-                Some(section)
-            }
-            _ => None,
+        self.rows[rows].iter().find_map(|row| match &row.kind {
+            RowKind::Header(sections) => sections
+                .clone()
+                .find(|&section| self.sections[section].header.contains(x, y)),
+            RowKind::Items(_) => None,
         })
     }
 
@@ -372,6 +525,8 @@ mod tests {
             gap: 4.0,
             padding: 10.0,
             header_height: 40.0,
+            section_gap: 16.0,
+            min_section_width: 120.0,
             square,
             grouping,
         }

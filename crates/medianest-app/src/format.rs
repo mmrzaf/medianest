@@ -74,6 +74,20 @@ pub fn day_title(local_ms: i64) -> String {
     }
 }
 
+/// A day's title where there is little room: "Today", "Tue", "Tue 14 Jul",
+/// "14 Jul 2023".
+#[must_use]
+pub fn short_day_title(local_ms: i64) -> String {
+    let now = now_local_ms();
+    match now.div_euclid(DAY_MS) - local_ms.div_euclid(DAY_MS) {
+        0 => "Today".to_owned(),
+        1 => "Yesterday".to_owned(),
+        2..=6 => pattern(local_ms, "%a"),
+        _ if same_year(local_ms, now) => pattern(local_ms, "%a %-e %b"),
+        _ => pattern(local_ms, "%-e %b %Y"),
+    }
+}
+
 /// "July 2023".
 #[must_use]
 pub fn month_title(local_ms: i64) -> String {

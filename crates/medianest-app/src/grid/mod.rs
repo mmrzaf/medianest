@@ -41,7 +41,9 @@ use crate::thumbnails::{self, Thumbnails};
 
 /// Tile sizes of the zoom levels, in logical pixels.
 pub const ZOOM_SIZES: [f32; 5] = [88.0, 136.0, 192.0, 256.0, 328.0];
-const HEADER_HEIGHT: f32 = 64.0;
+const HEADER_HEIGHT: f32 = 52.0;
+/// The size of a section's date.
+const HEADER_SIZE: f32 = 15.0;
 const CHECK_SIZE: f32 = 24.0;
 /// Distance before a press on empty space becomes a selection band.
 const BAND_THRESHOLD: f32 = 6.0;
@@ -364,6 +366,8 @@ impl Inner {
             gap: if small { 3.0 } else { 6.0 },
             padding: if small { 6.0 } else { 24.0 },
             header_height: HEADER_HEIGHT,
+            section_gap: if small { 12.0 } else { 20.0 },
+            min_section_width: 112.0,
             square: self.square,
             grouping: self.grouping(),
         }
@@ -1053,47 +1057,57 @@ impl<Message> Widget<Message, Theme, Renderer> for Grid<'_, Message> {
         renderer.with_layer(bounds, |renderer| {
             for row in &inner.layout.rows[inner.layout.rows_between(top, bottom)] {
                 match &row.kind {
-                    RowKind::Header(section) => {
-                        let section_index = *section;
-                        let Some(section) = inner.layout.sections.get(section_index) else {
-                            continue;
-                        };
-                        let header = place(&section.header);
-                        let first = inner.items.get(section.items.start);
-                        let title = match first.and_then(|item| item.local_ms) {
-                            Some(ms) if inner.grouping() == Grouping::Month => {
-                                format::month_title(ms)
+                    RowKind::Header(sections) => {
+                        for section_index in sections.clone() {
+                            let section = &inner.layout.sections[section_index];
+                            let header = place(&section.header);
+                            let first = inner.items.get(section.items.start);
+                            let mut x = header.x;
+                            if selection_mode {
+                                let selected = inner.section_selected(section_index);
+                                let check = Rectangle {
+                                    x,
+                                    y: header.y + header.height - 33.0,
+                                    width: 20.0,
+                                    height: 20.0,
+                                };
+                                draw_mark(renderer, check, bounds, selected, tokens.faint, &tokens);
+                                x += 28.0;
                             }
-                            Some(ms) => format::day_title(ms),
-                            None => "No date".to_owned(),
-                        };
-                        let count = format::items(section.items.len() as u64);
-                        let mut x = header.x;
-                        if selection_mode {
-                            let selected = inner.section_selected(section_index);
-                            let check = Rectangle {
-                                x,
-                                y: header.y + header.height - 36.0,
-                                width: 22.0,
-                                height: 22.0,
+                            let room = header.x + header.width - x;
+                            let titles = match first.and_then(|item| item.local_ms) {
+                                Some(ms) if inner.grouping() == Grouping::Month => {
+                                    [format::month_title(ms), format::month_title(ms)]
+                                }
+                                Some(ms) => [format::day_title(ms), format::short_day_title(ms)],
+                                None => ["No date".to_owned(), "No date".to_owned()],
                             };
-                            draw_mark(renderer, check, bounds, selected, tokens.faint, &tokens);
-                            x += 30.0;
+                            let [long, short] = titles;
+                            let long_width = measure(&long, HEADER_SIZE, theme::SEMIBOLD);
+                            let (title, title_width) = if long_width <= room {
+                                (long, long_width)
+                            } else {
+                                let width = measure(&short, HEADER_SIZE, theme::SEMIBOLD);
+                                (short, width)
+                            };
+                            let baseline = header.y + header.height - 34.0;
+                            renderer.fill_text(
+                                label(&title, HEADER_SIZE, theme::SEMIBOLD, room),
+                                Point::new(x, baseline),
+                                tokens.text,
+                                bounds,
+                            );
+                            let count = format::items(section.items.len() as u64);
+                            let count_x = x + title_width + 8.0;
+                            if count_x + measure(&count, size::SMALL, theme::FONT) <= x + room {
+                                renderer.fill_text(
+                                    label(&count, size::SMALL, theme::FONT, room),
+                                    Point::new(count_x, baseline + 1.5),
+                                    tokens.muted,
+                                    bounds,
+                                );
+                            }
                         }
-                        let baseline = header.y + header.height - 38.0;
-                        renderer.fill_text(
-                            label(&title, size::TITLE, theme::SEMIBOLD, header.width),
-                            Point::new(x, baseline),
-                            tokens.text,
-                            bounds,
-                        );
-                        let title_width = measure(&title, size::TITLE, theme::SEMIBOLD);
-                        renderer.fill_text(
-                            label(&count, size::SMALL, theme::FONT, header.width),
-                            Point::new(x + title_width + 12.0, baseline + 6.0),
-                            tokens.muted,
-                            bounds,
-                        );
                     }
                     RowKind::Items(range) => {
                         for index in range.clone() {
