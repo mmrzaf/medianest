@@ -166,17 +166,16 @@ fn extract(exif: &Exif) -> ExifData {
         .and_then(|(lat, lon)| GeoPoint::new(lat, lon, altitude));
 
     let mut offset = taken.and_then(|(_, offset)| offset);
-    if offset.is_none() {
-        if let (Some((local, _)), Some(date), Some(time)) = (
+    if offset.is_none()
+        && let (Some((local, _)), Some(date), Some(time)) = (
             taken,
             ascii(exif, Tag::GPSDateStamp),
             rationals(exif, Tag::GPSTimeStamp),
-        ) {
-            if time.len() == 3 {
-                offset = gps_datetime(&date, time[0], time[1], time[2])
-                    .and_then(|utc| offset_from_gps(local, utc));
-            }
-        }
+        )
+        && time.len() == 3
+    {
+        offset = gps_datetime(&date, time[0], time[1], time[2])
+            .and_then(|utc| offset_from_gps(local, utc));
     }
 
     let width = uint(exif, Tag::PixelXDimension).or_else(|| uint(exif, Tag::ImageWidth));

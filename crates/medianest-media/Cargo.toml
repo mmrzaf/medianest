@@ -9,9 +9,15 @@ authors.workspace = true
 
 [dependencies]
 medianest-core.workspace = true
+async-channel.workspace = true
 chrono.workspace = true
+dirs.workspace = true
+gstreamer.workspace = true
+gstreamer-app.workspace = true
+gstreamer-video.workspace = true
 image.workspace = true
 jpeg-decoder.workspace = true
+jxl-oxide.workspace = true
 kamadak-exif.workspace = true
 libheif-rs.workspace = true
 serde.workspace = true
@@ -21,6 +27,10 @@ tracing.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+
+[features]
+# Builds libheif from its source and links it in, for the release archives.
+embedded-libheif = ["libheif-rs/embedded-libheif"]
 
 [lints]
 workspace = true
