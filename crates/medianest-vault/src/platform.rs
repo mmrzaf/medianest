@@ -21,7 +21,7 @@ pub(crate) enum Opened {
 /// which must exist: Windows would otherwise measure the volume a missing
 /// path names, where Linux fails.
 pub fn available_space(path: &Path) -> io::Result<u64> {
-    std::fs::metadata(path)?;
+    fs::metadata(path)?;
     fs4::available_space(path)
 }
 
