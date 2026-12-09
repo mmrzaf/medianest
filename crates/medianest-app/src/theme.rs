@@ -353,27 +353,6 @@ pub fn over_photo(_theme: &Theme, status: button::Status) -> button::Style {
     )
 }
 
-/// A large round button floating over a page.
-pub fn dock(theme: &Theme, status: button::Status) -> button::Style {
-    let t = tokens(theme);
-    let background = match status {
-        button::Status::Hovered => t.raised,
-        button::Status::Pressed => t.sunken,
-        button::Status::Disabled | button::Status::Active => t.surface,
-    };
-    button::Style {
-        background: Some(Background::Color(background)),
-        text_color: t.text,
-        border: Border {
-            color: t.line,
-            width: 1.0,
-            radius: Radius::from(radius::PILL),
-        },
-        shadow: lift(t, 12.0, 2.0),
-        snap: true,
-    }
-}
-
 /// A row in a list or a menu.
 pub fn row(theme: &Theme, status: button::Status) -> button::Style {
     flat(theme, status)

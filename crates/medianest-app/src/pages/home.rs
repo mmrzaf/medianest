@@ -9,7 +9,7 @@ use std::hash::{BuildHasher, RandomState};
 use std::sync::Arc;
 
 use iced::widget::scrollable::{self, Viewport};
-use iced::widget::{Space, column, container, scrollable as scroll, stack, text};
+use iced::widget::{Space, column, container, row, scrollable as scroll, stack, text};
 use iced::{Element, Length, Padding, Task};
 use medianest_service::catalog::{Db, Sort, View};
 use medianest_service::core::query::Query;
@@ -299,7 +299,21 @@ impl Home {
         let header = widgets::header(
             import,
             widgets::title_block(self.name.clone(), None),
-            menu_button,
+            row![
+                widgets::icon_button(
+                    icons::MAP,
+                    "Places",
+                    Some(Message::Go(Destination::Section(Section::Places))),
+                ),
+                widgets::icon_button(
+                    icons::GRID,
+                    "All Photos",
+                    Some(Message::Go(Destination::Section(Section::Gallery))),
+                ),
+                menu_button,
+            ]
+            .spacing(space::XS)
+            .align_y(iced::Alignment::Center),
         );
 
         let body: Element<'a, Message> = match &self.index {
@@ -380,28 +394,7 @@ impl Home {
             ),
         };
 
-        let dock = container(
-            column![
-                widgets::dock_button(
-                    icons::MAP,
-                    "Places",
-                    Message::Go(Destination::Section(Section::Places))
-                ),
-                widgets::dock_button(
-                    icons::GRID,
-                    "Gallery and Search",
-                    Message::Go(Destination::Section(Section::Gallery))
-                ),
-            ]
-            .spacing(space::S),
-        )
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .align_right(Length::Fill)
-        .align_bottom(Length::Fill)
-        .padding(space::XL);
-
-        column![header, stack![body, dock]].into()
+        column![header, body].into()
     }
 
     fn river<'a>(

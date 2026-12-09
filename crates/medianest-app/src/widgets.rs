@@ -89,27 +89,6 @@ pub fn photo_button<'a, Message: Clone + 'a>(
     hint_for(body, hint)
 }
 
-/// A large round button floating over a page, such as Places on Home.
-pub fn dock_button<'a, Message: Clone + 'a>(
-    icon: Icon,
-    hint: &'a str,
-    message: Message,
-) -> Element<'a, Message> {
-    let body = button(center(icon.view(22.0)).width(52).height(52))
-        .padding(0)
-        .style(theme::dock)
-        .on_press(message);
-    tooltip(
-        body,
-        container(text(hint).size(size::SMALL).font(theme::FONT))
-            .padding(Padding::from([5, 10]))
-            .style(theme::floating),
-        tooltip::Position::Left,
-    )
-    .gap(8)
-    .into()
-}
-
 /// Explains a control when the pointer rests on it.
 pub fn hint_for<'a, Message: 'a>(
     content: impl Into<Element<'a, Message>>,
