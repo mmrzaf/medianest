@@ -13,7 +13,7 @@ use iced::widget::{Space, column, container, scrollable as scroll, stack, text};
 use iced::{Element, Length, Padding, Task};
 use medianest_service::catalog::{Db, Sort, View};
 use medianest_service::core::query::Query;
-use medianest_service::core::{AssetId, AssetUuid, MomentId, MomentKind};
+use medianest_service::core::{AssetId, AssetUuid, MomentId};
 use medianest_service::moments::MOMENTS_PAGE_MIN_ITEMS;
 use medianest_service::{Library, Memory};
 
@@ -34,7 +34,8 @@ use crate::widgets::{self, Kind as ButtonKind};
 const MAX_WIDTH: f32 = 1180.0;
 const COLUMNS: usize = 4;
 const MIN_COLUMN_WIDTH: f32 = 180.0;
-const ROW_HEIGHT: f32 = 170.0;
+/// A row of cards: the picture and the caption under it.
+const ROW_HEIGHT: f32 = 214.0;
 const COVER_HEIGHT: f32 = 380.0;
 /// Cards are made for this many more years whenever the reader nears the
 /// end of the ones made.
@@ -42,38 +43,16 @@ const YEARS_AT_A_TIME: usize = 2;
 /// How near the end, in pixels, counts as nearing it.
 const LOOKAHEAD: f32 = 900.0;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Size {
-    /// A trip: a mosaic two cards wide and two tall.
-    Large,
-    /// A day out.
-    Wide,
-    /// Any other moment.
-    Small,
-}
-
-impl Size {
-    fn span(self) -> (usize, usize) {
-        match self {
-            Self::Large => (2, 2),
-            Self::Wide => (2, 1),
-            Self::Small => (1, 1),
-        }
-    }
-}
-
 /// One trip or moment in the river.
 #[derive(Clone, Debug)]
 pub struct Tile {
     year: i32,
-    size: Size,
+    trip: bool,
     title: String,
-    subtitle: String,
-    /// What a small card says under its title, shorter than `subtitle`.
-    caption: String,
+    /// When, and how many items.
+    line: String,
     set: PhotoSet,
-    /// The cover, then two more for a trip's mosaic.
-    shots: Vec<Shot>,
+    cover: Option<Shot>,
 }
 
 #[derive(Clone, Debug)]
@@ -438,7 +417,7 @@ impl Home {
             cover
                 .shot
                 .iter()
-                .chain(entries.iter().flat_map(|entry| entry.shots.iter()))
+                .chain(entries.iter().filter_map(|entry| entry.cover.as_ref()))
                 .map(|shot| shot.key()),
         );
         let picture = |shot: &Shot| shot.picture(thumbnails);
@@ -455,7 +434,6 @@ impl Home {
                 .kicker(&cover.kicker)
                 .subtitle(&cover.subtitle)
                 .pictures(cover_pictures)
-                .placeholder(icons::MOMENTS)
                 .emphasis(Emphasis::Hero)
                 .height(COVER_HEIGHT)
                 .on_press(Message::Open(cover.set.clone()))
@@ -472,29 +450,13 @@ impl Home {
                     .count();
             let mut mosaic = Mosaic::new(COLUMNS, MIN_COLUMN_WIDTH, ROW_HEIGHT);
             for entry in &entries[start..end] {
-                let (wide, tall) = entry.size.span();
-                let mut pictures: Vec<_> = entry.shots.iter().filter_map(picture).collect();
-                // A mosaic needs all three; otherwise the cover stands alone.
-                if pictures.len() != 3 {
-                    pictures.truncate(1);
-                }
-                let small = entry.size == Size::Small;
                 mosaic = mosaic.push(
-                    wide,
-                    tall,
+                    1,
+                    1,
                     Card::new(&entry.title)
-                        .subtitle(if small {
-                            &entry.caption
-                        } else {
-                            &entry.subtitle
-                        })
-                        .pictures(pictures)
-                        .placeholder(icons::MOMENTS)
-                        .emphasis(if small {
-                            Emphasis::Small
-                        } else {
-                            Emphasis::Regular
-                        })
+                        .subtitle(&entry.line)
+                        .pictures(entry.cover.iter().filter_map(picture).collect())
+                        .emphasis(Emphasis::Small)
                         .on_press(Message::Open(entry.set.clone())),
                 );
             }
@@ -505,11 +467,8 @@ impl Home {
                     } else {
                         "Undated".to_owned()
                     })
-                    .size(size::DISPLAY)
-                    .font(theme::FONT)
-                    .style(|theme: &iced::Theme| text::Style {
-                        color: Some(theme::tokens(theme).muted),
-                    }),
+                    .size(size::TITLE)
+                    .font(theme::SEMIBOLD),
                     mosaic,
                 ]
                 .spacing(space::M),
@@ -627,35 +586,21 @@ fn load_index(
         let mut entries: Vec<(i64, Tile)> = Vec::new();
         for trip in &trips {
             let query = format!("trip:{}", trip.id);
-            let mut shots: Vec<Shot> = shot_of(db, trip.cover).into_iter().collect();
-            if !shots.is_empty() {
-                let view = View::library()
-                    .with_query(Query::parse(&query))
-                    .sorted(Sort::OldestFirst);
-                let items = db.timeline(&view)?;
-                for third in [1, 2] {
-                    if let Some(item) = items.get(items.len() * third / 3)
-                        && Some(item.id) != trip.cover
-                    {
-                        shots.push(Shot::from_item(item));
-                    }
-                }
-            }
             let title = moment_text::trip_title(trip);
             entries.push((
                 trip.start_local,
                 Tile {
                     year: year_of(trip.start_local),
-                    size: Size::Large,
-                    subtitle: moment_text::subtitle(
+                    trip: true,
+                    line: moment_text::card_line(
+                        &title,
                         trip.start_local,
                         trip.end_local,
                         trip.item_count,
                     ),
-                    caption: String::new(),
                     set: photos(title.clone(), query),
                     title,
-                    shots,
+                    cover: shot_of(db, trip.cover),
                 },
             ));
         }
@@ -665,32 +610,20 @@ fn load_index(
         {
             let described = tags_of(&tags, moment.id);
             let title = moment_text::moment_title(moment, described);
-            let mut subtitle =
-                moment_text::subtitle(moment.start_local, moment.end_local, moment.item_count);
-            // A tag that names the moment is not said twice.
-            let shown: Vec<&str> = described
-                .iter()
-                .map(String::as_str)
-                .filter(|tag| !tag.eq_ignore_ascii_case(&title))
-                .take(2)
-                .collect();
-            if !shown.is_empty() {
-                subtitle = format!("{} · {subtitle}", shown.join(", "));
-            }
             entries.push((
                 moment.start_local,
                 Tile {
                     year: year_of(moment.start_local),
-                    size: if moment.kind == MomentKind::DayOut {
-                        Size::Wide
-                    } else {
-                        Size::Small
-                    },
-                    subtitle,
-                    caption: moment_text::caption(moment.start_local, moment.end_local),
+                    trip: false,
+                    line: moment_text::card_line(
+                        &title,
+                        moment.start_local,
+                        moment.end_local,
+                        moment.item_count,
+                    ),
                     set: photos(title.clone(), format!("moment:{}", moment.id)),
                     title,
-                    shots: shot_of(db, moment.cover).into_iter().collect(),
+                    cover: shot_of(db, moment.cover),
                 },
             ));
         }
@@ -703,22 +636,23 @@ fn load_index(
         let mut chosen = None;
         let cover = match &memory {
             Some(found) => {
-                let (title, subtitle, query) = match &found.memory {
+                let (title, start, end, count, query) = match &found.memory {
                     Memory::Trip(trip) => (
                         moment_text::trip_title(trip),
-                        moment_text::subtitle(trip.start_local, trip.end_local, trip.item_count),
+                        trip.start_local,
+                        trip.end_local,
+                        trip.item_count,
                         format!("trip:{}", trip.id),
                     ),
                     Memory::Moment(moment) => (
                         moment_text::moment_title(moment, tags_of(&tags, moment.id)),
-                        moment_text::subtitle(
-                            moment.start_local,
-                            moment.end_local,
-                            moment.item_count,
-                        ),
+                        moment.start_local,
+                        moment.end_local,
+                        moment.item_count,
                         format!("moment:{}", moment.id),
                     ),
                 };
+                let subtitle = moment_text::card_line(&title, start, end, count);
                 Cover {
                     kicker: format!("On this day · {}", moment_text::years_ago(found.years_ago)),
                     set: photos(title.clone(), query),
@@ -730,7 +664,7 @@ fn load_index(
             // Otherwise one of the trips or moments, picked at random.
             None => {
                 let pictured: Vec<usize> = (0..entries.len())
-                    .filter(|&at| !entries[at].shots.is_empty())
+                    .filter(|&at| entries[at].cover.is_some())
                     .collect();
                 let kept = pictured
                     .iter()
@@ -745,15 +679,15 @@ fn load_index(
                 let entry = &entries[at];
                 chosen = Some(query_of(&entry.set));
                 Cover {
-                    kicker: if entry.size == Size::Large {
+                    kicker: if entry.trip {
                         format!("A trip from {}", entry.year)
                     } else {
                         format!("A moment from {}", entry.year)
                     },
                     title: entry.title.clone(),
-                    subtitle: entry.subtitle.clone(),
+                    subtitle: entry.line.clone(),
                     set: entry.set.clone(),
-                    shot: entry.shots.first().copied(),
+                    shot: entry.cover,
                 }
             }
         };

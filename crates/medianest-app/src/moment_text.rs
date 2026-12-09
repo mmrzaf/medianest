@@ -1,7 +1,7 @@
 //! Titles and subtitles of moments and trips, made from their structured
 //! fields when shown, and the names of sources.
 
-use chrono::{DateTime, Datelike, NaiveDateTime};
+use chrono::{DateTime, NaiveDateTime};
 use medianest_service::catalog::{Moment, MomentName, Trip};
 use medianest_service::core::{AssetSource, Day, MomentKind};
 
@@ -48,54 +48,35 @@ pub fn moment_title(moment: &Moment, tags: &[String]) -> String {
     }
 }
 
-/// "14 Aug 2024", "14–16 Aug 2024", "30 Aug – 2 Sep 2024" or
-/// "30 Dec 2023 – 2 Jan 2024".
-pub fn span(start_local: i64, end_local: i64) -> String {
-    let (Some(start), Some(end)) = (wall(start_local), wall(end_local)) else {
-        return String::new();
-    };
-    let end_text = format(end_local, "%-e %b %Y");
-    if start.date() == end.date() {
-        end_text
-    } else if (start.year(), start.month()) == (end.year(), end.month()) {
-        format!("{}–{end_text}", format(start_local, "%-e"))
-    } else if start.year() == end.year() {
-        format!("{} – {end_text}", format(start_local, "%-e %b"))
-    } else {
-        format!("{} – {end_text}", format(start_local, "%-e %b %Y"))
-    }
-}
-
-/// "14–16 Aug 2024 · 213 items"; within one day, with the hours it took
-/// ("14 Aug 2024 · 14:05–16:40 · 12 items"), which tells moments of one day
-/// apart.
-pub fn subtitle(start_local: i64, end_local: i64, item_count: u64) -> String {
-    let mut when = span(start_local, end_local);
-    if Day::from_local_ms(start_local) == Day::from_local_ms(end_local) {
-        let (from, to) = (format(start_local, "%H:%M"), format(end_local, "%H:%M"));
-        if from != to {
-            when = format!("{when} · {from}–{to}");
-        }
-    }
-    format!("{when} · {}", items(item_count))
-}
-
-/// The short second line of a small card, its year being the heading above
-/// it: "13 Nov · 19:31", or "13 Nov" for a single picture, or "9–10 Oct".
-pub fn caption(start_local: i64, end_local: i64) -> String {
+/// "14 Aug", "14–15 Aug" or "30 Aug – 2 Sep": the days a card covers,
+/// its year being the heading above it.
+fn days_text(start_local: i64, end_local: i64) -> String {
     let date = format(start_local, "%-e %b");
-    if Day::from_local_ms(start_local) != Day::from_local_ms(end_local) {
-        let end = format(end_local, "%-e %b");
-        return if format(start_local, "%b") == format(end_local, "%b") {
-            format!("{}–{end}", format(start_local, "%-e"))
-        } else {
-            format!("{date} – {end}")
-        };
-    }
-    if start_local == end_local {
+    if Day::from_local_ms(start_local) == Day::from_local_ms(end_local) {
         return date;
     }
-    format!("{date} · {}", format(start_local, "%H:%M"))
+    let end = format(end_local, "%-e %b");
+    if format(start_local, "%b") == format(end_local, "%b") {
+        format!("{}–{end}", format(start_local, "%-e"))
+    } else {
+        format!("{date} – {end}")
+    }
+}
+
+/// The line under a card's `title`: when, and how many items. The day is
+/// left out when the title already is the day.
+/// "13 Nov · 19:31 · 5 items", "19:31 · 5 items", "9–10 Oct · 40 items".
+pub fn card_line(title: &str, start_local: i64, end_local: i64, item_count: u64) -> String {
+    let one_day = Day::from_local_ms(start_local) == Day::from_local_ms(end_local);
+    let mut parts = Vec::with_capacity(3);
+    if !(one_day && title == format(start_local, "%-e %b")) {
+        parts.push(days_text(start_local, end_local));
+    }
+    if one_day && start_local != end_local {
+        parts.push(format(start_local, "%H:%M"));
+    }
+    parts.push(items(item_count));
+    parts.join(" · ")
 }
 
 /// "2 years ago".
@@ -184,35 +165,41 @@ mod tests {
         };
         assert_eq!(trip_title(&trip), "Trip · 3 days");
         assert_eq!(
-            subtitle(trip.start_local, trip.end_local, trip.item_count),
-            "14–16 Aug 2024 · 213 items"
+            card_line(
+                &trip_title(&trip),
+                trip.start_local,
+                trip.end_local,
+                trip.item_count
+            ),
+            "14–16 Aug · 213 items"
         );
     }
 
     #[test]
-    fn spans_and_years() {
-        assert_eq!(span(AUGUST_14, AUGUST_14 + HOUR), "14 Aug 2024");
+    fn card_lines_and_years() {
+        let evening = AUGUST_14 + 14 * HOUR;
         assert_eq!(
-            span(AUGUST_14 + 16 * 24 * HOUR, AUGUST_14 + 19 * 24 * HOUR),
-            "30 Aug – 2 Sep 2024"
+            card_line("Beach", evening, evening + 2 * HOUR, 12),
+            "14 Aug · 14:00 · 12 items"
         );
         assert_eq!(
-            subtitle(AUGUST_14 + 14 * HOUR, AUGUST_14 + 16 * HOUR, 12),
-            "14 Aug 2024 · 14:00–16:00 · 12 items"
+            card_line("14 Aug", evening, evening + 2 * HOUR, 12),
+            "14:00 · 12 items",
+            "the title already is the day"
+        );
+        assert_eq!(card_line("14 Aug", evening, evening, 1), "1 item");
+        assert_eq!(
+            card_line("Rome · 2 days", AUGUST_14, AUGUST_14 + 30 * HOUR, 40),
+            "14–15 Aug · 40 items"
         );
         assert_eq!(
-            subtitle(AUGUST_14 + 14 * HOUR, AUGUST_14 + 14 * HOUR, 1),
-            "14 Aug 2024 · 1 item"
-        );
-        assert_eq!(
-            caption(AUGUST_14 + 14 * HOUR, AUGUST_14 + 16 * HOUR),
-            "14 Aug · 14:00"
-        );
-        assert_eq!(caption(AUGUST_14, AUGUST_14), "14 Aug");
-        assert_eq!(caption(AUGUST_14, AUGUST_14 + 30 * HOUR), "14–15 Aug");
-        assert_eq!(
-            caption(AUGUST_14 + 16 * 24 * HOUR, AUGUST_14 + 19 * 24 * HOUR),
-            "30 Aug – 2 Sep"
+            card_line(
+                "Rome · 4 days",
+                AUGUST_14 + 16 * 24 * HOUR,
+                AUGUST_14 + 19 * 24 * HOUR,
+                9
+            ),
+            "30 Aug – 2 Sep · 9 items"
         );
         assert_eq!(years_ago(1), "1 year ago");
         assert_eq!(years_ago(3), "3 years ago");

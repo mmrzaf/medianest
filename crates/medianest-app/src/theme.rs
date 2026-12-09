@@ -38,7 +38,6 @@ pub mod size {
     pub const LEAD: f32 = 16.0;
     pub const TITLE: f32 = 20.0;
     pub const HEADLINE: f32 = 26.0;
-    pub const DISPLAY: f32 = 34.0;
 }
 
 /// Spacing, in logical pixels.

@@ -1,6 +1,7 @@
-//! Cards: a picture, or a mosaic of three, with a title written over its
-//! bottom. Home, Tags, Places and Similar show their collections as cards,
-//! so every collection looks and behaves the same.
+//! Cards: a picture, or a mosaic of three, with its title and a line about
+//! it underneath. Home, Tags, Places and Similar show their collections as
+//! cards, so every collection looks and behaves the same. The one card at
+//! the top of a page writes its title over the picture instead.
 
 use iced::advanced::layout::{Limits, Node};
 use iced::advanced::renderer::{self, Quad};
@@ -45,9 +46,17 @@ impl Emphasis {
 
     fn padding(self) -> f32 {
         match self {
-            Self::Small => 12.0,
-            Self::Regular => 16.0,
+            Self::Small | Self::Regular => 0.0,
             Self::Hero => 28.0,
+        }
+    }
+
+    /// The caption's height under the picture; the hero has none.
+    fn caption_height(self) -> f32 {
+        match self {
+            Self::Small => 46.0,
+            Self::Regular => 50.0,
+            Self::Hero => 0.0,
         }
     }
 
@@ -243,6 +252,16 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Card<'_, Message> {
         };
         let tokens = theme::tokens(theme);
         let corner = self.emphasis.radius();
+        let caption = if self.title.is_empty() {
+            0.0
+        } else {
+            self.emphasis.caption_height()
+        };
+        let card = bounds;
+        let bounds = Rectangle {
+            height: (card.height - caption).max(0.0),
+            ..card
+        };
 
         renderer.with_layer(clip, |renderer| {
             match self.pictures.as_slice() {
@@ -262,8 +281,9 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Card<'_, Message> {
                             48.0
                         };
                         let center = bounds.center();
-                        // Above the title, so the two never overlap.
-                        let y = (center.y - edge / 2.0 - 12.0).max(bounds.y + 12.0);
+                        // Above the hero's title, so the two never overlap.
+                        let lift = if caption > 0.0 { 0.0 } else { 12.0 };
+                        let y = (center.y - edge / 2.0 - lift).max(bounds.y + 12.0);
                         renderer.draw_svg(
                             Svg::new(icon.handle()).color(tokens.faint),
                             Rectangle::new(
@@ -303,7 +323,7 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Card<'_, Message> {
 
         // Above the pictures, which a layer draws over its shapes.
         renderer.with_layer(clip, |renderer| {
-            let hovered = self.on_press.is_some() && cursor.is_over(bounds);
+            let hovered = self.on_press.is_some() && cursor.is_over(card);
             let pressed = tree.state.downcast_ref::<State>().pressed;
             if hovered || pressed {
                 renderer.fill_quad(
@@ -312,21 +332,15 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Card<'_, Message> {
                         border: Border::default().rounded(corner),
                         ..Quad::default()
                     },
-                    Color::from_rgba(1.0, 1.0, 1.0, if pressed { 0.0 } else { 0.07 }),
+                    Color::from_rgba(0.0, 0.0, 0.0, if pressed { 0.18 } else { 0.08 }),
                 );
-                if pressed {
-                    renderer.fill_quad(
-                        Quad {
-                            bounds,
-                            border: Border::default().rounded(corner),
-                            ..Quad::default()
-                        },
-                        Color::from_rgba(0.0, 0.0, 0.0, 0.1),
-                    );
-                }
             }
 
-            self.draw_text(renderer, bounds, clip, corner, &tokens);
+            if caption > 0.0 {
+                self.draw_caption(renderer, bounds, clip, &tokens);
+            } else {
+                self.draw_text(renderer, bounds, clip, corner, &tokens);
+            }
 
             if let Some(icon) = self.badge {
                 let mark = Rectangle::new(
@@ -352,6 +366,37 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Card<'_, Message> {
 }
 
 impl<Message> Card<'_, Message> {
+    /// The title and subtitle under the picture, which ends at
+    /// `picture.y + picture.height`.
+    fn draw_caption(
+        &self,
+        renderer: &mut Renderer,
+        picture: Rectangle,
+        clip: Rectangle,
+        tokens: &theme::Tokens,
+    ) {
+        use iced::advanced::text::Renderer as _;
+
+        let title_size = self.emphasis.title_size();
+        let width = picture.width;
+        let mut y = picture.y + picture.height + 8.0;
+        renderer.fill_text(
+            label(self.title, title_size, theme::MEDIUM, width),
+            Point::new(picture.x, y),
+            tokens.text,
+            clip,
+        );
+        y += title_size * 1.35;
+        if !self.subtitle.is_empty() {
+            renderer.fill_text(
+                label(self.subtitle, size::SMALL, theme::FONT, width),
+                Point::new(picture.x, y),
+                tokens.muted,
+                clip,
+            );
+        }
+    }
+
     /// The title, subtitle and kicker over a shade at the bottom.
     fn draw_text(
         &self,
@@ -375,7 +420,7 @@ impl<Message> Card<'_, Message> {
             block += line(size::SMALL);
         }
         if self.kicker.is_some() {
-            block += line(size::CAPTION) + 2.0;
+            block += line(size::SMALL) + 2.0;
         }
         let on_picture = !self.pictures.is_empty();
         let text_color = if on_picture {
@@ -420,17 +465,12 @@ impl<Message> Card<'_, Message> {
         let x = bounds.x + pad;
         if let Some(kicker) = self.kicker {
             renderer.fill_text(
-                label(
-                    &kicker.to_uppercase(),
-                    size::CAPTION,
-                    theme::SEMIBOLD,
-                    width,
-                ),
+                label(kicker, size::SMALL, theme::MEDIUM, width),
                 Point::new(x, y),
                 soft_color,
                 clip,
             );
-            y += line(size::CAPTION) + 2.0;
+            y += line(size::SMALL) + 2.0;
         }
         renderer.fill_text(
             label(self.title, title_size, theme::SEMIBOLD, width),
