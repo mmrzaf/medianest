@@ -129,6 +129,36 @@ fn linking_a_folder_indexes_it_and_makes_thumbnails() {
 }
 
 #[test]
+fn every_requested_thumbnail_is_made_again() {
+    let session = Session::new();
+    let pictures = session.folder("Pictures");
+    for seed in 0..12 {
+        photo(&pictures.join(format!("IMG_{seed:02}.png")), seed);
+    }
+    let (_, job) = session.library.add_folder(&pictures).expect("add folder");
+    session.library.wait_for_job(job);
+    let items = session.timeline("");
+    let made = || {
+        items
+            .iter()
+            .all(|item| session.library.thumbnail_path(item.uuid).is_file())
+    };
+    session
+        .library
+        .request_thumbnails(&items.iter().map(|item| item.id).collect::<Vec<_>>());
+    wait_until("thumbnails", made);
+
+    // A cleared cache: the interface asks for each missing one on its own.
+    for item in &items {
+        fs::remove_file(session.library.thumbnail_path(item.uuid)).expect("remove");
+    }
+    for item in &items {
+        session.library.request_thumbnails(&[item.id]);
+    }
+    wait_until("thumbnails made again", made);
+}
+
+#[test]
 fn videos_get_a_hover_filmstrip() {
     let session = Session::new();
     let videos = session.folder("Videos");
