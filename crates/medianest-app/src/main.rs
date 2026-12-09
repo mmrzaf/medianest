@@ -20,7 +20,6 @@ mod map;
 mod menu;
 mod model;
 mod moment_text;
-mod mosaic;
 mod net;
 mod pages;
 mod shortcuts;

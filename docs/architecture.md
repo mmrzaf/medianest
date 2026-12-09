@@ -145,8 +145,7 @@ selection, undo and the notes at the bottom.
   `tiles.rs` when online maps are on, and a plain map otherwise), Tags,
   Folders, Review, Similar, Library Health and Preferences. `dialogs/` holds
   the import, date, tag, export, folder, recognition and review dialogs.
-- `inert.rs` keeps a page's state while a dialog is open over it, and
-  `mosaic.rs` lays out cards of different sizes.
+- `inert.rs` keeps a page's state while a dialog is open over it.
 - `net.rs` is the only way MediaNest talks to the network: map tiles, and
   the recognition model, which `model.rs` downloads once.
 - `system.rs` opens files in other applications and shows them in the file

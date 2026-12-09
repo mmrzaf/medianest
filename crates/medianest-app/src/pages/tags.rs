@@ -7,19 +7,15 @@ use medianest_service::catalog::{Tag, View};
 use medianest_service::core::query::Query;
 
 use super::{Action, Context, Destination, PhotoSet, timeline};
-use crate::card::{Card, Emphasis};
+use crate::card::{self, Card};
 use crate::dialogs::Dialog;
 use crate::format;
 use crate::icons;
-use crate::mosaic::Mosaic;
 use crate::shot::Shot;
 use crate::theme::{self, size, space};
 use crate::widgets;
 
 const MAX_WIDTH: f32 = 1180.0;
-const MIN_CARD_WIDTH: f32 = 200.0;
-/// A card: the picture and the caption under it.
-const CARD_HEIGHT: f32 = 206.0;
 /// Past this many tags the page offers a filter.
 const FILTER_FROM: usize = 12;
 
@@ -149,7 +145,7 @@ impl Tags {
                     })
                     .collect();
                 context.thumbnails.want(
-                    2.0 * MIN_CARD_WIDTH * crate::thumbnails::WIDEST,
+                    card::MAX_WIDTH * crate::thumbnails::WIDEST,
                     shown
                         .iter()
                         .filter_map(|(_, entry)| entry.cover)
@@ -158,24 +154,16 @@ impl Tags {
                 let (pictured, empty): (Vec<_>, Vec<_>) = shown
                     .into_iter()
                     .partition(|(_, entry)| entry.tag.count > 0);
-                let mut mosaic = Mosaic::new(8, MIN_CARD_WIDTH, CARD_HEIGHT);
-                for (index, entry) in pictured {
-                    mosaic = mosaic.push(
-                        1,
-                        1,
-                        Card::new(&entry.tag.name)
-                            .subtitle(&entry.subtitle)
-                            .pictures(
-                                entry
-                                    .cover
-                                    .and_then(|shot| shot.picture(context.thumbnails))
-                                    .into_iter()
-                                    .collect(),
-                            )
-                            .emphasis(Emphasis::Small)
-                            .on_press(Message::Open(index)),
-                    );
-                }
+                let cards = card::grid(pictured.into_iter().map(|(index, entry)| {
+                    Card::new(&entry.tag.name)
+                        .subtitle(&entry.subtitle)
+                        .picture(
+                            entry
+                                .cover
+                                .and_then(|shot| shot.picture(context.thumbnails)),
+                        )
+                        .on_press(Message::Open(index))
+                }));
                 // Tags no photo has yet, such as those the recognition model
                 // looks for, are names to pick, not empty pictures.
                 let unused = (!empty.is_empty()).then(|| {
@@ -207,7 +195,7 @@ impl Tags {
                         .max_width(420),
                     );
                 }
-                content = content.push(mosaic);
+                content = content.push(cards);
                 if let Some(unused) = unused {
                     content = content.push(unused);
                 }

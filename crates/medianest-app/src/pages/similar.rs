@@ -10,7 +10,7 @@ use medianest_service::catalog::Asset;
 use medianest_service::core::AssetId;
 
 use super::{Action, Context};
-use crate::card::{Card, Emphasis};
+use crate::card::Card;
 use crate::format;
 use crate::icons;
 use crate::shot::Shot;
@@ -19,7 +19,6 @@ use crate::widgets::{self, Kind as ButtonKind};
 
 const MAX_WIDTH: f32 = 980.0;
 const CARD_WIDTH: f32 = 168.0;
-const CARD_HEIGHT: f32 = 150.0;
 /// Groups shown at once; the rest come once these are handled.
 const SHOWN: usize = 60;
 
@@ -181,7 +180,7 @@ impl Similar {
             ),
             Some(Ok(loaded)) => {
                 context.thumbnails.want(
-                    CARD_WIDTH.max(CARD_HEIGHT) * crate::thumbnails::WIDEST,
+                    CARD_WIDTH * crate::thumbnails::WIDEST,
                     loaded
                         .groups
                         .iter()
@@ -217,20 +216,10 @@ impl Similar {
         let mut photos = row![].spacing(space::M);
         for (position, member) in group.iter().enumerate() {
             let mut card = Card::new(&member.detail)
-                .emphasis(Emphasis::Small)
-                .height(CARD_HEIGHT)
-                .pictures(
-                    member
-                        .shot
-                        .picture(context.thumbnails)
-                        .into_iter()
-                        .collect(),
-                )
+                .subtitle(if position == 0 { "Best" } else { "" })
+                .picture(member.shot.picture(context.thumbnails))
                 .placeholder(icons::PHOTO)
                 .on_press(Message::Toggle(member.shot.id));
-            if position == 0 {
-                card = card.kicker("Best");
-            }
             if self.chosen.contains(&member.shot.id) {
                 card = card.badge(icons::TRASH);
             }

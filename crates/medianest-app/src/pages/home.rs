@@ -1,8 +1,6 @@
 //! Home: the front page of a library. A cover from this day years ago, or a
-//! trip or moment chosen at random; then the moments of your life flowing
-//! downward, newest first. A trip is a large mosaic, a day out a wide card
-//! and every other moment a small one, so the size of a card tells how much
-//! it mattered.
+//! trip or moment chosen at random; then every trip and moment by year,
+//! newest first, each a card.
 
 use std::collections::HashMap;
 use std::hash::{BuildHasher, RandomState};
@@ -18,12 +16,11 @@ use medianest_service::moments::MOMENTS_PAGE_MIN_ITEMS;
 use medianest_service::{Library, Memory};
 
 use super::{Action, Command, Context, Counts, Destination, PhotoSet, Section, timeline};
-use crate::card::{Card, Emphasis};
+use crate::card::{self, Card};
 use crate::format;
 use crate::icons;
 use crate::menu::{Entry, Menu};
 use crate::moment_text;
-use crate::mosaic::Mosaic;
 use crate::shortcuts::{self, Shortcut};
 use crate::shot::Shot;
 use crate::theme::{self, size, space};
@@ -32,10 +29,6 @@ use crate::widgets::{self, Kind as ButtonKind};
 
 /// Widest the river grows; wider windows get margins instead.
 const MAX_WIDTH: f32 = 1180.0;
-const COLUMNS: usize = 4;
-const MIN_COLUMN_WIDTH: f32 = 180.0;
-/// A row of cards: the picture and the caption under it.
-const ROW_HEIGHT: f32 = 214.0;
 const COVER_HEIGHT: f32 = 380.0;
 /// Cards are made for this many more years whenever the reader nears the
 /// end of the ones made.
@@ -307,7 +300,7 @@ impl Home {
                 ),
                 widgets::icon_button(
                     icons::GRID,
-                    "All Photos",
+                    "Gallery",
                     Some(Message::Go(Destination::Section(Section::Gallery))),
                 ),
                 menu_button,
@@ -415,20 +408,18 @@ impl Home {
         );
         let picture = |shot: &Shot| shot.picture(thumbnails);
 
-        let cover_pictures: Vec<_> = match (&self.cover_picture, cover.shot) {
+        let cover_picture = match (&self.cover_picture, cover.shot) {
             (Some((uuid, picture)), Some(shot)) if *uuid == shot.uuid => {
-                vec![(picture.handle().clone(), shot.turns)]
+                Some((picture.handle().clone(), shot.turns))
             }
-            (_, Some(shot)) => picture(&shot).into_iter().collect(),
-            _ => Vec::new(),
+            (_, Some(shot)) => picture(&shot),
+            _ => None,
         };
         let mut content = column![
-            Card::new(&cover.title)
+            Card::hero(&cover.title, COVER_HEIGHT)
                 .kicker(&cover.kicker)
                 .subtitle(&cover.subtitle)
-                .pictures(cover_pictures)
-                .emphasis(Emphasis::Hero)
-                .height(COVER_HEIGHT)
+                .picture(cover_picture)
                 .on_press(Message::Open(cover.set.clone()))
         ]
         .spacing(space::XXL);
@@ -441,18 +432,12 @@ impl Home {
                     .iter()
                     .take_while(|entry| entry.year == year)
                     .count();
-            let mut mosaic = Mosaic::new(COLUMNS, MIN_COLUMN_WIDTH, ROW_HEIGHT);
-            for entry in &entries[start..end] {
-                mosaic = mosaic.push(
-                    1,
-                    1,
-                    Card::new(&entry.title)
-                        .subtitle(&entry.line)
-                        .pictures(entry.cover.iter().filter_map(picture).collect())
-                        .emphasis(Emphasis::Small)
-                        .on_press(Message::Open(entry.set.clone())),
-                );
-            }
+            let cards = card::grid(entries[start..end].iter().map(|entry| {
+                Card::new(&entry.title)
+                    .subtitle(&entry.line)
+                    .picture(entry.cover.as_ref().and_then(picture))
+                    .on_press(Message::Open(entry.set.clone()))
+            }));
             content = content.push(
                 column![
                     text(if year > 0 {
@@ -462,7 +447,7 @@ impl Home {
                     })
                     .size(size::TITLE)
                     .font(theme::SEMIBOLD),
-                    mosaic,
+                    cards,
                 ]
                 .spacing(space::M),
             );

@@ -1,7 +1,7 @@
-//! Cards: a picture, or a mosaic of three, with its title and a line about
-//! it underneath. Home, Tags, Places and Similar show their collections as
-//! cards, so every collection looks and behaves the same. The one card at
-//! the top of a page writes its title over the picture instead.
+//! Cards: a picture with its title and a line about it underneath. Home,
+//! Tags and Similar show their collections as cards, so every collection
+//! looks and behaves the same. The one card at the top of a page, the hero,
+//! writes its title over the picture instead.
 
 use iced::advanced::layout::{Limits, Node};
 use iced::advanced::renderer::{self, Quad};
@@ -13,7 +13,7 @@ use iced::mouse::{self, Cursor};
 use iced::widget::image::Handle;
 use iced::{
     Background, Border, Color, Element, Event, Length, Point, Radians, Rectangle, Renderer, Size,
-    Theme,
+    Theme, Vector,
 };
 
 use crate::grid::{draw_cover, label};
@@ -22,62 +22,43 @@ use crate::theme::{self, radius, size};
 
 /// Space between cards, in every collection.
 pub const GAP: f32 = 10.0;
-/// Space between the pictures of a mosaic, each rounded like a card.
-const MOSAIC_GAP: f32 = 4.0;
-
-/// How much a card says, which sets its type sizes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Emphasis {
-    /// One of many small cards.
-    Small,
-    Regular,
-    /// The large card at the top of a page.
-    Hero,
-}
-
-impl Emphasis {
-    fn title_size(self) -> f32 {
-        match self {
-            Self::Small => size::BODY,
-            Self::Regular => size::LEAD,
-            Self::Hero => size::HEADLINE,
-        }
-    }
-
-    fn padding(self) -> f32 {
-        match self {
-            Self::Small | Self::Regular => 0.0,
-            Self::Hero => 28.0,
-        }
-    }
-
-    /// The caption's height under the picture; the hero has none.
-    fn caption_height(self) -> f32 {
-        match self {
-            Self::Small => 46.0,
-            Self::Regular => 50.0,
-            Self::Hero => 0.0,
-        }
-    }
-
-    fn radius(self) -> f32 {
-        match self {
-            Self::Hero => radius::XL,
-            _ => radius::LARGE,
-        }
-    }
-}
+/// The widest a card in a collection grows before another column fits.
+pub const MAX_WIDTH: f32 = 300.0;
+/// A card's picture is this much as tall as it is wide.
+const PICTURE_RATIO: f32 = 0.75;
+/// The title and subtitle under a card's picture.
+const CAPTION_HEIGHT: f32 = 46.0;
+/// The space around the hero's words.
+const HERO_PADDING: f32 = 28.0;
 
 /// A picture of a card: its pixels and the quarter turns it is shown with.
 pub type Picture = (Handle, u8);
 
+/// The height of a card `width` wide, with its caption.
+#[must_use]
+pub fn height(width: f32) -> f32 {
+    (width * PICTURE_RATIO).round() + CAPTION_HEIGHT
+}
+
+/// Cards of one width in as many columns as fit, none wider than
+/// [`MAX_WIDTH`].
+pub fn grid<'a, Message: Clone + 'a>(
+    cards: impl IntoIterator<Item = Card<'a, Message>>,
+) -> Element<'a, Message> {
+    iced::widget::grid(cards.into_iter().map(Element::from))
+        .fluid(MAX_WIDTH)
+        .spacing(GAP)
+        .height(Length::Shrink)
+        .into()
+}
+
 pub struct Card<'a, Message> {
-    pictures: Vec<Picture>,
+    picture: Option<Picture>,
     kicker: Option<&'a str>,
     title: &'a str,
     subtitle: &'a str,
-    height: Length,
-    emphasis: Emphasis,
+    /// The hero's height; a card is as tall as its width sets.
+    hero: Option<f32>,
     placeholder: Option<Icon>,
     badge: Option<Icon>,
     on_press: Option<Message>,
@@ -92,33 +73,33 @@ impl<Message> std::fmt::Debug for Card<'_, Message> {
 }
 
 impl<'a, Message> Card<'a, Message> {
-    /// A card titled `title` that fills the space it is given. With no
-    /// pictures it shows its placeholder icon.
+    /// A card titled `title`, as wide as the space it is given. With no
+    /// picture it shows its placeholder icon.
     pub fn new(title: &'a str) -> Self {
         Self {
-            pictures: Vec::new(),
+            picture: None,
             kicker: None,
             title,
             subtitle: "",
-            height: Length::Fill,
-            emphasis: Emphasis::Regular,
+            hero: None,
             placeholder: None,
             badge: None,
             on_press: None,
         }
     }
 
-    /// One picture, or three for a mosaic; any other number shows the first.
-    #[must_use]
-    pub fn pictures(mut self, pictures: Vec<Picture>) -> Self {
-        self.pictures = pictures;
-        self
+    /// The large card at the top of a page, `height` tall, with its words
+    /// over the picture.
+    pub fn hero(title: &'a str, height: f32) -> Self {
+        Self {
+            hero: Some(height),
+            ..Self::new(title)
+        }
     }
 
-    /// A fixed height, for a card that stands alone.
     #[must_use]
-    pub fn height(mut self, height: f32) -> Self {
-        self.height = Length::Fixed(height);
+    pub fn picture(mut self, picture: Option<Picture>) -> Self {
+        self.picture = picture;
         self
     }
 
@@ -128,16 +109,10 @@ impl<'a, Message> Card<'a, Message> {
         self
     }
 
-    /// A short line above the title, such as "On this day".
+    /// A short line above the hero's title, such as "On this day".
     #[must_use]
     pub fn kicker(mut self, kicker: &'a str) -> Self {
         self.kicker = Some(kicker);
-        self
-    }
-
-    #[must_use]
-    pub fn emphasis(mut self, emphasis: Emphasis) -> Self {
-        self.emphasis = emphasis;
         self
     }
 
@@ -176,11 +151,13 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Card<'_, Message> {
     }
 
     fn size(&self) -> Size<Length> {
-        Size::new(Length::Fill, self.height)
+        Size::new(Length::Fill, Length::Shrink)
     }
 
     fn layout(&mut self, _tree: &mut Tree, _renderer: &Renderer, limits: &Limits) -> Node {
-        Node::new(limits.resolve(Length::Fill, self.height, Size::ZERO))
+        let width = limits.max().width;
+        let height = self.hero.unwrap_or_else(|| height(width));
+        Node::new(limits.resolve(Length::Fill, Length::Fixed(height), Size::ZERO))
     }
 
     fn update(
@@ -251,11 +228,15 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Card<'_, Message> {
             return;
         };
         let tokens = theme::tokens(theme);
-        let corner = self.emphasis.radius();
-        let caption = if self.title.is_empty() {
+        let corner = if self.hero.is_some() {
+            radius::XL
+        } else {
+            radius::LARGE
+        };
+        let caption = if self.hero.is_some() || self.title.is_empty() {
             0.0
         } else {
-            self.emphasis.caption_height()
+            CAPTION_HEIGHT
         };
         let card = bounds;
         let bounds = Rectangle {
@@ -263,61 +244,28 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Card<'_, Message> {
             ..card
         };
 
-        renderer.with_layer(clip, |renderer| {
-            match self.pictures.as_slice() {
-                [] => {
-                    renderer.fill_quad(
-                        Quad {
-                            bounds,
-                            border: Border::default().rounded(corner),
-                            ..Quad::default()
-                        },
-                        tokens.sunken,
+        renderer.with_layer(clip, |renderer| match &self.picture {
+            None => {
+                renderer.fill_quad(
+                    Quad {
+                        bounds,
+                        border: Border::default().rounded(corner),
+                        ..Quad::default()
+                    },
+                    tokens.sunken,
+                );
+                if let Some(icon) = self.placeholder {
+                    let edge = 32.0;
+                    let at = bounds.center() - Vector::new(edge / 2.0, edge / 2.0);
+                    renderer.draw_svg(
+                        Svg::new(icon.handle()).color(tokens.faint),
+                        Rectangle::new(at, Size::new(edge, edge)),
+                        clip,
                     );
-                    if let Some(icon) = self.placeholder {
-                        let edge = if self.emphasis == Emphasis::Small {
-                            32.0
-                        } else {
-                            48.0
-                        };
-                        let center = bounds.center();
-                        // Above the hero's title, so the two never overlap.
-                        let lift = if caption > 0.0 { 0.0 } else { 12.0 };
-                        let y = (center.y - edge / 2.0 - lift).max(bounds.y + 12.0);
-                        renderer.draw_svg(
-                            Svg::new(icon.handle()).color(tokens.faint),
-                            Rectangle::new(
-                                Point::new(center.x - edge / 2.0, y),
-                                Size::new(edge, edge),
-                            ),
-                            clip,
-                        );
-                    }
                 }
-                [first, second, third] if bounds.width > 3.0 * MOSAIC_GAP => {
-                    let left = ((bounds.width - MOSAIC_GAP) * 2.0 / 3.0).round();
-                    let right = bounds.width - left - MOSAIC_GAP;
-                    let half = ((bounds.height - MOSAIC_GAP) / 2.0).round();
-                    let big = Rectangle {
-                        width: left,
-                        ..bounds
-                    };
-                    let top = Rectangle {
-                        x: bounds.x + left + MOSAIC_GAP,
-                        width: right,
-                        height: half,
-                        ..bounds
-                    };
-                    let bottom = Rectangle {
-                        y: bounds.y + half + MOSAIC_GAP,
-                        height: bounds.height - half - MOSAIC_GAP,
-                        ..top
-                    };
-                    draw_cover(renderer, &first.0, big, clip, first.1, corner);
-                    draw_cover(renderer, &second.0, top, clip, second.1, corner);
-                    draw_cover(renderer, &third.0, bottom, clip, third.1, corner);
-                }
-                [first, ..] => draw_cover(renderer, &first.0, bounds, clip, first.1, corner),
+            }
+            Some((handle, turns)) => {
+                draw_cover(renderer, handle, bounds, clip, *turns, corner);
             }
         });
 
@@ -336,10 +284,10 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Card<'_, Message> {
                 );
             }
 
-            if caption > 0.0 {
+            if self.hero.is_some() {
+                self.draw_over(renderer, bounds, clip, corner, &tokens);
+            } else if caption > 0.0 {
                 self.draw_caption(renderer, bounds, clip, &tokens);
-            } else {
-                self.draw_text(renderer, bounds, clip, corner, &tokens);
             }
 
             if let Some(icon) = self.badge {
@@ -377,16 +325,15 @@ impl<Message> Card<'_, Message> {
     ) {
         use iced::advanced::text::Renderer as _;
 
-        let title_size = self.emphasis.title_size();
         let width = picture.width;
         let mut y = picture.y + picture.height + 8.0;
         renderer.fill_text(
-            label(self.title, title_size, theme::MEDIUM, width),
+            label(self.title, size::BODY, theme::MEDIUM, width),
             Point::new(picture.x, y),
             tokens.text,
             clip,
         );
-        y += title_size * 1.35;
+        y += size::BODY * 1.35;
         if !self.subtitle.is_empty() {
             renderer.fill_text(
                 label(self.subtitle, size::SMALL, theme::FONT, width),
@@ -397,8 +344,8 @@ impl<Message> Card<'_, Message> {
         }
     }
 
-    /// The title, subtitle and kicker over a shade at the bottom.
-    fn draw_text(
+    /// The hero's kicker, title and subtitle over a shade at the bottom.
+    fn draw_over(
         &self,
         renderer: &mut Renderer,
         bounds: Rectangle,
@@ -412,8 +359,8 @@ impl<Message> Card<'_, Message> {
         if self.title.is_empty() {
             return;
         }
-        let pad = self.emphasis.padding();
-        let title_size = self.emphasis.title_size();
+        let pad = HERO_PADDING;
+        let title_size = size::HEADLINE;
         let line = |size: f32| size * 1.35;
         let mut block = line(title_size);
         if !self.subtitle.is_empty() {
@@ -422,7 +369,7 @@ impl<Message> Card<'_, Message> {
         if self.kicker.is_some() {
             block += line(size::SMALL) + 2.0;
         }
-        let on_picture = !self.pictures.is_empty();
+        let on_picture = self.picture.is_some();
         let text_color = if on_picture {
             theme::ON_PHOTO
         } else {
@@ -493,63 +440,5 @@ impl<Message> Card<'_, Message> {
 impl<'a, Message: Clone + 'a> From<Card<'a, Message>> for Element<'a, Message> {
     fn from(card: Card<'a, Message>) -> Self {
         Element::new(card)
-    }
-}
-
-/// Places cards of the given `(width, height)` spans in a grid `columns`
-/// wide, each in the first free spot from the top, and returns their
-/// `(column, row)`.
-#[must_use]
-pub fn pack(spans: &[(usize, usize)], columns: usize) -> Vec<(usize, usize)> {
-    let columns = columns.max(1);
-    let mut taken: Vec<Vec<bool>> = Vec::new();
-    spans
-        .iter()
-        .map(|&(width, height)| {
-            let width = width.clamp(1, columns);
-            let height = height.max(1);
-            let mut row = 0;
-            loop {
-                while taken.len() < row + height {
-                    taken.push(vec![false; columns]);
-                }
-                let free = (0..=columns - width).find(|&column| {
-                    (row..row + height).all(|r| (column..column + width).all(|c| !taken[r][c]))
-                });
-                if let Some(column) = free {
-                    for line in &mut taken[row..row + height] {
-                        for cell in &mut line[column..column + width] {
-                            *cell = true;
-                        }
-                    }
-                    return (column, row);
-                }
-                row += 1;
-            }
-        })
-        .collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::pack;
-
-    #[test]
-    fn cards_fill_the_first_free_spot() {
-        // A large card, then small ones beside it, then a wide card below.
-        let spots = pack(&[(2, 2), (1, 1), (1, 1), (1, 1), (1, 1), (2, 1)], 4);
-        assert_eq!(spots, [(0, 0), (2, 0), (3, 0), (2, 1), (3, 1), (0, 2)]);
-    }
-
-    #[test]
-    fn a_wide_card_waits_for_a_row_it_fits_in() {
-        let spots = pack(&[(1, 1), (1, 1), (1, 1), (2, 1), (1, 1)], 4);
-        assert_eq!(spots, [(0, 0), (1, 0), (2, 0), (0, 1), (3, 0)]);
-    }
-
-    #[test]
-    fn spans_wider_than_the_grid_are_narrowed() {
-        let spots = pack(&[(2, 2), (1, 1), (2, 1)], 1);
-        assert_eq!(spots, [(0, 0), (0, 2), (0, 3)]);
     }
 }
