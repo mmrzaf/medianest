@@ -52,21 +52,22 @@ where you can pause or stop; stopping is always safe.
 ## Finding your way around
 
 MediaNest opens on **Home**: a large cover from this day in an earlier year,
-or else a trip or moment picked at random (it stays while the app is open), and below it your life by year. Trips
-are large cards showing three of their photos, days out are wide cards and
-every other moment is a small tile, so the size of a card tells how much it
-mattered. Click a card to see its photos; the back arrow, **Alt+Left** or
-**Alt+Home** brings you back.
+or else a trip or moment picked at random (it stays while the app is open),
+and below it your trips and moments by year, each a card with its name, when
+it was and how many items it holds. Click a card to see its photos; the back
+arrow, **Alt+Left** or **Alt+Home** brings you back.
 
-Two buttons float in the corner of Home: **Map** (Places, **Alt+1**) and
+The buttons at the top of Home open **Places** (**Alt+1**) and the
 **Gallery** (**Ctrl+G**), which holds every photo and is also where you
-search. The main menu holds everything else: Tags, Folders, Review, Trash
-and Library Health, with counts for the ones that need a look. A dot on the
-menu button shows while Review has something for you.
+search.
+The main menu holds everything else: Tags, Folders, Review, Trash and
+Library Health. A dot on the menu button shows while Review has something
+for you.
 
 ## Browsing
 
-The **Gallery** shows everything by date. The switcher above the grid narrows
+The **Gallery** shows everything by date; days with only a few photos sit
+side by side on one line. The switcher above the grid narrows
 it to **Favorites**, **Videos** or what was **Recently Added** (the last 30
 days) and back to **All**. Zoom with **Ctrl+plus/minus**,
 **Ctrl+scroll** or a pinch; when zoomed out, photos are grouped by month.
@@ -80,8 +81,8 @@ information panel (**i**) shows the date and where it came from, the camera,
 whose photo it is (camera, chats, screenshot, download or scan), the moment it
 belongs to, the place on a map, tags and every file location.
 
-Videos play in the viewer with GStreamer, so playback depends on the
-GStreamer plugins that your system provides. Live Photos and motion photos
+Videos play in the viewer, with the decoders that come with MediaNest; where
+the graphics card can decode a video, it does. Live Photos and motion photos
 have a **LIVE** button that plays their short video. In the grid, rest the pointer on a video
 and move it across the tile to scrub through frames sampled along the video; a
 thin bar shows how far in you are.
@@ -120,8 +121,9 @@ zone), or go back to the date read from each file.
 A **tag** is a word on a photo. You add tags yourself, and MediaNest also
 finds them by looking at your photos (see **Tagging by what photos show**
 below), so every photo can end up with tags. Select photos and press **T**,
-or type in the information panel. The **Tags** page shows every tag as a card
-with a photo from it; open one to see its photos. Its menu renames the tag,
+or type in the information panel. The **Tags** page shows each tag with
+photos as a card with a photo from it, and lists the tags no photo has yet
+by name underneath; open one to see its photos. Its menu renames the tag,
 changes what MediaNest looks for, merges it into another tag or deletes it.
 To take a tag off photos, select them on its page and choose **Not This
 Tag**.
@@ -222,8 +224,9 @@ All terms must match.
 **Places** shows a map with photos grouped by location. It opens on where
 your photos are; click a group to zoom in, and again to see the photos taken
 there. The list over the map names countries and cities; hide it with the
-list button. In a dark theme the map is dark too. Place names are looked up offline; the map
-images come from OpenStreetMap and can be turned off in **Preferences**.
+list button. Place names are looked up offline. Map images come from
+OpenStreetMap once you turn them on in **Preferences**; until then the map
+shows the outline of land, drawn from data that comes with MediaNest.
 
 ## Folders
 
