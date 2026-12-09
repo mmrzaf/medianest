@@ -1,16 +1,14 @@
 //! Removing originals after a move.
 
-use std::fs;
 use std::path::Path;
 
 use medianest_catalog::{FileLocation, Operation};
-use medianest_core::{
-    FileStamp, OperationKind, OperationState, OperationUuid, PathBytes, ReviewState,
-};
+use medianest_core::{OperationKind, OperationState, OperationUuid, PathBytes, ReviewState};
 
 use crate::control::Control;
 use crate::faults::{Checkpoint, hit};
-use crate::fsops::{hash_file, rename_no_replace, sync_dir};
+use crate::fsops::{hash_file, sync_dir};
+use crate::platform::{self, rename_no_replace};
 use crate::{Result, Vault, VaultError};
 
 /// How much to trust the library's copy before removing the original.
@@ -69,8 +67,8 @@ impl Vault<'_> {
             return Err(VaultError::CopyNotVerified);
         }
 
-        let current = match fs::symlink_metadata(&source) {
-            Ok(meta) => FileStamp::from_metadata(&meta),
+        let current = match platform::stamp(&source) {
+            Ok(current) => current,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 // Already gone: nothing to remove.
                 return self.complete_removal(operation);
@@ -117,8 +115,7 @@ impl Vault<'_> {
         let path = location.path();
         if check == CopyCheck::Unchanged && location.file.hash.as_ref() == Some(hash) {
             // Verified moments ago: the file untouched since proves it.
-            let untouched = fs::symlink_metadata(&path)
-                .map(|meta| FileStamp::from_metadata(&meta))
+            let untouched = platform::stamp(&path)
                 .is_ok_and(|now| location.file.stamp.same_file_unchanged(&now));
             if untouched {
                 return true;
@@ -130,9 +127,7 @@ impl Vault<'_> {
     /// Deletes the renamed-aside original after confirming it is the same file object.
     pub(crate) fn remove_aside(&self, operation: &mut Operation, aside: &Path) -> Result<()> {
         let stamp = operation.source_stamp.ok_or(VaultError::InvalidState)?;
-        let meta =
-            fs::symlink_metadata(aside).map_err(VaultError::io("could not inspect", aside))?;
-        let found = FileStamp::from_metadata(&meta);
+        let found = platform::stamp(aside).map_err(VaultError::io("could not inspect", aside))?;
         if !stamp.same_file_renamed(&found) {
             operation.state = OperationState::NeedsReview;
             operation.error =
@@ -140,7 +135,7 @@ impl Vault<'_> {
             self.write(|writer| writer.save_operation(operation))?;
             return Err(VaultError::SourceReplaced(aside.to_path_buf()));
         }
-        fs::remove_file(aside).map_err(VaultError::io("could not remove", aside))?;
+        platform::remove_file(aside).map_err(VaultError::io("could not remove", aside))?;
         if let Some(parent) = aside.parent() {
             sync_dir(parent)?;
         }

@@ -8,9 +8,9 @@ use std::path::Path;
 
 use medianest_core::{
     AssetId, AssetMetadata, AssetUuid, CaptureTime, Confidence, DateSource, FileId, FileStamp,
-    FileStatus, JobId, LibraryUuid, MediaKind, OperationUuid, PathBytes, Place, ReviewId,
-    ReviewKind, ReviewState, SourceId, SourceKind, SourceStatus, TagId, ThumbState, normalize_tag,
-    now_ms, tidy_tag,
+    FileStatus, JobId, LibraryUuid, MediaKind, OperationState, OperationUuid, PathBytes, Place,
+    ReviewId, ReviewKind, ReviewState, SourceId, SourceKind, SourceStatus, TagId, ThumbState,
+    normalize_tag, now_ms, tidy_tag,
 };
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, params};
 
@@ -908,8 +908,13 @@ impl Writer {
     /// Deletes finished journal rows older than `before_ms`.
     pub fn prune_operations(&mut self, before_ms: i64) -> Result<usize> {
         Ok(self.db.conn.execute(
-            "DELETE FROM operations WHERE state IN (8, 9, 11) AND updated_ms < ?",
-            [before_ms],
+            "DELETE FROM operations WHERE state IN (?1, ?2, ?3) AND updated_ms < ?4",
+            params![
+                OperationState::Completed.code(),
+                OperationState::Failed.code(),
+                OperationState::Cancelled.code(),
+                before_ms
+            ],
         )?)
     }
 
@@ -1450,34 +1455,34 @@ fn pair_live(transaction: &Transaction<'_>, asset: AssetId) -> Result<()> {
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()?;
-        if let Some((source, relpath)) = file {
-            if let Some(stem_end) = relpath.iter().rposition(|byte| *byte == b'.') {
-                let stem = &relpath[..=stem_end];
-                // Paths starting with "IMG_1234." sort between "IMG_1234." and
-                // "IMG_1234/" ('/' follows '.'), so the path index finds them.
-                let mut upper = stem.to_vec();
-                if let Some(last) = upper.last_mut() {
-                    *last = b'/';
-                }
-                let mut statement = transaction.prepare_cached(
+        if let Some((source, relpath)) = file
+            && let Some(stem_end) = relpath.iter().rposition(|byte| *byte == b'.')
+        {
+            let stem = &relpath[..=stem_end];
+            // Paths starting with "IMG_1234." sort between "IMG_1234." and
+            // "IMG_1234/" ('/' follows '.'), so the path index finds them.
+            let mut upper = stem.to_vec();
+            if let Some(last) = upper.last_mut() {
+                *last = b'/';
+            }
+            let mut statement = transaction.prepare_cached(
                     "SELECT a.id, a.duration_ms, f.relpath FROM files f JOIN assets a ON a.id = f.asset_id \
                      WHERE f.source_id = ? AND f.relpath >= ? AND f.relpath < ? AND a.kind != ? AND a.id != ?",
                 )?;
-                let candidates: Vec<(i64, Option<i64>, Vec<u8>)> = statement
-                    .query_map(params![source, stem, upper, kind, asset.get()], |row| {
-                        Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-                    })?
-                    .collect::<rusqlite::Result<_>>()?;
-                partner = candidates
-                    .into_iter()
-                    .filter(|(_, _, path)| {
-                        !path[stem.len()..].contains(&b'/') && !path[stem.len()..].contains(&b'.')
-                    })
-                    .find(|(_, other_duration, _)| {
-                        !is_photo || other_duration.is_none_or(|d| d <= 4_000)
-                    })
-                    .map(|(id, _, _)| id);
-            }
+            let candidates: Vec<(i64, Option<i64>, Vec<u8>)> = statement
+                .query_map(params![source, stem, upper, kind, asset.get()], |row| {
+                    Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+                })?
+                .collect::<rusqlite::Result<_>>()?;
+            partner = candidates
+                .into_iter()
+                .filter(|(_, _, path)| {
+                    !path[stem.len()..].contains(&b'/') && !path[stem.len()..].contains(&b'.')
+                })
+                .find(|(_, other_duration, _)| {
+                    !is_photo || other_duration.is_none_or(|d| d <= 4_000)
+                })
+                .map(|(id, _, _)| id);
         }
     }
     if let Some(partner) = partner {

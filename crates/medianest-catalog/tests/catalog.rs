@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use medianest_catalog::{
-    Db, LocalRange, MomentDraft, NewFile, PlaceName, ReviewSubject, Scope, Sort, TripDraft,
+    Area, Db, LocalRange, MomentDraft, NewFile, PlaceName, ReviewSubject, Scope, Sort, TripDraft,
     UserMetadata, View, Writer, flags,
 };
 use medianest_core::query::Query;
@@ -17,7 +17,7 @@ fn stamp(size: u64, inode: u64) -> FileStamp {
     FileStamp {
         size,
         mtime_ns: 1,
-        ctime_ns: 1,
+        ctime_ns: Some(1),
         btime_ns: Some(1),
         device: 1,
         inode,
@@ -293,6 +293,41 @@ fn search_filters_compose() {
     assert_eq!(fx.ids("in:family"), vec![video]);
     assert_eq!(fx.ids("format:png"), vec![screenshot]);
     assert_eq!(fx.ids("-date:2023"), vec![screenshot, video]);
+}
+
+#[test]
+fn an_area_holds_the_photos_taken_inside_it() {
+    let mut fx = Fixture::new();
+    let mut at = |name: &str, latitude: f64, longitude: f64| {
+        let mut meta = metadata(Format::Jpeg, "2023-07-14 12:00");
+        meta.location = GeoPoint::new(latitude, longitude, None);
+        fx.add(name, &meta, None)
+    };
+    let harbor = at("harbor.jpg", 41.38, 2.17);
+    let hills = at("hills.jpg", 41.42, 2.12);
+    let island = at("island.jpg", -17.7, 178.0);
+    let atoll = at("atoll.jpg", -17.6, -179.5);
+    fx.add("undated.jpg", &metadata(Format::Jpeg, ""), None);
+    let ids = |area: Area| {
+        let view = View {
+            scope: Scope::Area(area),
+            query: Query::default(),
+            sort: Sort::NewestFirst,
+        };
+        let mut ids = fx.writer.view_ids(&view).expect("view");
+        ids.sort();
+        ids
+    };
+    assert_eq!(
+        ids(Area::from_degrees(41.3, 2.0, 41.5, 2.3)),
+        vec![harbor, hills]
+    );
+    assert_eq!(ids(Area::from_degrees(41.4, 2.0, 41.5, 2.15)), vec![hills]);
+    assert_eq!(
+        ids(Area::from_degrees(-18.0, 177.0, -17.0, -179.0)),
+        vec![island, atoll],
+        "an area across the antimeridian wraps around"
+    );
 }
 
 #[test]

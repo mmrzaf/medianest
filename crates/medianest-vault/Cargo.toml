@@ -13,13 +13,20 @@ medianest-core.workspace = true
 medianest-media.workspace = true
 blake3.workspace = true
 chrono.workspace = true
-rustix.workspace = true
+dunce.workspace = true
+fs4.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 trash.workspace = true
 walkdir.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+rustix.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+winapi-util.workspace = true
 
 [dev-dependencies]
 image.workspace = true

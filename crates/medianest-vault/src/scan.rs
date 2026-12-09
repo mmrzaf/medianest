@@ -2,7 +2,6 @@
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
-use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 use medianest_catalog::{FileRecord, NewFile, ReviewSubject};
@@ -15,6 +14,7 @@ use walkdir::WalkDir;
 
 use crate::control::{Control, Progress};
 use crate::fsops::hash_file;
+use crate::platform;
 use crate::{Result, Vault, VaultError};
 
 /// Files catalogued per transaction during a scan.
@@ -45,7 +45,7 @@ pub struct ScanReport {
 /// own temporary files and system clutter from NAS boxes, Windows and macOS.
 #[must_use]
 pub fn is_ignored_name(name: &OsStr) -> bool {
-    let bytes = name.as_bytes();
+    let bytes = name.as_encoded_bytes();
     bytes.starts_with(b".")
         || matches!(
             bytes,
@@ -118,10 +118,9 @@ impl Vault<'_> {
             if excluded.contains(relpath.as_bytes()) {
                 continue;
             }
-            let Ok(metadata) = entry.metadata() else {
+            let Ok(stamp) = platform::stamp(entry.path()) else {
                 continue;
             };
-            let stamp = FileStamp::from_metadata(&metadata);
             report.found += 1;
             seen.insert(relpath.as_bytes().to_vec());
             match known.get(relpath.as_bytes()) {
@@ -159,13 +158,11 @@ impl Vault<'_> {
                     self.write(|writer| {
                         writer.update_file_stamp(file, &stamp, FileStatus::Unverified)
                     })?;
-                    if !had_hash {
-                        if let Ok(metadata) = probe(entry.path()) {
-                            self.write(|writer| {
-                                writer.refresh_metadata(asset, &metadata)?;
-                                writer.set_thumbnail(asset, ThumbState::Pending, None, None)
-                            })?;
-                        }
+                    if !had_hash && let Ok(metadata) = probe(entry.path()) {
+                        self.write(|writer| {
+                            writer.refresh_metadata(asset, &metadata)?;
+                            writer.set_thumbnail(asset, ThumbState::Pending, None, None)
+                        })?;
                     }
                     report.modified += 1;
                 }
@@ -208,11 +205,11 @@ impl Vault<'_> {
                     matched = Some(record.id);
                     break;
                 }
-                if let Some(hash) = record.hash {
-                    if hash_file(&candidate.path, control).is_ok_and(|(found, _)| found == hash) {
-                        matched = Some(record.id);
-                        break;
-                    }
+                if let Some(hash) = record.hash
+                    && hash_file(&candidate.path, control).is_ok_and(|(found, _)| found == hash)
+                {
+                    matched = Some(record.id);
+                    break;
                 }
             }
             match matched {
@@ -314,9 +311,7 @@ impl Vault<'_> {
 /// Folders that must not be added as sources: the library itself, a folder
 /// inside it, or a folder containing it.
 pub(crate) fn check_source_folder(library_root: &Path, folder: &Path) -> Result<PathBuf> {
-    let folder = folder
-        .canonicalize()
-        .map_err(VaultError::io("could not open", folder))?;
+    let folder = dunce::canonicalize(folder).map_err(VaultError::io("could not open", folder))?;
     if !folder.is_dir() {
         return Err(VaultError::NotAFolder(folder));
     }

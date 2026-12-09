@@ -24,6 +24,8 @@ pub enum VaultError {
     AlreadyALibrary(PathBuf),
     #[error("this library was created by a newer version of MediaNest")]
     LibraryTooNew,
+    #[error("this library belongs to MediaNest on {0}; open it there")]
+    OtherSystem(String),
     #[error("the library is open in another MediaNest window or program")]
     Locked,
     #[error("libraries cannot live on network storage ({0}); choose a local or USB disk")]

@@ -4,9 +4,8 @@ use std::fs::{self, File, Metadata};
 use std::io::{self, Read, Write};
 use std::path::Path;
 
-use rustix::fs::{CWD, Mode, OFlags, RenameFlags};
-
 use crate::control::{Control, Progress};
+use crate::platform::{self, Opened};
 use crate::{Result, VaultError};
 
 const BUFFER: usize = 1 << 20;
@@ -17,23 +16,11 @@ pub const SPACE_RESERVE: u64 = 512 << 20;
 
 /// Opens an existing regular file for reading without following a final symlink.
 pub fn open_regular(path: &Path) -> Result<(File, Metadata)> {
-    let fd = rustix::fs::open(
-        path,
-        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-        Mode::empty(),
-    )
-    .map_err(|errno| {
-        if errno == rustix::io::Errno::LOOP {
-            VaultError::Symlink(path.to_path_buf())
-        } else {
-            VaultError::Io {
-                action: "could not open",
-                path: path.to_path_buf(),
-                source: errno.into(),
-            }
-        }
-    })?;
-    let file = File::from(fd);
+    let file = match platform::open_no_follow(path) {
+        Ok(Opened::File(file)) => file,
+        Ok(Opened::Link) => return Err(VaultError::Symlink(path.to_path_buf())),
+        Err(error) => return Err(VaultError::io("could not open", path)(error)),
+    };
     let metadata = file
         .metadata()
         .map_err(VaultError::io("could not inspect", path))?;
@@ -129,17 +116,23 @@ pub fn copy_hashed(
     destination
         .sync_all()
         .map_err(VaultError::io("could not flush", destination_path))?;
-    // A later read-back should come from the disk, not from the page cache.
-    // The kernel may ignore the hint, which only makes the check cheaper.
-    let _ = rustix::fs::fadvise(&*destination, 0, None, rustix::fs::Advice::DontNeed);
+    platform::drop_cached(destination);
     Ok((*hasher.finalize().as_bytes(), total))
+}
+
+/// Flushes a file's content to disk. Windows flushes only files opened for
+/// writing, so the file is opened that way; nothing is written.
+pub fn sync_file(path: &Path) -> Result<()> {
+    File::options()
+        .write(true)
+        .open(path)
+        .and_then(|file| file.sync_all())
+        .map_err(VaultError::io("could not flush", path))
 }
 
 /// Flushes a directory entry change (create, rename, unlink) to disk.
 pub fn sync_dir(path: &Path) -> Result<()> {
-    File::open(path)
-        .and_then(|dir| dir.sync_all())
-        .map_err(VaultError::io("could not flush folder", path))
+    platform::sync_dir(path).map_err(VaultError::io("could not flush folder", path))
 }
 
 /// Creates `dir` and any missing parents, and makes every new entry durable.
@@ -163,44 +156,6 @@ pub fn create_dir_all_durable(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Renames `from` to `to`, failing if `to` exists. Never overwrites.
-pub fn rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {
-    match rustix::fs::renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE) {
-        Ok(()) => Ok(()),
-        Err(errno) if errno == rustix::io::Errno::INVAL || errno == rustix::io::Errno::NOSYS => {
-            // The filesystem lacks atomic no-replace renames: a hard link
-            // also refuses to replace, then the old name is removed.
-            fs::hard_link(from, to)?;
-            fs::remove_file(from)
-        }
-        Err(errno) => Err(errno.into()),
-    }
-}
-
-/// Bytes an unprivileged user can still write on the filesystem holding `path`.
-pub fn available_space(path: &Path) -> Result<u64> {
-    let stat = rustix::fs::statvfs(path).map_err(|errno| VaultError::Io {
-        action: "could not measure free space on",
-        path: path.to_path_buf(),
-        source: errno.into(),
-    })?;
-    Ok(stat.f_bavail.saturating_mul(stat.f_frsize))
-}
-
-/// Whether files can be removed from the folder `dir`: it is writable and its
-/// filesystem is not mounted read-only.
-pub fn can_remove_from(dir: &Path) -> bool {
-    let writable = rustix::fs::access(
-        dir,
-        rustix::fs::Access::WRITE_OK | rustix::fs::Access::EXEC_OK,
-    )
-    .is_ok();
-    let read_only = rustix::fs::statvfs(dir)
-        .map(|stat| stat.f_flag.contains(rustix::fs::StatVfsMountFlags::RDONLY))
-        .unwrap_or(false);
-    writable && !read_only
-}
-
 /// Creates a new file that must not already exist.
 pub fn create_new(path: &Path) -> Result<File> {
     File::options()
@@ -208,25 +163,6 @@ pub fn create_new(path: &Path) -> Result<File> {
         .create_new(true)
         .open(path)
         .map_err(VaultError::io("could not create", path))
-}
-
-/// Filesystems where SQLite locking and durable writes are unreliable.
-pub fn network_filesystem(path: &Path) -> Option<&'static str> {
-    let stat = rustix::fs::statfs(path).ok()?;
-    #[allow(clippy::cast_sign_loss, clippy::unnecessary_cast)]
-    let kind = stat.f_type as u64;
-    match kind {
-        0x6969 => Some("NFS"),
-        0x517B => Some("SMB"),
-        0xFF53_4D42 => Some("CIFS"),
-        0xFE53_4D42 => Some("SMB2"),
-        0x0102_1997 => Some("9P"),
-        0x5346_414F => Some("AFS"),
-        0x7375_7245 => Some("Coda"),
-        0x0BD0_0BD0 => Some("Lustre"),
-        0x1937_0128 => Some("GlusterFS"),
-        _ => None,
-    }
 }
 
 #[cfg(test)]
@@ -251,15 +187,6 @@ mod tests {
     }
 
     #[test]
-    fn measures_free_space_and_removability() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        assert!(available_space(dir.path()).expect("space") > 0);
-        assert!(can_remove_from(dir.path()));
-        assert!(available_space(&dir.path().join("missing")).is_err());
-        assert!(!can_remove_from(&dir.path().join("missing")));
-    }
-
-    #[test]
     fn creates_nested_folders_once() {
         let dir = tempfile::tempdir().expect("tempdir");
         let nested = dir.path().join("2023/07/01");
@@ -271,28 +198,22 @@ mod tests {
         assert!(create_dir_all_durable(&file.join("inside")).is_err());
     }
 
+    #[cfg(unix)]
     #[test]
-    fn renames_never_replace() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let a = dir.path().join("a");
-        let b = dir.path().join("b");
-        fs::write(&a, b"a").expect("write");
-        fs::write(&b, b"b").expect("write");
-        assert!(rename_no_replace(&a, &b).is_err());
-        assert_eq!(fs::read(&b).expect("read"), b"b");
-        let c = dir.path().join("c");
-        rename_no_replace(&a, &c).expect("rename");
-        assert!(!a.exists() && c.exists());
-    }
-
-    #[test]
-    fn refuses_symlinks_and_cancels() {
+    fn refuses_symlinks() {
         let dir = tempfile::tempdir().expect("tempdir");
         let real = dir.path().join("real");
         fs::write(&real, b"x").expect("write");
         let link = dir.path().join("link");
         std::os::unix::fs::symlink(&real, &link).expect("symlink");
         assert!(matches!(open_regular(&link), Err(VaultError::Symlink(_))));
+    }
+
+    #[test]
+    fn hashing_stops_when_cancelled() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let real = dir.path().join("real");
+        fs::write(&real, b"x").expect("write");
         let control = Control::new();
         control.cancel();
         assert!(matches!(

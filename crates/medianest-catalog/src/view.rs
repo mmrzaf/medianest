@@ -19,6 +19,40 @@ pub enum Scope {
     },
     /// Assets added since this time.
     AddedSince(i64),
+    /// Assets taken inside this area of the map.
+    Area(Area),
+}
+
+/// A part of the map, in millionths of a degree, so views compare exactly.
+/// An area across the antimeridian has `west > east`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Area {
+    pub south: i32,
+    pub west: i32,
+    pub north: i32,
+    pub east: i32,
+}
+
+impl Area {
+    const UNIT: f64 = 1_000_000.0;
+
+    /// The area between these edges, in degrees.
+    #[must_use]
+    pub fn from_degrees(south: f64, west: f64, north: f64, east: f64) -> Self {
+        #[allow(clippy::cast_possible_truncation)]
+        let micro =
+            |degrees: f64, limit: f64| (degrees.clamp(-limit, limit) * Self::UNIT).round() as i32;
+        Self {
+            south: micro(south, 90.0),
+            west: micro(west, 180.0),
+            north: micro(north, 90.0),
+            east: micro(east, 180.0),
+        }
+    }
+
+    fn degrees(value: i32) -> f64 {
+        f64::from(value) / Self::UNIT
+    }
 }
 
 /// Ordering of a view.
@@ -225,7 +259,7 @@ pub(crate) fn compile(view: &View) -> CompiledView {
     let from = String::from("FROM assets a");
     let mut conditions: Vec<String> = Vec::new();
     match &view.scope {
-        Scope::Library | Scope::AddedSince(_) => {
+        Scope::Library | Scope::AddedSince(_) | Scope::Area(_) => {
             conditions.push("a.trashed_ms IS NULL".into());
             conditions.push("a.live_component = 0".into());
             if !view.query.wants_hidden() {
@@ -234,6 +268,18 @@ pub(crate) fn compile(view: &View) -> CompiledView {
             if let Scope::AddedSince(since) = view.scope {
                 params.push(Value::Integer(since));
                 conditions.push("a.added_ms >= ?".into());
+            }
+            if let Scope::Area(area) = view.scope {
+                params.push(Value::Real(Area::degrees(area.south)));
+                params.push(Value::Real(Area::degrees(area.north)));
+                conditions.push("a.latitude BETWEEN ? AND ?".into());
+                params.push(Value::Real(Area::degrees(area.west)));
+                params.push(Value::Real(Area::degrees(area.east)));
+                conditions.push(if area.west <= area.east {
+                    "a.longitude BETWEEN ? AND ?".into()
+                } else {
+                    "(a.longitude >= ? OR a.longitude <= ?)".into()
+                });
             }
         }
         Scope::Trash => conditions.push("a.trashed_ms IS NOT NULL".into()),

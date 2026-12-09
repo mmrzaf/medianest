@@ -4,19 +4,24 @@
 //! journaled state. It removes the original of a move only after the same
 //! checks as at import time. Running it twice has the same effect as running
 //! it once.
+//!
+//! Where a rename cannot refuse to replace by itself, it first reserves the
+//! new name with an empty file (see `platform::rename_no_replace`). An
+//! interruption between the two steps leaves that empty file under a name the
+//! operation was renaming into; recovery removes it before judging what is on
+//! disk. Photos and videos are never empty, so it cannot be one of them.
 
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use medianest_catalog::{Operation, ReviewSubject};
-use medianest_core::{
-    AssetMetadata, FileStamp, OperationKind, OperationState, PathBytes, ReviewKind,
-};
+use medianest_core::{AssetMetadata, OperationKind, OperationState, PathBytes, ReviewKind};
 use medianest_media::ProbeError;
 
 use crate::control::Control;
-use crate::fsops::hash_file;
+use crate::fsops::{hash_file, sync_dir};
 use crate::import::temp_name;
+use crate::naming::with_hash_suffix;
+use crate::platform;
 use crate::{ImportOutcome, Result, Vault, VaultError};
 
 /// What recovery did.
@@ -104,10 +109,10 @@ impl Vault<'_> {
 
     fn roll_back(&self, operation: &mut Operation, reason: &str) -> Result<Outcome> {
         if let Some(temp) = self.temp_of(operation) {
-            match fs::remove_file(&temp) {
+            match platform::remove_file(&temp) {
                 Ok(()) => {
                     if let Some(parent) = temp.parent() {
-                        let _ = crate::fsops::sync_dir(parent);
+                        sync_dir(parent)?;
                     }
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -167,11 +172,6 @@ impl Vault<'_> {
             .as_ref()
             .map(PathBytes::to_path_buf)
             .ok_or(VaultError::InvalidState)?;
-        let stamp_of = |path: &Path| {
-            fs::symlink_metadata(path)
-                .ok()
-                .map(|meta| FileStamp::from_metadata(&meta))
-        };
         let (Some(hash), Some(destination)) = (hash, self.destination_of(operation)) else {
             // Interrupted before the content was hashed: nothing was moved.
             return self.roll_back(
@@ -179,28 +179,19 @@ impl Vault<'_> {
                 "interrupted before the rename; the original is untouched",
             );
         };
-        let at_source = stamp_of(&source);
-        let at_destination = stamp_of(&destination);
-        match (at_source, at_destination) {
+        let stamp_at = |path: &Path| platform::stamp(path).ok();
+        if stamp_at(&source).is_some_and(|original| stamp.same_file_unchanged(&original)) {
+            self.clear_reservation(&destination)?;
+        }
+        if stamp_at(&destination).is_some_and(|placed| stamp.same_file_renamed(&placed)) {
+            // Putting the original back was interrupted.
+            self.clear_reservation(&source)?;
+        }
+        match (stamp_at(&source), stamp_at(&destination)) {
             (Some(original), None) if stamp.same_file_unchanged(&original) => self.roll_back(
                 operation,
                 "interrupted before the rename; the original is untouched",
             ),
-            (Some(original), Some(placed))
-                if original.device == placed.device && original.inode == placed.inode =>
-            {
-                // The rename was a link followed by an unlink and stopped in
-                // between: two names for one file. Finish the unlink.
-                if !self.has_content(&destination, &hash) {
-                    return self
-                        .needs_review(operation, "the moved file does not match the original");
-                }
-                fs::remove_file(&source).map_err(VaultError::io("could not remove", &source))?;
-                if let Some(parent) = source.parent() {
-                    crate::fsops::sync_dir(parent)?;
-                }
-                self.finish_rename(operation, &destination, probe)
-            }
             (None, Some(placed))
                 if stamp.same_file_renamed(&placed) && self.has_content(&destination, &hash) =>
             {
@@ -211,6 +202,34 @@ impl Vault<'_> {
                 "the original and its library copy do not match what was journaled",
             ),
         }
+    }
+
+    /// Removes the empty file an interrupted rename reserved at `path`.
+    fn clear_reservation(&self, path: &Path) -> Result<()> {
+        if platform::clear_reservation(path).map_err(VaultError::io("could not remove", path))?
+            && let Some(parent) = path.parent()
+        {
+            sync_dir(parent)?;
+        }
+        Ok(())
+    }
+
+    /// Where a copy of `operation` may have been installed: its planned name,
+    /// or that name with a hash suffix when the plain name was taken.
+    fn install_candidates(
+        &self,
+        operation: &Operation,
+        hash: &[u8; 32],
+    ) -> Vec<(PathBytes, PathBuf)> {
+        operation
+            .dest_relpath
+            .iter()
+            .flat_map(|relpath| [relpath.clone(), with_hash_suffix(relpath, hash)])
+            .map(|relpath| {
+                let path = self.layout.media().join(relpath.as_path());
+                (relpath, path)
+            })
+            .collect()
     }
 
     fn has_content(&self, path: &Path, hash: &[u8; 32]) -> bool {
@@ -243,7 +262,7 @@ impl Vault<'_> {
             return self.recover_rename(operation, probe);
         }
         match operation.state {
-            OperationState::Planned | OperationState::Copying => self.roll_back(
+            OperationState::Planned => self.roll_back(
                 operation,
                 "interrupted before the copy was complete; the original is untouched",
             ),
@@ -258,20 +277,23 @@ impl Vault<'_> {
                             "the interrupted copy was incomplete; the original is untouched",
                         );
                     }
+                    for (_, candidate) in self.install_candidates(operation, &hash) {
+                        self.clear_reservation(&candidate)?;
+                    }
                     let metadata = self.metadata_for(operation, &temp, probe);
                     let outcome =
                         self.finish_from_verified(operation, &metadata, &Control::new())?;
                     return Ok(Self::from_outcome(&outcome));
                 }
-                // The rename may have happened just before the interruption.
+                // The rename may have happened just before the interruption,
+                // under the planned name or, if that was taken, the suffixed one.
                 let installed = self
-                    .destination_of(operation)
-                    .filter(|path| path.is_file())
-                    .filter(|path| {
-                        hash_file(path, &Control::new()).is_ok_and(|(found, _)| found == hash)
-                    });
+                    .install_candidates(operation, &hash)
+                    .into_iter()
+                    .find(|(_, path)| path.is_file() && self.has_content(path, &hash));
                 match installed {
-                    Some(destination) => {
+                    Some((relpath, destination)) => {
+                        operation.dest_relpath = Some(relpath);
                         let metadata = self.metadata_for(operation, &destination, probe);
                         let outcome =
                             self.catalog_installed(operation, &metadata, &Control::new())?;
@@ -281,30 +303,6 @@ impl Vault<'_> {
                         operation,
                         "the interrupted copy was not found; the original is untouched",
                     ),
-                }
-            }
-            OperationState::Installed => {
-                let hash = operation.hash.ok_or(VaultError::InvalidState)?;
-                let destination = self
-                    .destination_of(operation)
-                    .filter(|path| path.is_file())
-                    .filter(|path| {
-                        hash_file(path, &Control::new()).is_ok_and(|(found, _)| found == hash)
-                    });
-                match destination {
-                    Some(destination) => {
-                        let metadata = self.metadata_for(operation, &destination, probe);
-                        let outcome =
-                            self.catalog_installed(operation, &metadata, &Control::new())?;
-                        Ok(Self::from_outcome(&outcome))
-                    }
-                    None => {
-                        self.escalate(
-                            operation,
-                            "the installed copy is missing or does not match the original",
-                        )?;
-                        Ok(Outcome::Review)
-                    }
                 }
             }
             OperationState::Catalogued => {
@@ -334,6 +332,16 @@ impl Vault<'_> {
             OperationState::Removing => {
                 let aside = operation.aside_path.as_ref().map(PathBytes::to_path_buf);
                 let source = operation.source_path.as_ref().map(PathBytes::to_path_buf);
+                let original_in_place =
+                    source
+                        .as_ref()
+                        .zip(operation.source_stamp)
+                        .is_some_and(|(source, stamp)| {
+                            platform::stamp(source).is_ok_and(|now| stamp.same_file_renamed(&now))
+                        });
+                if let Some(aside) = aside.as_ref().filter(|_| original_in_place) {
+                    self.clear_reservation(aside)?;
+                }
                 match (aside.filter(|path| path.is_file()), source) {
                     (Some(aside), _) => {
                         self.remove_aside(operation, &aside)?;

@@ -1,7 +1,3 @@
-use std::fs::Metadata;
-use std::os::unix::fs::MetadataExt;
-use std::time::UNIX_EPOCH;
-
 use serde::{Deserialize, Serialize};
 
 use crate::{AssetSource, CaptureTime, Format, MediaKind};
@@ -189,11 +185,16 @@ fn tidy_make(make: &str) -> String {
 }
 
 /// Identity and modification stamp of a file, used to notice replacement or edits.
+///
+/// Built by `medianest_vault::stamp`, which knows how each operating system
+/// identifies a file: device and inode on Linux, volume serial number and file
+/// index on Windows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileStamp {
     pub size: u64,
     pub mtime_ns: i64,
-    pub ctime_ns: i64,
+    /// Status change time, which Windows does not report.
+    pub ctime_ns: Option<i64>,
     /// Birth time, when the filesystem records it.
     pub btime_ns: Option<i64>,
     pub device: u64,
@@ -201,39 +202,25 @@ pub struct FileStamp {
 }
 
 impl FileStamp {
-    #[must_use]
-    pub fn from_metadata(metadata: &Metadata) -> Self {
-        let btime_ns = metadata
-            .created()
-            .ok()
-            .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-            .and_then(|duration| i64::try_from(duration.as_nanos()).ok());
-        Self {
-            size: metadata.len(),
-            mtime_ns: metadata.mtime().saturating_mul(1_000_000_000) + metadata.mtime_nsec(),
-            ctime_ns: metadata.ctime().saturating_mul(1_000_000_000) + metadata.ctime_nsec(),
-            btime_ns,
-            device: metadata.dev(),
-            inode: metadata.ino(),
-        }
-    }
-
     /// The same file object, untouched since the stamp was taken.
     ///
     /// Inode numbers are reused immediately on many filesystems, so the change
-    /// time and, where available, the birth time are compared as well. A file
-    /// deleted and recreated with identical bytes therefore does not match.
+    /// and birth times are compared as well, where the system records them. A
+    /// file deleted and recreated with identical bytes therefore does not
+    /// match. (NTFS file indexes carry a sequence number, so Windows notices a
+    /// recreated file by its index alone.)
     #[must_use]
     pub fn same_file_unchanged(&self, other: &Self) -> bool {
+        let agree = |a: Option<i64>, b: Option<i64>| match (a, b) {
+            (Some(a), Some(b)) => a == b,
+            _ => true,
+        };
         self.device == other.device
             && self.inode == other.inode
             && self.size == other.size
             && self.mtime_ns == other.mtime_ns
-            && self.ctime_ns == other.ctime_ns
-            && match (self.btime_ns, other.btime_ns) {
-                (Some(a), Some(b)) => a == b,
-                _ => true,
-            }
+            && agree(self.ctime_ns, other.ctime_ns)
+            && agree(self.btime_ns, other.btime_ns)
     }
 
     /// The same file object after a rename. A rename updates the change time
@@ -307,13 +294,13 @@ mod tests {
         let base = FileStamp {
             size: 10,
             mtime_ns: 1,
-            ctime_ns: 2,
+            ctime_ns: Some(2),
             btime_ns: Some(3),
             device: 1,
             inode: 7,
         };
         let recreated = FileStamp {
-            ctime_ns: 5,
+            ctime_ns: Some(5),
             btime_ns: Some(5),
             ..base
         };

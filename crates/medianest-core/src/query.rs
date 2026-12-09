@@ -268,28 +268,27 @@ impl Query {
         while index < tokens.len() {
             let token = &tokens[index];
             // "july 2023" and "2023 july" read as one month.
-            if !token.negated && token.key.is_none() && !token.quoted {
-                if let Some(next) = tokens
+            if !token.negated
+                && token.key.is_none()
+                && !token.quoted
+                && let Some(next) = tokens
                     .get(index + 1)
                     .filter(|next| !next.negated && next.key.is_none() && !next.quoted)
-                {
-                    let pair = month_from_name(&token.value)
-                        .zip(plausible_year(&next.value))
-                        .or_else(|| {
-                            plausible_year(&token.value)
-                                .zip(month_from_name(&next.value))
-                                .map(|(y, m)| (m, y))
-                        });
-                    if let Some(range) =
-                        pair.and_then(|(month, year)| DateRange::month(year, month))
-                    {
-                        terms.push(Term {
-                            negated: false,
-                            filter: Filter::Date(range),
-                        });
-                        index += 2;
-                        continue;
-                    }
+            {
+                let pair = month_from_name(&token.value)
+                    .zip(plausible_year(&next.value))
+                    .or_else(|| {
+                        plausible_year(&token.value)
+                            .zip(month_from_name(&next.value))
+                            .map(|(y, m)| (m, y))
+                    });
+                if let Some(range) = pair.and_then(|(month, year)| DateRange::month(year, month)) {
+                    terms.push(Term {
+                        negated: false,
+                        filter: Filter::Date(range),
+                    });
+                    index += 2;
+                    continue;
                 }
             }
             if let Some(term) = token_to_term(token, today) {

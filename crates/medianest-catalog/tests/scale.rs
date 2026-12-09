@@ -58,7 +58,7 @@ fn metadata(rng: &mut Rng, index: u64) -> AssetMetadata {
     if rng.below(3) > 0 {
         let cities = [
             ("Paris", "France", "FR", 48.85, 2.35),
-            ("Tehran", "Iran", "IR", 35.69, 51.39),
+            ("Lisbon", "Portugal", "PT", 38.72, -9.14),
             ("Tokyo", "Japan", "JP", 35.68, 139.69),
             ("New York City", "United States", "US", 40.71, -74.0),
             ("Rome", "Italy", "IT", 41.9, 12.5),
@@ -108,7 +108,7 @@ fn fill(writer: &mut Writer, dir: &Path) {
                     stamp: FileStamp {
                         size: 2_000_000 + rng.below(3_000_000),
                         mtime_ns: 1,
-                        ctime_ns: 1,
+                        ctime_ns: Some(1),
                         btime_ns: None,
                         device: 1,
                         inode: i + 1,

@@ -63,7 +63,7 @@ pub struct Moment {
 /// What a moment is called, before wording and translation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MomentName {
-    /// Where it happened, such as "Karaj".
+    /// Where it happened, such as "Sintra".
     Place(String),
     /// What its pictures mostly show, such as "Beach".
     Tag(String),

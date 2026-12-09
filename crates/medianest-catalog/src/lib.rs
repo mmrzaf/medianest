@@ -32,5 +32,5 @@ pub use records::{
     Operation, ReviewItem, Source, Tag, ThumbnailWork, TimelineItem, flags,
 };
 pub use vectors::{ModelScale, VectorStore};
-pub use view::{Scope, Sort, View};
+pub use view::{Area, Scope, Sort, View};
 pub use writer::{Added, NewFile, ReviewSubject, UserMetadata, Writer};

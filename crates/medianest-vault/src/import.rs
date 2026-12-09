@@ -1,22 +1,22 @@
 //! Verified, journaled copies into the managed folder.
 
 use std::ffi::OsStr;
-use std::fs;
 use std::path::Path;
 
 use medianest_catalog::{FileLocation, NewFile, Operation, ReviewSubject};
 use medianest_core::{
-    AssetId, AssetMetadata, FileId, FileStamp, FileStatus, OperationKind, OperationState,
-    OperationUuid, PathBytes, ReviewKind, SourceKind,
+    AssetId, AssetMetadata, FileId, FileStatus, OperationKind, OperationState, OperationUuid,
+    PathBytes, ReviewKind, SourceKind,
 };
 
 use crate::control::Control;
 use crate::faults::{Checkpoint, hit};
 use crate::fsops::{
-    SPACE_RESERVE, available_space, copy_hashed, create_dir_all_durable, create_new, hash_file,
-    open_regular, rename_no_replace, sync_dir,
+    SPACE_RESERVE, copy_hashed, create_dir_all_durable, create_new, hash_file, open_regular,
+    sync_dir,
 };
 use crate::naming::{managed_relpath, with_hash_suffix};
+use crate::platform::{self, rename_no_replace};
 use crate::removal::CopyCheck;
 use crate::{Result, Vault, VaultError};
 
@@ -73,14 +73,19 @@ impl Vault<'_> {
         }
     }
 
+    /// Removes a temporary copy. One left behind is harmless: recovery and
+    /// the next import of its file both clean it up.
     fn remove_temp(&self, path: &Path) {
-        if let Err(error) = fs::remove_file(path) {
-            if error.kind() != std::io::ErrorKind::NotFound {
+        match platform::remove_file(path) {
+            Ok(()) => {
+                if let Some(Err(error)) = path.parent().map(sync_dir) {
+                    tracing::warn!(%error, "could not flush the removal of a temporary copy");
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
                 tracing::warn!(path = %path.display(), %error, "could not remove a temporary copy");
             }
-        }
-        if let Some(parent) = path.parent() {
-            let _ = sync_dir(parent);
         }
     }
 
@@ -101,7 +106,9 @@ impl Vault<'_> {
     /// not fit, so a full disk stops an import instead of failing every file.
     fn ensure_space(&self, size: u64) -> Result<()> {
         let media = self.layout.media();
-        if available_space(&media)? < size.saturating_add(SPACE_RESERVE) {
+        let available = platform::available_space(&media)
+            .map_err(VaultError::io("could not measure free space on", &media))?;
+        if available < size.saturating_add(SPACE_RESERVE) {
             return Err(VaultError::NoSpace(media));
         }
         Ok(())
@@ -127,16 +134,16 @@ impl Vault<'_> {
     ) -> Result<ImportOutcome> {
         control.checkpoint()?;
         let (mut source_file, source_metadata) = open_regular(source)?;
-        let source = source
-            .canonicalize()
-            .map_err(VaultError::io("could not resolve", source))?;
+        let source =
+            dunce::canonicalize(source).map_err(VaultError::io("could not resolve", source))?;
         if self.layout.contains(&source) {
             return Err(VaultError::InsideLibrary(source));
         }
-        let stamp = FileStamp::from_metadata(&source_metadata);
+        let stamp = platform::stamp_of(&source_file)
+            .map_err(VaultError::io("could not inspect", &source))?;
         let file_name = source.file_name().unwrap_or_else(|| OsStr::new("unnamed"));
         let relpath = managed_relpath(metadata, file_name);
-        let renamable = mode == ImportMode::Move && self.can_rename(&source_metadata);
+        let renamable = mode == ImportMode::Move && self.can_rename(&source_file, &stamp);
         let kind = match mode {
             ImportMode::Copy => OperationKind::CopyIn,
             ImportMode::Move if renamable => OperationKind::RenameIn,
@@ -212,8 +219,7 @@ impl Vault<'_> {
         hit(self.faults, Checkpoint::AfterCopy)?;
 
         // The original must still be the same, untouched file.
-        let unchanged = fs::symlink_metadata(&source)
-            .map(|meta| FileStamp::from_metadata(&meta))
+        let unchanged = platform::stamp(&source)
             .is_ok_and(|after| stamp.same_file_unchanged(&after) && after.size == size);
         if !unchanged {
             self.remove_temp(&temp);
@@ -258,19 +264,19 @@ impl Vault<'_> {
             .ok_or(VaultError::InvalidState)?;
 
         let existing = self.writer().asset_by_hash(&hash)?;
-        if let Some(existing) = existing {
-            if self.managed_copy(existing)?.is_some() {
-                self.remove_temp(&temp);
-                operation.asset_id = Some(existing);
-                return self.finish(
-                    operation,
-                    ImportOutcome::AlreadyInLibrary {
-                        asset: existing,
-                        awaiting_removal: None,
-                    },
-                    control,
-                );
-            }
+        if let Some(existing) = existing
+            && self.managed_copy(existing)?.is_some()
+        {
+            self.remove_temp(&temp);
+            operation.asset_id = Some(existing);
+            return self.finish(
+                operation,
+                ImportOutcome::AlreadyInLibrary {
+                    asset: existing,
+                    awaiting_removal: None,
+                },
+                control,
+            );
         }
 
         let installed = self.install(&temp, &relpath, &hash)?;
@@ -293,8 +299,7 @@ impl Vault<'_> {
             .clone()
             .ok_or(VaultError::InvalidState)?;
         let destination = self.layout.media().join(relpath.as_path());
-        let stamp = fs::symlink_metadata(&destination)
-            .map(|meta| FileStamp::from_metadata(&meta))
+        let stamp = platform::stamp(&destination)
             .map_err(VaultError::io("could not inspect", &destination))?;
         let managed = self.writer().managed_source()?.id;
         let name = destination

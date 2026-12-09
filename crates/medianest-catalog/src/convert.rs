@@ -192,22 +192,19 @@ pub(crate) fn operation_from_row(row: &Row<'_>) -> rusqlite::Result<Operation> {
     let stamp = match (
         size,
         row.get::<_, Option<i64>>(8)?,
-        row.get::<_, Option<i64>>(9)?,
         row.get::<_, Option<i64>>(11)?,
         row.get::<_, Option<i64>>(12)?,
     ) {
-        (Some(size), Some(mtime_ns), Some(ctime_ns), Some(device), Some(inode)) => {
-            Some(FileStamp {
-                size: u64_of(size),
-                mtime_ns,
-                ctime_ns,
-                btime_ns: row.get(10)?,
-                #[allow(clippy::cast_sign_loss)]
-                device: device as u64,
-                #[allow(clippy::cast_sign_loss)]
-                inode: inode as u64,
-            })
-        }
+        (Some(size), Some(mtime_ns), Some(device), Some(inode)) => Some(FileStamp {
+            size: u64_of(size),
+            mtime_ns,
+            ctime_ns: row.get(9)?,
+            btime_ns: row.get(10)?,
+            #[allow(clippy::cast_sign_loss)]
+            device: device as u64,
+            #[allow(clippy::cast_sign_loss)]
+            inode: inode as u64,
+        }),
         _ => None,
     };
     let path = |index: usize| -> rusqlite::Result<Option<PathBytes>> {

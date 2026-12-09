@@ -97,27 +97,22 @@ int_enum!(
     OperationState {
         /// Recorded before any file is touched.
         Planned = 1,
-        /// A temporary copy is being written next to the destination.
-        /// Only journals written by 1.0.0 contain it.
-        Copying = 2,
         /// The temporary copy matches the source byte for byte.
-        Verified = 3,
-        /// The copy is at its final path. Only journals written by 1.0.0 contain it.
-        Installed = 4,
-        /// The catalog references the installed copy.
-        Catalogued = 5,
+        Verified = 2,
+        /// The catalog references the new file.
+        Catalogued = 3,
         /// A move waits for the user to approve removing the original.
-        AwaitingRemoval = 6,
+        AwaitingRemoval = 4,
         /// The original was renamed aside and is about to be removed.
-        Removing = 7,
+        Removing = 5,
         /// Finished successfully.
-        Completed = 8,
+        Completed = 6,
         /// Stopped safely; the original is untouched.
-        Failed = 9,
+        Failed = 7,
         /// Recovery could not decide; a person has to look.
-        NeedsReview = 10,
+        NeedsReview = 8,
         /// Stopped at the user's request before installation.
-        Cancelled = 11,
+        Cancelled = 9,
     }
 );
 
@@ -358,6 +353,14 @@ impl Format {
             })
     }
 
+    /// Every file extension [`Self::from_extension`] knows, in lower case,
+    /// for file choosers.
+    pub const EXTENSIONS: &[&str] = &[
+        "jpg", "jpeg", "jpe", "jfif", "png", "webp", "gif", "tif", "tiff", "heic", "heif", "hif",
+        "avif", "jxl", "dng", "cr2", "cr3", "nef", "nrw", "arw", "srf", "sr2", "orf", "rw2", "raf",
+        "pef", "srw", "mp4", "m4v", "mov", "qt", "mkv", "webm", "avi", "mts", "m2ts", "3gp", "3g2",
+    ];
+
     /// Format implied by a file extension, case-insensitively.
     #[must_use]
     pub fn from_extension(extension: &str) -> Option<Self> {
@@ -513,6 +516,13 @@ impl fmt::Display for Format {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_listed_extension_is_known() {
+        for extension in Format::EXTENSIONS {
+            assert!(Format::from_extension(extension).is_some(), "{extension}");
+        }
+    }
 
     #[test]
     fn integer_enums_round_trip() {
