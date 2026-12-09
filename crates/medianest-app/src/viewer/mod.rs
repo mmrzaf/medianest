@@ -889,7 +889,7 @@ impl Viewer {
 
     pub fn view<'a>(&'a self, thumbnails: &'a Thumbnails) -> Element<'a, Message> {
         let Some(item) = self.current() else {
-            return center(widgets::muted("Nothing to show"))
+            return center(text("Nothing to show").color(theme::ON_PHOTO.scale_alpha(0.7)))
                 .style(theme::stage)
                 .into();
         };

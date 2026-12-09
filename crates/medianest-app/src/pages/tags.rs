@@ -1,13 +1,13 @@
 //! Tags: every name on your photos, given by you or found by MediaNest.
 
-use iced::widget::{Space, column, container, text_input};
+use iced::widget::{Space, button, column, container, row, text, text_input};
 use iced::{Element, Length, Task};
 use medianest_service::Library;
 use medianest_service::catalog::{Tag, View};
 use medianest_service::core::query::Query;
 
 use super::{Action, Context, Destination, PhotoSet, timeline};
-use crate::card::Card;
+use crate::card::{Card, Emphasis};
 use crate::dialogs::Dialog;
 use crate::format;
 use crate::icons;
@@ -18,7 +18,8 @@ use crate::widgets;
 
 const MAX_WIDTH: f32 = 1180.0;
 const MIN_CARD_WIDTH: f32 = 200.0;
-const CARD_HEIGHT: f32 = 170.0;
+/// A card: the picture and the caption under it.
+const CARD_HEIGHT: f32 = 206.0;
 /// Past this many tags the page offers a filter.
 const FILTER_FROM: usize = 12;
 
@@ -154,25 +155,46 @@ impl Tags {
                         .filter_map(|(_, entry)| entry.cover)
                         .map(Shot::key),
                 );
+                let (pictured, empty): (Vec<_>, Vec<_>) = shown
+                    .into_iter()
+                    .partition(|(_, entry)| entry.tag.count > 0);
                 let mut mosaic = Mosaic::new(8, MIN_CARD_WIDTH, CARD_HEIGHT);
-                for (index, entry) in shown {
-                    let mut card = Card::new(&entry.tag.name)
-                        .subtitle(&entry.subtitle)
-                        .pictures(
-                            entry
-                                .cover
-                                .and_then(|shot| shot.picture(context.thumbnails))
-                                .into_iter()
-                                .collect(),
-                        )
-                        .placeholder(icons::TAG)
-                        .on_press(Message::Open(index));
-                    if entry.tag.is_recognized() {
-                        card = card.badge(icons::SEARCH);
-                    }
-                    mosaic = mosaic.push(1, 1, card);
+                for (index, entry) in pictured {
+                    mosaic = mosaic.push(
+                        1,
+                        1,
+                        Card::new(&entry.tag.name)
+                            .subtitle(&entry.subtitle)
+                            .pictures(
+                                entry
+                                    .cover
+                                    .and_then(|shot| shot.picture(context.thumbnails))
+                                    .into_iter()
+                                    .collect(),
+                            )
+                            .emphasis(Emphasis::Small)
+                            .on_press(Message::Open(index)),
+                    );
                 }
-                let mut content = column![].spacing(space::L);
+                // Tags no photo has yet, such as those the recognition model
+                // looks for, are names to pick, not empty pictures.
+                let unused = (!empty.is_empty()).then(|| {
+                    column![
+                        widgets::heading("No photos yet", size::BODY),
+                        row(empty.into_iter().map(|(index, entry)| {
+                            button(text(entry.tag.name.as_str()).size(size::SMALL))
+                                .padding([5, 12])
+                                .style(theme::chip(false))
+                                .on_press(Message::Open(index))
+                                .into()
+                        }))
+                        .spacing(space::S)
+                        .wrap()
+                        .vertical_spacing(space::S),
+                    ]
+                    .spacing(space::M)
+                });
+                let mut content = column![].spacing(space::XL);
                 if entries.len() > FILTER_FROM {
                     content = content.push(
                         container(
@@ -186,6 +208,9 @@ impl Tags {
                     );
                 }
                 content = content.push(mosaic);
+                if let Some(unused) = unused {
+                    content = content.push(unused);
+                }
                 widgets::page_scroll(content, MAX_WIDTH)
             }
         };
