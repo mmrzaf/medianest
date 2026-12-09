@@ -97,6 +97,9 @@ pub struct Tokens {
     pub accent_soft: Color,
     pub danger: Color,
     pub shadow: Color,
+    /// The map without tiles: sea and land.
+    pub water: Color,
+    pub land: Color,
 }
 
 const LIGHT: Tokens = Tokens {
@@ -114,6 +117,8 @@ const LIGHT: Tokens = Tokens {
     accent_soft: DEFAULT_ACCENT,
     danger: color!(0xc01c28),
     shadow: Color::from_rgba(0.0, 0.0, 0.0, 0.14),
+    water: color!(0xe2e5e8),
+    land: color!(0xfafafa),
 };
 
 const DARK: Tokens = Tokens {
@@ -131,6 +136,8 @@ const DARK: Tokens = Tokens {
     accent_soft: DEFAULT_ACCENT,
     danger: color!(0xff7b63),
     shadow: Color::from_rgba(0.0, 0.0, 0.0, 0.5),
+    water: color!(0x15171a),
+    land: color!(0x2c2c2c),
 };
 
 impl Tokens {
@@ -152,6 +159,8 @@ impl Tokens {
 /// Over photos and video, whatever the appearance.
 pub const SCRIM: Color = Color::from_rgba(0.0, 0.0, 0.0, 0.55);
 pub const ON_PHOTO: Color = Color::WHITE;
+/// Behind pictures in the viewer.
+pub const STAGE: Color = color!(0x101010);
 
 /// The theme for an appearance and an accent.
 #[must_use]
@@ -572,16 +581,12 @@ pub fn dim(_theme: &Theme) -> container::Style {
     }
 }
 
-/// Behind photos and video in the viewer.
-pub fn stage(theme: &Theme) -> container::Style {
-    let t = tokens(theme);
+/// Behind photos and video in the viewer: dark in either appearance, so
+/// pictures are judged against the same neutral ground.
+pub fn stage(_theme: &Theme) -> container::Style {
     container::Style {
-        background: Some(Background::Color(if theme.extended_palette().is_dark {
-            Color::BLACK
-        } else {
-            t.canvas
-        })),
-        text_color: Some(t.text),
+        background: Some(Background::Color(STAGE)),
+        text_color: Some(ON_PHOTO),
         ..container::Style::default()
     }
 }

@@ -15,6 +15,7 @@ built on (named in the release notes).
 | libheif | Reading HEIC and AVIF photos | LGPL 3.0 |
 | libde265 | Decoding HEIC photos | LGPL 3.0 |
 | GeoNames data | Place names | CC BY 4.0 |
+| Natural Earth 1:110m land | The outline of land on the map | Public domain |
 
 Map images, shown only when online maps are turned on, are © OpenStreetMap
 contributors and come from the OpenStreetMap tile servers.

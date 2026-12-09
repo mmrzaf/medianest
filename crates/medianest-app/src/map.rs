@@ -1,5 +1,5 @@
-//! A map of where photos were taken: tiles when online maps are on, a
-//! plain ground when not, and photos as markers on top. Drag to move,
+//! A map of where photos were taken: tiles when online maps are on, the
+//! outlines of land when not, and photos as markers on top. Drag to move,
 //! scroll or double-click to zoom.
 //!
 //! Positions are in Web Mercator "world" coordinates, both from 0 to 1, so
@@ -23,6 +23,7 @@ use iced::{
 use crate::card::Picture;
 use crate::grid::{draw_cover, label, measure};
 use crate::icons;
+use crate::land;
 use crate::theme::{self, size};
 use crate::tiles::{self, TileId, Tiles};
 
@@ -340,6 +341,53 @@ impl<'a, Message> Map<'a, Message> {
     }
 
     /// Where tile `id` is drawn, in the copy of the world nearest the centre.
+    /// The land, as many copies of the world as the map shows side by side.
+    fn draw_land(&self, renderer: &mut Renderer, bounds: Rectangle, color: Color) {
+        use iced::advanced::Renderer as _;
+        use iced::advanced::graphics::geometry::Renderer as _;
+        use iced::widget::canvas::{Frame, Path};
+
+        let world = self.camera.world();
+        let half_width = f64::from(bounds.width) / 2.0 / world;
+        let half_height = f64::from(bounds.height) / 2.0 / world;
+        let (left, right) = (self.camera.x - half_width, self.camera.x + half_width);
+        let (top, bottom) = (self.camera.y - half_height, self.camera.y + half_height);
+        let mut frame = Frame::new(renderer, bounds.size());
+        for outline in land::outlines() {
+            if outline.max.1 < top || outline.min.1 > bottom {
+                continue;
+            }
+            #[allow(clippy::cast_possible_truncation)]
+            let (first, last) = (
+                (left - outline.max.0).ceil() as i64,
+                (right - outline.min.0).floor() as i64,
+            );
+            for copy in first..=last {
+                #[allow(clippy::cast_precision_loss)]
+                let shift = copy as f64;
+                let path = Path::new(|builder| {
+                    for (index, &(x, y)) in outline.points.iter().enumerate() {
+                        #[allow(clippy::cast_possible_truncation)]
+                        let point = Point::new(
+                            ((x + shift - left) * world) as f32,
+                            ((y - top) * world) as f32,
+                        );
+                        if index == 0 {
+                            builder.move_to(point);
+                        } else {
+                            builder.line_to(point);
+                        }
+                    }
+                    builder.close();
+                });
+                frame.fill(&path, color);
+            }
+        }
+        renderer.with_translation(Vector::new(bounds.x, bounds.y), |renderer| {
+            renderer.draw_geometry(frame.into_geometry());
+        });
+    }
+
     fn tile_area(&self, id: TileId, tile: f32, bounds: Rectangle) -> Rectangle {
         let count = f64::from(1u32 << id.zoom);
         let corner =
@@ -592,8 +640,9 @@ impl<Message> Widget<Message, Theme, Renderer> for Map<'_, Message> {
                     bounds,
                     ..Quad::default()
                 },
-                tokens.sunken,
+                tokens.water,
             );
+            self.draw_land(renderer, bounds, tokens.land);
             self.draw_tiles(renderer, bounds);
         });
         // Each pass in a layer of its own, since a layer draws its pictures
