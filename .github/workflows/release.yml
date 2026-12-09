@@ -1,10 +1,19 @@
 name: release
 
 # A version tag builds both archives and drafts the release; publishing it
-# is a person's decision. Started by hand, it only builds the archives.
+# is a person's decision. A change to the packaging on develop, or a start
+# by hand, only builds and checks the archives.
 on:
   push:
     tags: ["v*"]
+    branches: [develop]
+    paths:
+      - .github/workflows/release.yml
+      - .github/actions/windows-deps/**
+      - scripts/build-libav.sh
+      - scripts/check-archive.py
+      - scripts/package-linux.sh
+      - scripts/package-windows.ps1
   workflow_dispatch:
 
 permissions:

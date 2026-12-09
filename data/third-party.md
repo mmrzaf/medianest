@@ -24,10 +24,10 @@ archive is built on.
 Map images, shown only when online maps are turned on, are © OpenStreetMap
 contributors and come from the OpenStreetMap tile servers.
 
-The FFmpeg libraries carry decoders only and no GPL parts. In the Linux
-archive they and the libav plugin are built from the sources and with the
-options in `scripts/build-libav.sh`; the Windows archive carries those of
-the official GStreamer build.
+In the Linux archive the FFmpeg libraries carry decoders only and no GPL
+parts: they and the libav plugin are built from the sources and with the
+options in `scripts/build-libav.sh`. The Windows archive carries the FFmpeg
+libraries and plugins of the official GStreamer build for Windows.
 
 MediaNest links libheif into its program. To use MediaNest with a changed
 libheif, build MediaNest from its source code with that libheif.
