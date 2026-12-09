@@ -724,11 +724,10 @@ impl Viewer {
                 .detail(keys(Shortcut::RotateLeft)),
             );
         }
-        entries.push(Entry::new(
-            icons::CALENDAR,
-            "Change Date…",
-            Message::ChangeDate,
-        ));
+        entries.push(
+            Entry::new(icons::CALENDAR, "Change Date…", Message::ChangeDate)
+                .detail(keys(Shortcut::ChangeDate)),
+        );
         entries.push(Entry::new(icons::INFO, "Information", Message::ToggleInfo).detail("I"));
         Menu::top_right(vec![
             Entry::new(icons::PLAY, "Slideshow", Message::ToggleSlideshow)
@@ -736,7 +735,7 @@ impl Viewer {
         ])
         .group(entries)
         .group(vec![
-            Entry::new(icons::EXPORT, "Export…", Message::Export),
+            Entry::new(icons::EXPORT, "Export…", Message::Export).detail(keys(Shortcut::Export)),
             Entry::new(
                 icons::FOLDER,
                 "Show in Files",
@@ -880,6 +879,10 @@ impl Viewer {
             Shortcut::Favorite => Message::ToggleFavorite,
             Shortcut::RotateRight => Message::RotateRight,
             Shortcut::RotateLeft => Message::RotateLeft,
+            Shortcut::AddTag => Message::AddTag,
+            Shortcut::Rate(stars) => Message::Rate(stars),
+            Shortcut::ChangeDate => Message::ChangeDate,
+            Shortcut::Export => Message::Export,
             Shortcut::PlayPause => {
                 if let Some(video) = &mut self.video {
                     video.toggle();

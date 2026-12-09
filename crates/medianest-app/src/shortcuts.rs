@@ -302,6 +302,21 @@ pub const TABLE: &[Binding] = &[
     ),
     bind(Shortcut::Info, Viewer, "Information", &[key("i")]),
     bind(Shortcut::Favorite, Viewer, "Favorite", &[key("f")]),
+    bind(Shortcut::AddTag, Viewer, "Add a tag", &[key("t")]),
+    Binding {
+        shortcut: Shortcut::Rate(0),
+        scope: Viewer,
+        description: "Rating",
+        chords: &[],
+        label: Some("0 – 5"),
+    },
+    bind(
+        Shortcut::ChangeDate,
+        Viewer,
+        "Change the date",
+        &[ctrl(key("d"))],
+    ),
+    bind(Shortcut::Export, Viewer, "Export", &[ctrl(key("e"))]),
     bind(
         Shortcut::PlayPause,
         Viewer,
@@ -422,7 +437,7 @@ impl Binding {
 /// What the key does in `scope`, if anything.
 #[must_use]
 pub fn find(scope: Scope, key: &Key, modifiers: Modifiers) -> Option<Shortcut> {
-    if scope == Photos
+    if matches!(scope, Photos | Viewer)
         && !modifiers.command()
         && !modifiers.alt()
         && let Key::Character(c) = key.as_ref()
@@ -484,6 +499,26 @@ mod tests {
         assert_eq!(
             find(Photos, &char_key("r"), Modifiers::CTRL),
             Some(Shortcut::RotateRight)
+        );
+    }
+
+    #[test]
+    fn the_viewer_changes_its_photo_with_the_keys_the_grid_uses() {
+        for (key, modifiers) in [
+            ("t", Modifiers::empty()),
+            ("4", Modifiers::empty()),
+            ("d", Modifiers::CTRL),
+            ("e", Modifiers::CTRL),
+        ] {
+            assert_eq!(
+                find(Viewer, &char_key(key), modifiers),
+                find(Photos, &char_key(key), modifiers),
+                "{key}"
+            );
+        }
+        assert_eq!(
+            find(Viewer, &char_key("1"), Modifiers::CTRL),
+            Some(Shortcut::OriginalSize)
         );
     }
 
