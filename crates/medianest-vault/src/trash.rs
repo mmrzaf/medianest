@@ -48,12 +48,17 @@ fn was_at(item: &trash::TrashItem, original: &Path) -> bool {
             && Path::new(&item.id).extension() == original.extension())
 }
 
+/// The newest trashed file that was at `original`, named as it was there:
+/// restoring puts a file back under the item's name, which on Windows may
+/// lack the extension (see [`was_at`]).
 fn find_trashed(original: &Path) -> Option<trash::TrashItem> {
     let items = trash::os_limited::list().ok()?;
-    items
+    let mut item = items
         .into_iter()
         .filter(|item| was_at(item, original))
-        .max_by_key(|item| item.time_deleted)
+        .max_by_key(|item| item.time_deleted)?;
+    item.name = original.file_name()?.to_owned();
+    Some(item)
 }
 
 impl Vault<'_> {
