@@ -234,13 +234,18 @@ pub fn layered<'a, Message: 'a>(
     .into()
 }
 
-/// A dialog in the middle of the window, over a dim backdrop that
-/// dismisses it when pressed.
+/// A dialog in the middle of the window, clear of its edges, over a dim
+/// backdrop. Pressing the backdrop or Escape sends `dismiss`.
 pub fn modal<'a, Message: Clone + 'a>(
     dialog: impl Into<Element<'a, Message>>,
     dismiss: Message,
 ) -> Element<'a, Message> {
-    opaque(mouse_area(center(opaque(dialog)).style(theme::dim)).on_press(dismiss))
+    let backdrop = center(opaque(dialog)).padding(space::M).style(theme::dim);
+    crate::escape::on_escape(
+        opaque(mouse_area(backdrop).on_press(dismiss.clone())),
+        dismiss,
+    )
+    .into()
 }
 
 /// The frame of a dialog: a title, the body, then buttons on the right.

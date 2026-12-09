@@ -744,10 +744,8 @@ impl LibraryView {
             return Task::none();
         };
         let escape = *key == Key::Named(Named::Escape);
+        // The dialog's own layer takes Escape.
         if self.dialog.is_some() {
-            if escape {
-                self.dialog = None;
-            }
             return Task::none();
         }
         if self.menu.is_some() {

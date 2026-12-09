@@ -10,6 +10,7 @@ mod app;
 mod card;
 mod config;
 mod dialogs;
+mod escape;
 mod format;
 mod grid;
 mod icons;
