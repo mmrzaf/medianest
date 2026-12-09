@@ -1,469 +1,525 @@
-//! Folders: the library's own folder and linked folders, browsable like a
-//! file manager, with their status.
+//! Folders: where the photos are. The library's own folder, folders linked
+//! in place, and the folders inside each.
 
-use std::cell::Cell;
-use std::rc::Rc;
-
-use adw::prelude::*;
-use gtk::{gio, glib};
+use iced::widget::{Space, column};
+use iced::{Element, Length, Task};
 use medianest_service::catalog::{Scope, Sort, Source, View};
 use medianest_service::core::query::Query;
-use medianest_service::core::{SourceKind, SourceStatus};
-use medianest_service::{Event, FolderNode, Lane};
+use medianest_service::core::{PathBytes, SourceId, SourceKind, SourceStatus};
+use medianest_service::{FolderNode, Lane, Library};
 
-use super::Section;
-use super::timeline::{TimelineKind, TimelineOptions, TimelinePage};
-use crate::context::Ctx;
-use crate::frame;
-use crate::i18n::{tr, trf, trn};
-use crate::util::{self, Debounce};
+use super::{Action, Command, Destination, PhotoSet, timeline};
+use crate::dialogs::{Dialog, folder};
+use crate::format;
+use crate::icons;
+use crate::menu::{Entry, Menu};
+use crate::theme::space;
+use crate::widgets;
 
-/// Asks for a folder and links it.
-pub fn choose_folder(ctx: &Rc<Ctx>) {
-    let dialog = gtk::FileDialog::builder()
-        .title(tr("Add a Folder"))
-        .accept_label(tr("_Add"))
-        .build();
-    let ctx = Rc::clone(ctx);
-    let window = ctx.window.clone();
-    dialog.select_folder(Some(&window), gio::Cancellable::NONE, move |result| {
-        let Some(path) = result.ok().and_then(|file| file.path()) else {
-            return;
-        };
-        let ctx = Rc::clone(&ctx);
-        util::spawn(async move {
-            match ctx.call(move |library| library.add_folder(&path)).await {
-                Ok(_) => ctx.toast(&tr("Folder added. Its photos appear as they are found.")),
-                Err(error) => ctx.error(&tr("Could not add the folder"), &error),
-            }
-        });
-    });
+const MAX_WIDTH: f32 = 760.0;
+
+/// The list of sources.
+#[derive(Debug, Default)]
+pub struct Folders {
+    sources: Option<Result<Vec<Source>, String>>,
+    generation: u64,
 }
 
-pub struct FoldersPage {
-    this: std::rc::Weak<Self>,
-    ctx: Rc<Ctx>,
-    nav: adw::NavigationView,
-    library_group: adw::PreferencesGroup,
-    linked_group: adw::PreferencesGroup,
-    rows: std::cell::RefCell<Vec<gtk::Widget>>,
-    stale: Cell<bool>,
-    debounce: Debounce,
+#[derive(Clone, Debug)]
+pub enum Message {
+    Loaded(u64, Result<Vec<Source>, String>),
+    Open(SourceId, String),
+    Add,
+    Back,
 }
 
-impl FoldersPage {
-    pub fn new(ctx: Rc<Ctx>) -> Rc<Self> {
-        let header = frame::header(&tr("Folders"));
-        let add = gtk::Button::builder()
-            .icon_name("folder-new-symbolic")
-            .action_name("win.add-folder")
-            .tooltip_text(tr("Add a Folder"))
-            .build();
-        header.pack_end(&add);
+/// One source's folder, or a folder inside it.
+#[derive(Debug)]
+pub struct Folder {
+    source: SourceId,
+    relpath: PathBytes,
+    title: String,
+    loaded: Option<Result<Loaded, String>>,
+    generation: u64,
+}
 
-        let library_group = adw::PreferencesGroup::builder()
-            .title(tr("Library"))
-            .description(tr("Imported photos and videos, managed by MediaNest."))
-            .build();
-        let linked_group = adw::PreferencesGroup::builder()
-            .title(tr("Linked Folders"))
-            .description(tr(
-                "Folders shown in your library without being copied. MediaNest never changes \
-                 files in them unless you delete a photo and choose to move it to the trash.",
-            ))
-            .build();
-        let add_row = adw::ButtonRow::builder()
-            .title(tr("_Add a Folder…"))
-            .use_underline(true)
-            .start_icon_name("list-add-symbolic")
-            .action_name("win.add-folder")
-            .build();
-        linked_group.add(&add_row);
-        let page = adw::PreferencesPage::new();
-        page.add(&library_group);
-        page.add(&linked_group);
+#[derive(Clone, Debug)]
+pub struct Loaded {
+    source: Source,
+    node: FolderNode,
+}
 
-        let toolbar = adw::ToolbarView::new();
-        toolbar.add_top_bar(&header);
-        toolbar.set_content(Some(&page));
-        let nav = adw::NavigationView::new();
-        nav.add(
-            &adw::NavigationPage::builder()
-                .title(tr("Folders"))
-                .tag("folders")
-                .child(&toolbar)
-                .build(),
-        );
-        Rc::new_cyclic(|weak| Self {
-            this: weak.clone(),
-            ctx,
-            nav,
-            library_group,
-            linked_group,
-            rows: std::cell::RefCell::default(),
-            stale: Cell::new(true),
-            debounce: Debounce::new(400),
-        })
+#[derive(Clone, Debug)]
+pub enum FolderMessage {
+    Loaded(u64, Result<Option<Loaded>, String>),
+    Photos,
+    Open(PathBytes, String),
+    ShowMenu,
+    Rescan,
+    Watch(bool),
+    Rename,
+    Relocate,
+    Relocated(Option<std::path::PathBuf>),
+    Done(Result<String, String>),
+    Reveal,
+    Remove,
+    Back,
+}
+
+impl Folders {
+    pub fn reload(&mut self, library: &Library) -> Task<Message> {
+        self.generation += 1;
+        let generation = self.generation;
+        Task::perform(
+            library.run(|library| library.sources().map_err(|error| error.to_string())),
+            move |result| {
+                Message::Loaded(
+                    generation,
+                    result.unwrap_or_else(|| Err("the library closed".to_owned())),
+                )
+            },
+        )
     }
 
-    fn reload(&self) {
-        self.stale.set(false);
-        let ctx = Rc::clone(&self.ctx);
-        let weak = self.this.clone();
-        util::spawn(async move {
-            let sources = ctx.call(|library| library.sources()).await;
-            let Some(this) = weak.upgrade() else { return };
-            match sources {
-                Ok(sources) => this.show(sources),
-                Err(error) => this.ctx.error(&tr("Could not load folders"), &error),
-            }
-        });
-    }
-
-    fn show(&self, sources: Vec<Source>) {
-        for row in self.rows.borrow_mut().drain(..) {
-            if let Some(group) = row
-                .ancestor(adw::PreferencesGroup::static_type())
-                .and_downcast::<adw::PreferencesGroup>()
-            {
-                group.remove(&row);
-            }
-        }
-        for source in sources {
-            let row = self.source_row(&source);
-            match source.kind {
-                SourceKind::Managed => self.library_group.add(&row),
-                SourceKind::Linked => self.linked_group.add(&row),
-            }
-            self.rows.borrow_mut().push(row.upcast());
-        }
-    }
-
-    fn source_row(&self, source: &Source) -> adw::ActionRow {
-        let mut details = vec![
-            util::items(source.file_count),
-            util::bytes(source.total_bytes),
-        ];
-        match source.status {
-            SourceStatus::Offline => details.push(tr("not connected")),
-            _ if source.problem_count > 0 => {
-                details.push(trn("{} problem", "{} problems", source.problem_count))
-            }
-            _ => {}
-        }
-        if let Some(scanned) = source.scanned_ms {
-            details.push(trf("checked {}", &[&util::ago(scanned)]));
-        }
-        let title = if source.kind == SourceKind::Managed {
-            tr("Library Folder")
-        } else {
-            source.name.clone()
-        };
-        let row = adw::ActionRow::builder()
-            .title(glib::markup_escape_text(&title))
-            .subtitle(glib::markup_escape_text(&format!(
-                "{}\n{}",
-                source.path.display(),
-                details.join(" · ")
-            )))
-            .activatable(true)
-            .build();
-        let icon = match (source.kind, source.status) {
-            (_, SourceStatus::Offline) => "network-offline-symbolic",
-            (SourceKind::Managed, _) => "mn-library-symbolic",
-            (SourceKind::Linked, _) => "folder-symbolic",
-        };
-        row.add_prefix(&gtk::Image::from_icon_name(icon));
-        if source.kind == SourceKind::Linked {
-            let menu = gio::Menu::new();
-            menu.append(Some(&tr("_Look for Changes")), Some("source.rescan"));
-            menu.append(Some(&tr("_Watch for Changes")), Some("source.watch"));
-            menu.append(Some(&tr("_Rename…")), Some("source.rename"));
-            menu.append(
-                Some(&tr("_Moved to Another Place…")),
-                Some("source.relocate"),
-            );
-            menu.append(Some(&tr("Show in _Files")), Some("source.open"));
-            let danger = gio::Menu::new();
-            danger.append(Some(&tr("Remove From _Library…")), Some("source.remove"));
-            menu.append_section(None, &danger);
-            let more = gtk::MenuButton::builder()
-                .icon_name("view-more-symbolic")
-                .menu_model(&menu)
-                .valign(gtk::Align::Center)
-                .css_classes(["flat"])
-                .tooltip_text(tr("Folder Actions"))
-                .build();
-            row.add_suffix(&more);
-            row.insert_action_group("source", Some(&self.source_actions(source)));
-        }
-        row.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
-        let weak = self.this.clone();
-        let (id, name) = (source.id, title);
-        row.connect_activated(move |_| {
-            if let Some(this) = weak.upgrade() {
-                this.browse(id, None, name.clone());
-            }
-        });
-        row
-    }
-
-    fn source_actions(&self, source: &Source) -> gio::SimpleActionGroup {
-        let group = gio::SimpleActionGroup::new();
-        let id = source.id;
-
-        let rescan = gio::SimpleAction::new("rescan", None);
-        let ctx = Rc::clone(&self.ctx);
-        rescan.connect_activate(move |_, _| {
-            ctx.library.scan(Some(id), Lane::Foreground);
-        });
-        group.add_action(&rescan);
-
-        let watch = gio::SimpleAction::new_stateful("watch", None, &source.watch.to_variant());
-        let ctx = Rc::clone(&self.ctx);
-        watch.connect_activate(move |action, _| {
-            let value = !action
-                .state()
-                .and_then(|s| s.get::<bool>())
-                .unwrap_or(false);
-            action.set_state(&value.to_variant());
-            let ctx = Rc::clone(&ctx);
-            util::spawn(async move {
-                if let Err(error) = ctx
-                    .call(move |library| library.set_source_watch(id, value))
-                    .await
-                {
-                    ctx.error(&tr("Could not change watching"), &error);
+    pub fn update(&mut self, message: Message) -> Action<Message> {
+        match message {
+            Message::Loaded(generation, result) => {
+                if generation == self.generation {
+                    self.sources = Some(result);
                 }
-            });
-        });
-        group.add_action(&watch);
-
-        let rename = gio::SimpleAction::new("rename", None);
-        let (ctx, current) = (Rc::clone(&self.ctx), source.name.clone());
-        rename.connect_activate(move |_, _| {
-            let dialog = adw::AlertDialog::new(
-                Some(&tr("Rename Folder")),
-                Some(&tr(
-                    "The name is only used in MediaNest; the folder on disk keeps its name.",
-                )),
-            );
-            let entry = adw::EntryRow::builder()
-                .title(tr("Name"))
-                .text(&current)
-                .activates_default(true)
-                .build();
-            let list = gtk::ListBox::builder().css_classes(["boxed-list"]).build();
-            list.append(&entry);
-            dialog.set_extra_child(Some(&list));
-            dialog.add_responses(&[("cancel", &tr("_Cancel")), ("rename", &tr("_Rename"))]);
-            dialog.set_response_appearance("rename", adw::ResponseAppearance::Suggested);
-            dialog.set_default_response(Some("rename"));
-            let ctx2 = Rc::clone(&ctx);
-            dialog.connect_response(Some("rename"), move |_, _| {
-                let name = entry.text().trim().to_owned();
-                let ctx = Rc::clone(&ctx2);
-                util::spawn(async move {
-                    if let Err(error) = ctx
-                        .call(move |library| library.rename_source(id, &name))
-                        .await
-                    {
-                        ctx.error(&tr("Could not rename"), &error);
-                    }
-                });
-            });
-            dialog.present(Some(&ctx.window));
-        });
-        group.add_action(&rename);
-
-        let relocate = gio::SimpleAction::new("relocate", None);
-        let ctx = Rc::clone(&self.ctx);
-        relocate.connect_activate(move |_, _| {
-            let chooser = gtk::FileDialog::builder()
-                .title(tr("Where Is the Folder Now?"))
-                .build();
-            let ctx2 = Rc::clone(&ctx);
-            chooser.select_folder(Some(&ctx.window), gio::Cancellable::NONE, move |result| {
-                let Some(path) = result.ok().and_then(|file| file.path()) else {
-                    return;
-                };
-                let ctx = Rc::clone(&ctx2);
-                util::spawn(async move {
-                    match ctx
-                        .call(move |library| library.relocate_source(id, &path))
-                        .await
-                    {
-                        Ok(_) => ctx.toast(&tr("Checking the folder in its new place")),
-                        Err(error) => ctx.error(&tr("Could not use that folder"), &error),
-                    }
-                });
-            });
-        });
-        group.add_action(&relocate);
-
-        let open = gio::SimpleAction::new("open", None);
-        let (ctx, path) = (Rc::clone(&self.ctx), source.path.as_path().to_path_buf());
-        open.connect_activate(move |_, _| {
-            let launcher = gtk::FileLauncher::new(Some(&gio::File::for_path(&path)));
-            launcher.launch(Some(&ctx.window), gio::Cancellable::NONE, |_| {});
-        });
-        group.add_action(&open);
-
-        let remove = gio::SimpleAction::new("remove", None);
-        let (ctx, name, count) = (Rc::clone(&self.ctx), source.name.clone(), source.file_count);
-        remove.connect_activate(move |_, _| {
-            let ctx2 = Rc::clone(&ctx);
-            ctx.confirm(
-                &trf("Remove “{}” From the Library?", &[&name]),
-                &trf(
-                    "{} found there will no longer be shown, with their tags. The \
-                     files themselves are not touched.",
-                    &[&util::items(count)],
-                ),
-                &tr("_Remove"),
-                true,
-                move || {
-                    let ctx = ctx2;
-                    util::spawn(async move {
-                        if let Err(error) = ctx.call(move |library| library.remove_source(id)).await
-                        {
-                            ctx.error(&tr("Could not remove the folder"), &error);
-                        }
-                    });
-                },
-            );
-        });
-        group.add_action(&remove);
-        group
-    }
-
-    /// Shows the subfolders of a folder and a way to see its photos.
-    fn browse(
-        &self,
-        source: medianest_service::core::SourceId,
-        node: Option<FolderNode>,
-        title: String,
-    ) {
-        let ctx = Rc::clone(&self.ctx);
-        let weak = self.this.clone();
-        util::spawn(async move {
-            let node = match node {
-                Some(node) => node,
-                None => match ctx.call(move |library| library.folders(source)).await {
-                    Ok(node) => node,
-                    Err(error) => {
-                        ctx.error(&tr("Could not read the folder"), &error);
-                        return;
-                    }
-                },
-            };
-            if let Some(this) = weak.upgrade() {
-                this.push_folder(source, node, title);
+                Action::None
             }
-        });
+            Message::Open(source, title) => Action::Go(Destination::Folder {
+                source,
+                relpath: PathBytes::from(std::path::Path::new("")),
+                title,
+            }),
+            Message::Add => Action::Command(Command::AddFolder),
+            Message::Back => Action::Back,
+        }
     }
 
-    fn push_folder(
-        &self,
-        source: medianest_service::core::SourceId,
-        node: FolderNode,
-        title: String,
-    ) {
-        let page = adw::PreferencesPage::new();
-        let all = adw::PreferencesGroup::new();
-        let photos = adw::ActionRow::builder()
-            .title(tr("All Photos and Videos"))
-            .subtitle(util::items(node.total))
-            .activatable(true)
-            .build();
-        photos.add_prefix(&gtk::Image::from_icon_name("image-x-generic-symbolic"));
-        photos.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
-        all.add(&photos);
-        page.add(&all);
-        let weak = self.this.clone();
-        let (relpath, folder_title) = (node.relpath.clone(), title.clone());
-        photos.connect_activated(move |_| {
-            if let Some(this) = weak.upgrade() {
-                let view = View {
+    pub fn view(&self) -> Element<'_, Message> {
+        let header = widgets::back_header(
+            "Folders".to_owned(),
+            None,
+            Message::Back,
+            widgets::icon_button(icons::ADD, "Add a Folder…", Some(Message::Add)),
+        );
+        let body: Element<'_, Message> = match &self.sources {
+            None => Space::new().width(Length::Fill).height(Length::Fill).into(),
+            Some(Err(error)) => widgets::empty(
+                icons::WARNING,
+                "Could Not Load Folders",
+                error.as_str(),
+                Vec::new(),
+            ),
+            Some(Ok(sources)) => {
+                let row_of = |source: &Source| {
+                    let title = title_of(source);
+                    widgets::list_row(
+                        Some(icon_of(source)),
+                        title.clone(),
+                        Some(details(source)),
+                        None,
+                        Some(Message::Open(source.id, title)),
+                    )
+                };
+                let managed: Vec<_> = sources
+                    .iter()
+                    .filter(|source| source.kind == SourceKind::Managed)
+                    .map(row_of)
+                    .collect();
+                let mut linked: Vec<_> = sources
+                    .iter()
+                    .filter(|source| source.kind == SourceKind::Linked)
+                    .map(row_of)
+                    .collect();
+                if linked.is_empty() {
+                    linked.push(widgets::list_row(
+                        Some(icons::ADD),
+                        "Add a Folder…",
+                        Some("Show photos from a folder without copying them".to_owned()),
+                        None,
+                        Some(Message::Add),
+                    ));
+                }
+                widgets::page_scroll(
+                    column![
+                        widgets::group(
+                            Some("Library"),
+                            Some("Imported photos and videos, kept by MediaNest."),
+                            managed,
+                        ),
+                        widgets::group(
+                            Some("Linked Folders"),
+                            Some(
+                                "Folders shown in place. Their files stay where they are, and \
+                                 changes there show up here."
+                            ),
+                            linked,
+                        ),
+                    ]
+                    .spacing(space::XL),
+                    MAX_WIDTH,
+                )
+            }
+        };
+        column![header, body].into()
+    }
+}
+
+impl Folder {
+    #[must_use]
+    pub fn new(source: SourceId, relpath: PathBytes, title: String) -> Self {
+        Self {
+            source,
+            relpath,
+            title,
+            loaded: None,
+            generation: 0,
+        }
+    }
+
+    fn is_root(&self) -> bool {
+        self.relpath.as_bytes().is_empty()
+    }
+
+    pub fn reload(&mut self, library: &Library) -> Task<FolderMessage> {
+        self.generation += 1;
+        let generation = self.generation;
+        let (source, relpath) = (self.source, self.relpath.clone());
+        Task::perform(
+            library.run(move |library| {
+                let sources = library.sources().map_err(|error| error.to_string())?;
+                let Some(record) = sources.into_iter().find(|record| record.id == source) else {
+                    return Ok(None);
+                };
+                let root = library.folders(source).map_err(|error| error.to_string())?;
+                Ok(find(root, &relpath).map(|node| Loaded {
+                    source: record,
+                    node,
+                }))
+            }),
+            move |result| {
+                FolderMessage::Loaded(
+                    generation,
+                    result.unwrap_or_else(|| Err("the library closed".to_owned())),
+                )
+            },
+        )
+    }
+
+    pub fn update(&mut self, library: &Library, message: FolderMessage) -> Action<FolderMessage> {
+        let source = match &self.loaded {
+            Some(Ok(loaded)) => Some(&loaded.source),
+            _ => None,
+        };
+        match message {
+            FolderMessage::Loaded(generation, result) => {
+                if generation != self.generation {
+                    return Action::None;
+                }
+                match result {
+                    Ok(Some(loaded)) => {
+                        if self.is_root() {
+                            self.title = title_of(&loaded.source);
+                        }
+                        self.loaded = Some(Ok(loaded));
+                    }
+                    // The source was removed, or the folder is gone from it.
+                    Ok(None) => return Action::Back,
+                    Err(error) => self.loaded = Some(Err(error)),
+                }
+                Action::None
+            }
+            FolderMessage::Photos => Action::Go(Destination::Photos(PhotoSet {
+                kind: timeline::Kind::Fixed,
+                title: self.title.clone(),
+                view: View {
                     scope: Scope::Directory {
-                        source,
-                        relpath: relpath.clone(),
+                        source: self.source,
+                        relpath: self.relpath.clone(),
                     },
                     query: Query::default(),
                     sort: Sort::NewestFirst,
+                },
+            })),
+            FolderMessage::Open(relpath, title) => Action::Go(Destination::Folder {
+                source: self.source,
+                relpath,
+                title,
+            }),
+            FolderMessage::ShowMenu => {
+                source.map_or(Action::None, |source| Action::Menu(self.menu(source)))
+            }
+            FolderMessage::Rescan => {
+                let id = self.source;
+                Action::Run(Task::perform(
+                    library.run(move |library| library.scan(Some(id), Lane::Foreground)),
+                    |_| FolderMessage::Done(Ok("Looking for changes".to_owned())),
+                ))
+            }
+            FolderMessage::Watch(watch) => {
+                let id = self.source;
+                Action::Run(Task::perform(
+                    library.run(move |library| {
+                        library
+                            .set_source_watch(id, watch)
+                            .map(|()| {
+                                if watch {
+                                    "Changes in this folder now show up as they happen".to_owned()
+                                } else {
+                                    "This folder is no longer watched".to_owned()
+                                }
+                            })
+                            .map_err(|error| format!("Could not change watching: {error}"))
+                    }),
+                    done,
+                ))
+            }
+            FolderMessage::Rename => source.map_or(Action::None, |source| {
+                Action::Dialog(Dialog::RenameFolder(folder::Rename::new(source)))
+            }),
+            FolderMessage::Relocate => Action::Run(Task::perform(
+                rfd::AsyncFileDialog::new()
+                    .set_title("Where Is the Folder Now?")
+                    .pick_folder(),
+                |folder| FolderMessage::Relocated(folder.map(|handle| handle.path().to_path_buf())),
+            )),
+            FolderMessage::Relocated(None) => Action::None,
+            FolderMessage::Relocated(Some(path)) => {
+                let id = self.source;
+                Action::Run(Task::perform(
+                    library.run(move |library| {
+                        library
+                            .relocate_source(id, &path)
+                            .map(|_| "Checking the folder in its new place".to_owned())
+                            .map_err(|error| format!("Could not use that folder: {error}"))
+                    }),
+                    done,
+                ))
+            }
+            FolderMessage::Done(Ok(note)) if note.is_empty() => Action::None,
+            FolderMessage::Done(Ok(note)) => Action::Note(note),
+            FolderMessage::Done(Err(error)) => Action::Error(error),
+            FolderMessage::Reveal => {
+                let path = match source {
+                    Some(source) => source.path.to_path_buf().join(self.relpath.as_path()),
+                    None => return Action::None,
                 };
-                let timeline = TimelinePage::new(
-                    Rc::clone(&this.ctx),
-                    TimelineOptions {
-                        title: folder_title.clone(),
-                        view,
-                        kind: TimelineKind::Filtered,
-                        searchable: false,
-                        empty_icon: "folder-symbolic",
-                        empty_title: tr("Empty Folder"),
-                        empty_description: String::new(),
-                    },
-                );
-                this.nav.push(&timeline.navigation_page());
+                Action::Run(Task::perform(crate::system::reveal(path), |result| {
+                    FolderMessage::Done(result.map(|()| String::new()))
+                }))
             }
-        });
-        if !node.children.is_empty() {
-            let group = adw::PreferencesGroup::builder()
-                .title(tr("Folders"))
-                .build();
-            for child in node.children {
-                let row = adw::ActionRow::builder()
-                    .title(glib::markup_escape_text(&child.name))
-                    .subtitle(util::items(child.total))
-                    .activatable(true)
-                    .build();
-                row.add_prefix(&gtk::Image::from_icon_name("folder-symbolic"));
-                row.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
-                let weak = self.this.clone();
-                let name = child.name.clone();
-                row.connect_activated(move |_| {
-                    if let Some(this) = weak.upgrade() {
-                        this.push_folder(source, child.clone(), name.clone());
-                    }
-                });
-                group.add(&row);
-            }
-            page.add(&group);
+            FolderMessage::Remove => source.map_or(Action::None, |source| {
+                Action::Dialog(Dialog::RemoveFolder(folder::Remove::new(source)))
+            }),
+            FolderMessage::Back => Action::Back,
         }
-        let toolbar = adw::ToolbarView::new();
-        toolbar.add_top_bar(&adw::HeaderBar::new());
-        toolbar.set_content(Some(&page));
-        self.nav.push(
-            &adw::NavigationPage::builder()
-                .title(&title)
-                .child(&toolbar)
-                .build(),
+    }
+
+    fn menu(&self, source: &Source) -> Menu<FolderMessage> {
+        let mut menu = Menu::top_right(vec![
+            Entry::new(icons::REFRESH, "Look for Changes", FolderMessage::Rescan),
+            Entry::new(icons::FOLDER, "Show in Files", FolderMessage::Reveal),
+        ]);
+        if self.is_root() && source.kind == SourceKind::Linked {
+            menu = menu
+                .group(vec![
+                    Entry::new(
+                        icons::CLOCK,
+                        "Watch for Changes",
+                        FolderMessage::Watch(!source.watch),
+                    )
+                    .checked(source.watch),
+                    Entry::new(icons::EDIT, "Rename…", FolderMessage::Rename),
+                    Entry::new(
+                        icons::PIN,
+                        "Moved to Another Place…",
+                        FolderMessage::Relocate,
+                    ),
+                ])
+                .group(vec![
+                    Entry::new(icons::TRASH, "Remove From Library…", FolderMessage::Remove)
+                        .destructive(),
+                ]);
+        }
+        menu
+    }
+
+    pub fn view(&self) -> Element<'_, FolderMessage> {
+        let detail = match &self.loaded {
+            Some(Ok(loaded)) if self.is_root() => Some(details(&loaded.source)),
+            Some(Ok(loaded)) => Some(format::items(loaded.node.total)),
+            _ => None,
+        };
+        let header = widgets::back_header(
+            self.title.clone(),
+            detail,
+            FolderMessage::Back,
+            widgets::icon_button(icons::MORE, "Folder", Some(FolderMessage::ShowMenu)),
         );
+        let body: Element<'_, FolderMessage> = match &self.loaded {
+            None => Space::new().width(Length::Fill).height(Length::Fill).into(),
+            Some(Err(error)) => widgets::empty(
+                icons::WARNING,
+                "Could Not Read the Folder",
+                error.as_str(),
+                Vec::new(),
+            ),
+            Some(Ok(loaded)) => {
+                let mut content = column![].spacing(space::XL);
+                if self.is_root() && loaded.source.status == SourceStatus::Offline {
+                    content = content.push(widgets::group(
+                        None,
+                        None,
+                        vec![widgets::list_row(
+                            Some(icons::WARNING),
+                            "Not Connected",
+                            Some(
+                                "The folder cannot be reached. Connect its drive, or tell \
+                                 MediaNest where it went."
+                                    .to_owned(),
+                            ),
+                            Some(
+                                widgets::text_button(
+                                    None,
+                                    "Find It…",
+                                    Some(FolderMessage::Relocate),
+                                    widgets::Kind::Secondary,
+                                )
+                                .into(),
+                            ),
+                            None,
+                        )],
+                    ));
+                }
+                content = content.push(widgets::group(
+                    None,
+                    None,
+                    vec![widgets::list_row(
+                        Some(icons::PHOTO),
+                        "All Photos and Videos",
+                        Some(format::items(loaded.node.total)),
+                        None,
+                        (loaded.node.total > 0).then_some(FolderMessage::Photos),
+                    )],
+                ));
+                if !loaded.node.children.is_empty() {
+                    let rows = loaded
+                        .node
+                        .children
+                        .iter()
+                        .map(|child| {
+                            widgets::list_row(
+                                Some(icons::FOLDER),
+                                child.name.as_str(),
+                                Some(format::items(child.total)),
+                                None,
+                                Some(FolderMessage::Open(
+                                    child.relpath.clone(),
+                                    child.name.clone(),
+                                )),
+                            )
+                        })
+                        .collect();
+                    content = content.push(widgets::group(Some("Folders"), None, rows));
+                }
+                widgets::page_scroll(content, MAX_WIDTH)
+            }
+        };
+        column![header, body].into()
     }
 }
 
-impl Section for FoldersPage {
-    fn widget(&self) -> gtk::Widget {
-        self.nav.clone().upcast()
-    }
+fn done(result: Option<Result<String, String>>) -> FolderMessage {
+    FolderMessage::Done(result.unwrap_or_else(|| Err("the library closed".to_owned())))
+}
 
-    fn shown(&self) {
-        if self.stale.get() {
-            self.reload();
+/// The folder at `relpath` under `root`.
+fn find(root: FolderNode, relpath: &PathBytes) -> Option<FolderNode> {
+    if root.relpath == *relpath {
+        return Some(root);
+    }
+    root.children.into_iter().find_map(|child| {
+        let inside = relpath
+            .as_bytes()
+            .strip_prefix(child.relpath.as_bytes())
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with(b"/"));
+        if inside { find(child, relpath) } else { None }
+    })
+}
+
+fn title_of(source: &Source) -> String {
+    if source.kind == SourceKind::Managed {
+        "Library Folder".to_owned()
+    } else {
+        source.name.clone()
+    }
+}
+
+fn icon_of(source: &Source) -> icons::Icon {
+    match (source.kind, source.status) {
+        (_, SourceStatus::Offline) => icons::WARNING,
+        (SourceKind::Managed, _) => icons::LIBRARY,
+        (SourceKind::Linked, _) => icons::FOLDER,
+    }
+}
+
+/// The path, size and state of a source, in one line.
+fn details(source: &Source) -> String {
+    let mut parts = vec![
+        source.path.display(),
+        format::items(source.file_count),
+        format::bytes(source.total_bytes),
+    ];
+    match source.status {
+        SourceStatus::Offline => parts.push("not connected".to_owned()),
+        _ if source.problem_count > 0 => {
+            parts.push(format::count(source.problem_count, "problem", "problems"));
+        }
+        _ => {}
+    }
+    if let Some(scanned) = source.scanned_ms {
+        parts.push(format!("checked {}", format::ago(scanned)));
+    }
+    parts.join(" · ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn node(relpath: &str, children: Vec<FolderNode>) -> FolderNode {
+        FolderNode {
+            source: SourceId(1),
+            relpath: PathBytes::from(std::path::Path::new(relpath)),
+            name: relpath.rsplit('/').next().unwrap_or_default().to_owned(),
+            direct: 0,
+            total: 0,
+            children,
         }
     }
 
-    fn event(&self, event: &Event, visible: bool) {
-        if matches!(event, Event::SourcesChanged | Event::ContentChanged) {
-            self.stale.set(true);
-            if visible {
-                let weak = self.this.clone();
-                self.debounce.call(move || {
-                    if let Some(this) = weak.upgrade() {
-                        this.reload();
-                    }
-                });
-            }
-        }
+    #[test]
+    fn finds_a_folder_by_its_path_and_not_by_a_prefix() {
+        let root = node(
+            "",
+            vec![
+                node("2024", vec![node("2024/05", Vec::new())]),
+                node("2024 trip", Vec::new()),
+            ],
+        );
+        let path = |p: &str| PathBytes::from(std::path::Path::new(p));
+        assert_eq!(
+            find(root.clone(), &path("2024/05")).map(|n| n.name),
+            Some("05".into())
+        );
+        assert_eq!(
+            find(root.clone(), &path("2024 trip")).map(|n| n.name),
+            Some("2024 trip".into())
+        );
+        assert!(find(root, &path("2023")).is_none());
     }
 }

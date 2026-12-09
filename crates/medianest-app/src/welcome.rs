@@ -1,203 +1,300 @@
-//! The first screen: create or open a library.
+//! The first screen: open a library, make a new one, or reopen a recent one.
 
-use std::cell::RefCell;
-use std::path::PathBuf;
-use std::rc::Rc;
+use std::path::{Path, PathBuf};
 
-use adw::prelude::*;
-use gtk::{gio, glib};
+use iced::widget::{Space, button, center, column, container, row, scrollable, text, text_input};
+use iced::{Alignment, Element, Length, Padding, Task};
 
 use crate::config::Config;
-use crate::i18n::tr;
+use crate::icons;
+use crate::theme::{self, size, space};
+use crate::widgets::{self, Kind};
 
-type PathCallback = Box<dyn Fn(PathBuf)>;
-
-pub struct Welcome {
-    root: adw::ToolbarView,
-    recent_group: adw::PreferencesGroup,
-    recent_rows: RefCell<Vec<adw::ActionRow>>,
-    config: Rc<RefCell<Config>>,
-    on_open: RefCell<Option<PathCallback>>,
-    on_create: RefCell<Option<PathCallback>>,
+/// The new library being described.
+#[derive(Clone, Debug)]
+pub struct NewLibrary {
+    name: String,
+    parent: PathBuf,
 }
 
-impl std::fmt::Debug for Welcome {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Welcome").finish_non_exhaustive()
+impl NewLibrary {
+    fn folder(&self) -> Option<PathBuf> {
+        let name = self.name.trim();
+        (!name.is_empty() && !name.contains(['/', '\\'])).then(|| self.parent.join(name))
     }
 }
 
-impl Welcome {
-    pub fn new(config: Rc<RefCell<Config>>) -> Rc<Self> {
-        let header = adw::HeaderBar::builder().show_title(false).build();
-        let menu = gio::Menu::new();
-        menu.append(Some(&tr("_Keyboard Shortcuts")), Some("app.shortcuts"));
-        menu.append(Some(&tr("_About MediaNest")), Some("app.about"));
-        header.pack_end(
-            &gtk::MenuButton::builder()
-                .icon_name("open-menu-symbolic")
-                .menu_model(&menu)
-                .primary(true)
-                .tooltip_text(tr("Main Menu"))
-                .build(),
-        );
+#[derive(Debug, Default)]
+pub struct State {
+    creating: Option<NewLibrary>,
+}
 
-        let create = gtk::Button::builder()
-            .label(tr("_Create New Library"))
-            .use_underline(true)
-            .halign(gtk::Align::Center)
-            .css_classes(["pill", "suggested-action"])
-            .build();
-        let open = gtk::Button::builder()
-            .label(tr("_Open Existing Library…"))
-            .use_underline(true)
-            .halign(gtk::Align::Center)
-            .css_classes(["pill"])
-            .build();
-        let buttons = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .spacing(12)
-            .halign(gtk::Align::Center)
-            .build();
-        buttons.append(&create);
-        buttons.append(&open);
+#[derive(Clone, Debug)]
+pub enum Message {
+    ChooseLibrary,
+    Chosen(Option<PathBuf>),
+    StartNew,
+    Name(String),
+    ChooseParent,
+    ParentChosen(Option<PathBuf>),
+    Create,
+    CancelNew,
+    OpenRecent(PathBuf),
+    Forget(PathBuf),
+}
 
-        let recent_group = adw::PreferencesGroup::builder()
-            .title(tr("Recent Libraries"))
-            .margin_top(24)
-            .build();
+/// What the application should do after a message.
+#[derive(Debug)]
+pub enum Action {
+    None,
+    Run(Task<Message>),
+    Open(PathBuf),
+    Create(PathBuf),
+}
 
-        let content = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .spacing(12)
-            .build();
-        content.append(&buttons);
-        content.append(&recent_group);
-        let clamp = adw::Clamp::builder()
-            .maximum_size(480)
-            .child(&content)
-            .build();
+/// The folder new libraries go in unless another is chosen.
+fn default_parent() -> PathBuf {
+    dirs::picture_dir()
+        .or_else(dirs::home_dir)
+        .unwrap_or_else(std::env::temp_dir)
+}
 
-        let status = adw::StatusPage::builder()
-            .icon_name(crate::APP_ID)
-            .title(tr("Welcome to MediaNest"))
-            .description(tr(
-                "A library keeps your photos and videos in one folder, organised by date. \
-                 Your originals are copied and verified before anything else happens.",
+pub fn update(state: &mut State, config: &mut Config, message: Message) -> Action {
+    match message {
+        Message::ChooseLibrary => Action::Run(Task::perform(
+            rfd::AsyncFileDialog::new()
+                .set_title("Open a Library")
+                .pick_folder(),
+            |folder| Message::Chosen(folder.map(|folder| folder.path().to_path_buf())),
+        )),
+        Message::Chosen(Some(path)) => Action::Open(path),
+        Message::Chosen(None) | Message::ParentChosen(None) => Action::None,
+        Message::StartNew => {
+            state.creating = Some(NewLibrary {
+                name: "Photo Library".to_owned(),
+                parent: default_parent(),
+            });
+            Action::None
+        }
+        Message::Name(name) => {
+            if let Some(new) = &mut state.creating {
+                new.name = name;
+            }
+            Action::None
+        }
+        Message::ChooseParent => {
+            let start = state
+                .creating
+                .as_ref()
+                .map_or_else(default_parent, |new| new.parent.clone());
+            Action::Run(Task::perform(
+                rfd::AsyncFileDialog::new()
+                    .set_title("Choose Where the Library Goes")
+                    .set_directory(start)
+                    .pick_folder(),
+                |folder| Message::ParentChosen(folder.map(|folder| folder.path().to_path_buf())),
             ))
-            .child(&clamp)
-            .build();
-        status.add_css_class("welcome");
-
-        let root = adw::ToolbarView::new();
-        root.add_top_bar(&header);
-        root.set_content(Some(&status));
-
-        let this = Rc::new(Self {
-            root,
-            recent_group,
-            recent_rows: RefCell::default(),
-            config,
-            on_open: RefCell::default(),
-            on_create: RefCell::default(),
-        });
-
-        let weak = Rc::downgrade(&this);
-        create.connect_clicked(move |button| {
-            if let (Some(this), Some(window)) =
-                (weak.upgrade(), button.root().and_downcast::<gtk::Window>())
-            {
-                this.create_library(&window);
-            }
-        });
-        open.connect_clicked(|button| {
-            let _ = button.activate_action("win.open-library", None);
-        });
-        this.refresh();
-        this
-    }
-
-    pub fn widget(&self) -> &adw::ToolbarView {
-        &self.root
-    }
-
-    pub fn connect_open(&self, callback: impl Fn(PathBuf) + 'static) {
-        *self.on_open.borrow_mut() = Some(Box::new(callback));
-    }
-
-    pub fn connect_create(&self, callback: impl Fn(PathBuf) + 'static) {
-        *self.on_create.borrow_mut() = Some(Box::new(callback));
-    }
-
-    /// Rebuilds the list of recent libraries.
-    pub fn refresh(self: &Rc<Self>) {
-        for row in self.recent_rows.borrow_mut().drain(..) {
-            self.recent_group.remove(&row);
         }
-        let recent = self.config.borrow().recent.clone();
-        self.recent_group.set_visible(!recent.is_empty());
-        for path in recent {
-            let available = path.join(".medianest").is_dir();
-            let name = path.file_name().map_or_else(
-                || path.display().to_string(),
-                |name| name.to_string_lossy().into_owned(),
-            );
-            let subtitle = if available {
-                path.display().to_string()
-            } else {
-                format!(
-                    "{} — {}",
-                    path.display(),
-                    tr("not available; is the disk connected?")
-                )
-            };
-            let row = adw::ActionRow::builder()
-                .title(glib::markup_escape_text(&name))
-                .subtitle(glib::markup_escape_text(&subtitle))
-                .activatable(available)
-                .build();
-            row.add_prefix(&gtk::Image::from_icon_name("mn-library-symbolic"));
-            if available {
-                row.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
+        Message::ParentChosen(Some(parent)) => {
+            if let Some(new) = &mut state.creating {
+                new.parent = parent;
             }
-            let forget = gtk::Button::builder()
-                .icon_name("edit-clear-symbolic")
-                .tooltip_text(tr("Remove From List"))
-                .valign(gtk::Align::Center)
-                .css_classes(["flat"])
-                .build();
-            row.add_suffix(&forget);
-            let weak = Rc::downgrade(self);
-            let target = path.clone();
-            row.connect_activated(move |_| {
-                if let Some(this) = weak.upgrade() {
-                    if let Some(open) = this.on_open.borrow().as_ref() {
-                        open(target.clone());
-                    }
-                }
-            });
-            let weak = Rc::downgrade(self);
-            forget.connect_clicked(move |_| {
-                if let Some(this) = weak.upgrade() {
-                    this.config.borrow_mut().forget(&path);
-                    this.config.borrow().save();
-                    this.refresh();
-                }
-            });
-            self.recent_group.add(&row);
-            self.recent_rows.borrow_mut().push(row);
+            Action::None
+        }
+        Message::Create => match state.creating.as_ref().and_then(NewLibrary::folder) {
+            Some(folder) => {
+                state.creating = None;
+                Action::Create(folder)
+            }
+            None => Action::None,
+        },
+        Message::CancelNew => {
+            state.creating = None;
+            Action::None
+        }
+        Message::OpenRecent(path) => Action::Open(path),
+        Message::Forget(path) => {
+            config.forget(&path);
+            config.save();
+            Action::None
         }
     }
+}
 
-    /// Asks for a name and place, then creates the library.
-    pub fn create_library(self: &Rc<Self>, parent: &impl IsA<gtk::Widget>) {
-        let weak = Rc::downgrade(self);
-        crate::dialogs::new_library::show(parent, move |path| {
-            if let Some(this) = weak.upgrade() {
-                if let Some(create) = this.on_create.borrow().as_ref() {
-                    create(path);
-                }
-            }
-        });
+pub fn view<'a>(state: &'a State, config: &'a Config) -> Element<'a, Message> {
+    let content = match &state.creating {
+        Some(new) => new_library(new),
+        None => start(config),
+    };
+    scrollable(center(container(content).max_width(520)).padding(space::XXL))
+        .style(theme::scrollbars)
+        .height(Length::Fill)
+        .into()
+}
+
+fn start(config: &Config) -> Element<'_, Message> {
+    let mut page = column![
+        icons::app(96.0),
+        Space::new().height(space::S),
+        widgets::heading("Welcome to MediaNest", size::HEADLINE),
+        widgets::muted(
+            "A calm home for your photos and videos. Your originals stay safe, sorted by \
+             date, and nothing is ever changed without a verified copy."
+        )
+        .size(size::LEAD)
+        .align_x(text::Alignment::Center),
+        Space::new().height(space::M),
+        row![
+            widgets::text_button(
+                Some(icons::ADD),
+                "New Library",
+                Some(Message::StartNew),
+                Kind::Primary
+            ),
+            widgets::text_button(
+                Some(icons::FOLDER),
+                "Open a Library…",
+                Some(Message::ChooseLibrary),
+                Kind::Secondary
+            ),
+        ]
+        .spacing(space::S),
+    ]
+    .spacing(space::S)
+    .align_x(Alignment::Center);
+
+    if !config.recent.is_empty() {
+        let mut list = column![].spacing(2);
+        for path in &config.recent {
+            list = list.push(recent(path));
+        }
+        page = page.push(Space::new().height(space::XL));
+        page = page.push(
+            column![
+                container(widgets::muted("Recent libraries")).padding(Padding::from([0, 12])),
+                container(list).padding(space::XS).style(theme::surface),
+            ]
+            .spacing(space::S)
+            .width(Length::Fill),
+        );
+    }
+    page.into()
+}
+
+fn recent(path: &Path) -> Element<'_, Message> {
+    let available = path.join(".medianest").is_dir();
+    let name = path.file_name().map_or_else(
+        || path.display().to_string(),
+        |name| name.to_string_lossy().into_owned(),
+    );
+    let detail = if available {
+        path.display().to_string()
+    } else {
+        format!("{} · not available; is the disk connected?", path.display())
+    };
+    let body = row![
+        icons::LIBRARY.view(22.0),
+        column![
+            text(name).size(size::BODY).font(theme::MEDIUM),
+            widgets::muted(detail).size(size::CAPTION),
+        ]
+        .spacing(2)
+        .width(Length::Fill),
+    ]
+    .spacing(space::M)
+    .align_y(Alignment::Center);
+    row![
+        button(body)
+            .padding(Padding::from([10, 12]))
+            .width(Length::Fill)
+            .style(theme::row)
+            .on_press_maybe(available.then(|| Message::OpenRecent(path.to_path_buf()))),
+        widgets::icon_button(
+            icons::CLOSE,
+            "Remove from this list",
+            Some(Message::Forget(path.to_path_buf()))
+        ),
+    ]
+    .spacing(space::XS)
+    .align_y(Alignment::Center)
+    .into()
+}
+
+fn new_library(new: &NewLibrary) -> Element<'_, Message> {
+    let folder = new.folder();
+    let result = match &folder {
+        Some(folder) => format!("The library will be made in {}", folder.display()),
+        None => "Give the library a name.".to_owned(),
+    };
+    column![
+        widgets::heading("New Library", size::HEADLINE),
+        widgets::muted(
+            "Photos and videos you import are copied into a Media folder inside the library, \
+             sorted by year, month and day. Choose a disk with plenty of space."
+        ),
+        Space::new().height(space::S),
+        column![
+            widgets::label("Name"),
+            text_input("Photo Library", &new.name)
+                .on_input(Message::Name)
+                .on_submit(Message::Create)
+                .padding(10)
+                .size(size::BODY)
+                .style(theme::field),
+        ]
+        .spacing(space::XS),
+        column![
+            widgets::label("Location"),
+            button(
+                row![
+                    icons::FOLDER.view(18.0),
+                    text(new.parent.display().to_string())
+                        .size(size::BODY)
+                        .width(Length::Fill),
+                    widgets::muted("Change…"),
+                ]
+                .spacing(space::S)
+                .align_y(Alignment::Center),
+            )
+            .padding(10)
+            .width(Length::Fill)
+            .style(theme::secondary)
+            .on_press(Message::ChooseParent),
+        ]
+        .spacing(space::XS),
+        widgets::muted(result).size(size::CAPTION),
+        Space::new().height(space::S),
+        row![
+            Space::new().width(Length::Fill),
+            widgets::text_button(None, "Cancel", Some(Message::CancelNew), Kind::Secondary),
+            widgets::text_button(
+                None,
+                "Create",
+                folder.is_some().then_some(Message::Create),
+                Kind::Primary
+            ),
+        ]
+        .spacing(space::S),
+    ]
+    .spacing(space::M)
+    .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_library_needs_a_plain_name() {
+        let new = |name: &str| NewLibrary {
+            name: name.to_owned(),
+            parent: PathBuf::from("/pictures"),
+        };
+        assert_eq!(
+            new("Family").folder(),
+            Some(PathBuf::from("/pictures/Family"))
+        );
+        assert_eq!(new("  ").folder(), None);
+        assert_eq!(new("a/b").folder(), None);
     }
 }

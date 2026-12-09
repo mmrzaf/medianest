@@ -1,38 +1,44 @@
-//! MediaNest: a photo and video library for GNOME.
+//! MediaNest: a calm home for your photos and videos.
+
+// No console window behind the application on Windows.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod actions;
-mod application;
-mod chrome;
+mod activity;
+mod app;
+mod card;
 mod config;
-mod context;
 mod dialogs;
-mod filmstrips;
-mod frame;
+mod format;
 mod grid;
-mod i18n;
-mod library_view;
+mod icons;
+mod inert;
+mod library;
+mod map;
+mod menu;
+mod model;
 mod moment_text;
+mod mosaic;
+mod net;
 mod pages;
-mod player;
-mod resources;
-mod textures;
-mod thumb;
-mod tile;
-mod util;
+mod shortcuts;
+mod shot;
+mod system;
+mod theme;
+mod thumbnails;
+mod tiles;
 mod viewer;
 mod welcome;
-mod window;
+mod widgets;
+mod work;
 
 use std::process::ExitCode;
 
-use gtk::glib;
-
-pub const APP_ID: &str = "io.github.mmrzaf.MediaNest";
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");
-const RESOURCE_BASE: &str = "/io/github/mmrzaf/MediaNest";
+/// The application's identifier, as its desktop file and Wayland know it.
+pub const APP_ID: &str = "medianest";
 
 fn main() -> ExitCode {
-    // Decoding of risky formats runs in copies of this executable.
+    // Risky decoders run in copies of this executable.
     medianest_service::media::run_helper_if_requested();
 
     tracing_subscriber::fmt()
@@ -43,20 +49,11 @@ fn main() -> ExitCode {
         .with_writer(std::io::stderr)
         .init();
 
-    i18n::init();
-    glib::set_application_name("MediaNest");
-    glib::set_prgname(Some(APP_ID));
-
-    if let Err(error) = gtk::gio::resources_register_include!("medianest.gresource") {
-        tracing::error!(%error, "could not load the bundled resources");
-        return ExitCode::FAILURE;
-    }
-
-    let app = application::Application::new();
-    let status = app.run();
-    if status == glib::ExitCode::SUCCESS {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::FAILURE
+    match app::run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            tracing::error!(%error, "MediaNest stopped");
+            ExitCode::FAILURE
+        }
     }
 }

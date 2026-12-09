@@ -1,21 +1,20 @@
 //! Titles and subtitles of moments and trips, made from their structured
 //! fields when shown, and the names of sources.
 
-use gtk::glib;
+use chrono::{DateTime, Datelike, NaiveDateTime};
 use medianest_service::catalog::{Moment, MomentName, Trip};
 use medianest_service::core::{AssetSource, Day, MomentKind};
 
-use crate::i18n::{tr, trf, trn};
+use crate::format::{count, items};
 
-/// Local wall-clock milliseconds as a GLib date, without time zone shifts.
-fn wall(local_ms: i64) -> Option<glib::DateTime> {
-    glib::DateTime::from_unix_utc(local_ms.div_euclid(1000)).ok()
+/// Local wall-clock milliseconds as a date, without time zone shifts.
+fn wall(local_ms: i64) -> Option<NaiveDateTime> {
+    DateTime::from_timestamp_millis(local_ms).map(|date| date.naive_utc())
 }
 
 fn format(local_ms: i64, pattern: &str) -> String {
     wall(local_ms)
-        .and_then(|date| date.format(pattern).ok())
-        .map(|text| text.trim().to_owned())
+        .map(|date| date.format(pattern).to_string())
         .unwrap_or_default()
 }
 
@@ -26,9 +25,9 @@ fn days(start_local: i64, end_local: i64) -> u64 {
 }
 
 fn trip_text(place: Option<&str>, start_local: i64, end_local: i64) -> String {
-    let place = place.map_or_else(|| tr("Trip"), str::to_owned);
-    let days = trn("{} day", "{} days", days(start_local, end_local));
-    trf("{} · {}", &[&place, &days])
+    let place = place.unwrap_or("Trip");
+    let days = count(days(start_local, end_local), "day", "days");
+    format!("{place} · {days}")
 }
 
 /// "Rome · 3 days", or "Trip · 3 days" without a place.
@@ -44,7 +43,7 @@ pub fn moment_title(moment: &Moment, tags: &[String]) -> String {
         MomentKind::Trip => trip_text(moment.place.name(), moment.start_local, moment.end_local),
         MomentKind::DayOut | MomentKind::Everyday => match moment.name(tags) {
             MomentName::Place(name) | MomentName::Tag(name) => name,
-            MomentName::Day => format(moment.start_local, &tr("%-e %b")),
+            MomentName::Day => format(moment.start_local, "%-e %b"),
         },
     }
 }
@@ -55,89 +54,65 @@ pub fn span(start_local: i64, end_local: i64) -> String {
     let (Some(start), Some(end)) = (wall(start_local), wall(end_local)) else {
         return String::new();
     };
-    let same_day = (start.year(), start.day_of_year()) == (end.year(), end.day_of_year());
-    if same_day {
-        format(start_local, &tr("%-e %b %Y"))
+    let end_text = format(end_local, "%-e %b %Y");
+    if start.date() == end.date() {
+        end_text
     } else if (start.year(), start.month()) == (end.year(), end.month()) {
-        trf(
-            "{}–{}",
-            &[
-                &format(start_local, "%-e"),
-                &format(end_local, &tr("%-e %b %Y")),
-            ],
-        )
+        format!("{}–{end_text}", format(start_local, "%-e"))
     } else if start.year() == end.year() {
-        trf(
-            "{} – {}",
-            &[
-                &format(start_local, &tr("%-e %b")),
-                &format(end_local, &tr("%-e %b %Y")),
-            ],
-        )
+        format!("{} – {end_text}", format(start_local, "%-e %b"))
     } else {
-        trf(
-            "{} – {}",
-            &[
-                &format(start_local, &tr("%-e %b %Y")),
-                &format(end_local, &tr("%-e %b %Y")),
-            ],
-        )
+        format!("{} – {end_text}", format(start_local, "%-e %b %Y"))
     }
 }
 
 /// "14–16 Aug 2024 · 213 items"; within one day, with the hours it took
 /// ("14 Aug 2024 · 14:05–16:40 · 12 items"), which tells moments of one day
 /// apart.
-pub fn subtitle(start_local: i64, end_local: i64, items: u64) -> String {
+pub fn subtitle(start_local: i64, end_local: i64, item_count: u64) -> String {
     let mut when = span(start_local, end_local);
     if Day::from_local_ms(start_local) == Day::from_local_ms(end_local) {
-        let (from, to) = (
-            format(start_local, &tr("%H:%M")),
-            format(end_local, &tr("%H:%M")),
-        );
+        let (from, to) = (format(start_local, "%H:%M"), format(end_local, "%H:%M"));
         if from != to {
-            when = trf("{} · {}–{}", &[&when, &from, &to]);
+            when = format!("{when} · {from}–{to}");
         }
     }
-    trf("{} · {}", &[&when, &crate::util::items(items)])
+    format!("{when} · {}", items(item_count))
 }
 
 /// The short second line of a small card, its year being the heading above
 /// it: "13 Nov · 19:31", or "13 Nov" for a single picture, or "9–10 Oct".
 pub fn caption(start_local: i64, end_local: i64) -> String {
-    let date = format(start_local, &tr("%-e %b"));
+    let date = format(start_local, "%-e %b");
     if Day::from_local_ms(start_local) != Day::from_local_ms(end_local) {
-        let end = format(end_local, &tr("%-e %b"));
+        let end = format(end_local, "%-e %b");
         return if format(start_local, "%b") == format(end_local, "%b") {
-            trf("{}–{}", &[&format(start_local, "%-e"), &end])
+            format!("{}–{end}", format(start_local, "%-e"))
         } else {
-            trf("{} – {}", &[&date, &end])
+            format!("{date} – {end}")
         };
     }
     if start_local == end_local {
         return date;
     }
-    trf("{} · {}", &[&date, &format(start_local, &tr("%H:%M"))])
+    format!("{date} · {}", format(start_local, "%H:%M"))
 }
 
 /// "2 years ago".
 pub fn years_ago(years: i32) -> String {
-    trn(
-        "{} year ago",
-        "{} years ago",
-        u64::try_from(years.max(1)).unwrap_or(1),
-    )
+    let years = u64::try_from(years.max(1)).unwrap_or(1);
+    format!("{} ago", count(years, "year", "years"))
 }
 
 /// The name of a source, for the info panel.
-pub fn source_name(source: AssetSource) -> String {
+pub fn source_name(source: AssetSource) -> &'static str {
     match source {
-        AssetSource::Unknown => tr("Unknown"),
-        AssetSource::Camera => tr("Camera"),
-        AssetSource::Chats => tr("Chats"),
-        AssetSource::Screenshot => tr("Screenshot"),
-        AssetSource::Download => tr("Download"),
-        AssetSource::Scan => tr("Scan"),
+        AssetSource::Unknown => "Unknown",
+        AssetSource::Camera => "Camera",
+        AssetSource::Chats => "Chats",
+        AssetSource::Screenshot => "Screenshot",
+        AssetSource::Download => "Download",
+        AssetSource::Scan => "Scan",
     }
 }
 
@@ -175,8 +150,8 @@ mod tests {
     fn titles_follow_the_kind() {
         let nowhere = moment(MomentKind::Everyday, AUGUST_14 + 18 * HOUR, None);
         assert_eq!(moment_title(&nowhere, &[]), "14 Aug");
-        let home = moment(MomentKind::Everyday, AUGUST_14 + 2 * HOUR, Some("Karaj"));
-        assert_eq!(moment_title(&home, &[]), "Karaj");
+        let home = moment(MomentKind::Everyday, AUGUST_14 + 2 * HOUR, Some("Sintra"));
+        assert_eq!(moment_title(&home, &[]), "Sintra");
         let day_out = moment(MomentKind::DayOut, AUGUST_14 + 10 * HOUR, Some("Tivoli"));
         assert_eq!(moment_title(&day_out, &[]), "Tivoli");
         let somewhere = moment(MomentKind::DayOut, AUGUST_14 + 10 * HOUR, None);
@@ -193,7 +168,7 @@ mod tests {
         assert_eq!(moment_title(&nowhere, &["Sky".to_owned()]), "14 Aug");
         assert_eq!(
             moment_title(&home, &["beach".to_owned()]),
-            "Karaj",
+            "Sintra",
             "a place wins over a tag"
         );
         let trip = Trip {

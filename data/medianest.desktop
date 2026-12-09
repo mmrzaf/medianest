@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=MediaNest
+GenericName=Photo Library
+Comment=Keep your photos and videos safe and organised
+Exec=medianest %U
+Icon=medianest
+Terminal=false
+Categories=Graphics;Photography;
+Keywords=photo;picture;image;video;library;tag;gallery;import;camera;
+StartupNotify=true
+StartupWMClass=medianest
+SingleMainWindow=true

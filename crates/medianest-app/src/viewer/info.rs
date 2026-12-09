@@ -1,538 +1,384 @@
-//! Everything known about the photo on screen, and quick edits.
+//! The information panel beside a photo: when, what, where, its tags and
+//! its files.
 
-use std::cell::{Cell, RefCell};
-use std::rc::Rc;
-
-use adw::prelude::*;
-use gtk::glib;
+use iced::widget::{Space, button, column, container, row, scrollable, text, text_input};
+use iced::{Alignment, Element, Length, Padding};
 use medianest_service::AssetDetail;
 use medianest_service::catalog::AssetTag;
-use medianest_service::core::{AssetId, AssetSource, FileStatus, SourceKind, TagId};
-use shumate::prelude::*;
+use medianest_service::core::{AssetSource, Confidence, FileStatus, SourceKind};
 
-use crate::actions;
-use crate::context::{Ctx, Destination};
-use crate::dialogs::tags::TagInput;
-use crate::i18n::{tr, trf};
-use crate::{moment_text, util};
+use super::Message;
+use crate::format;
+use crate::icons;
+use crate::moment_text;
+use crate::theme::{self, size, space};
+use crate::widgets;
 
-pub struct InfoPanel {
-    ctx: Rc<Ctx>,
-    root: adw::ToolbarView,
-    page: adw::PreferencesPage,
-    caption: adw::EntryRow,
-    date_row: adw::ActionRow,
-    stars: Vec<gtk::Button>,
-    details: adw::PreferencesGroup,
-    detail_rows: RefCell<Vec<gtk::Widget>>,
-    place: adw::PreferencesGroup,
-    place_row: adw::ActionRow,
-    map: RefCell<Option<shumate::SimpleMap>>,
-    marker: RefCell<Option<shumate::Marker>>,
-    tags_box: gtk::FlowBox,
-    /// Kept alive for its suggestions.
-    _tag_input: Rc<TagInput>,
-    files: adw::PreferencesGroup,
-    file_rows: RefCell<Vec<gtk::Widget>>,
-    current: Cell<Option<AssetId>>,
-    rating: Cell<u8>,
-    caption_text: RefCell<String>,
-}
+pub const WIDTH: f32 = 340.0;
 
-impl InfoPanel {
-    pub fn new(ctx: Rc<Ctx>) -> Rc<Self> {
-        let caption = adw::EntryRow::builder()
-            .title(tr("Caption"))
-            .show_apply_button(true)
-            .build();
-        let date_row = adw::ActionRow::builder()
-            .title(tr("Date"))
-            .activatable(true)
-            .tooltip_text(tr("Change Date"))
-            .build();
-        date_row.add_suffix(&gtk::Image::from_icon_name("document-edit-symbolic"));
-        let stars_box = gtk::Box::builder()
-            .spacing(2)
-            .valign(gtk::Align::Center)
-            .build();
-        let mut stars = Vec::new();
-        for value in 1..=5u8 {
-            let star = gtk::Button::builder()
-                .icon_name("non-starred-symbolic")
-                .css_classes(["flat", "circular", "rating"])
-                .tooltip_text(trf("{} Stars", &[&value.to_string()]))
-                .build();
-            stars_box.append(&star);
-            stars.push(star);
-        }
-        let rating_row = adw::ActionRow::builder().title(tr("Rating")).build();
-        rating_row.add_suffix(&stars_box);
-        let summary = adw::PreferencesGroup::new();
-        summary.add(&caption);
-        summary.add(&date_row);
-        summary.add(&rating_row);
-
-        let details = adw::PreferencesGroup::builder()
-            .title(tr("Details"))
-            .build();
-
-        let place_row = adw::ActionRow::builder()
-            .css_classes(["property"])
-            .title(tr("Place"))
-            .build();
-        let place = adw::PreferencesGroup::builder()
-            .title(tr("Location"))
-            .visible(false)
-            .build();
-        place.add(&place_row);
-
-        let tags_box = gtk::FlowBox::builder()
-            .selection_mode(gtk::SelectionMode::None)
-            .column_spacing(6)
-            .row_spacing(6)
-            .max_children_per_line(8)
-            .build();
-        let tags_content = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .spacing(9)
-            .build();
-        tags_content.append(&tags_box);
-        let tags = adw::PreferencesGroup::builder().title(tr("Tags")).build();
-        tags.add(&tags_content);
-
-        let files = adw::PreferencesGroup::builder().title(tr("Files")).build();
-
-        let page = adw::PreferencesPage::new();
-        page.add(&summary);
-        page.add(&tags);
-        page.add(&details);
-        page.add(&place);
-        page.add(&files);
-
-        let header = adw::HeaderBar::builder()
-            .show_back_button(false)
-            .show_end_title_buttons(false)
-            .show_start_title_buttons(false)
-            .title_widget(&adw::WindowTitle::new(&tr("Information"), ""))
-            .build();
-        let root = adw::ToolbarView::new();
-        root.add_top_bar(&header);
-        root.set_content(Some(&page));
-        root.add_css_class("info-panel");
-
-        let this = Rc::new_cyclic(|weak: &std::rc::Weak<Self>| {
-            let tag_weak = weak.clone();
-            let tag_input = TagInput::new(&ctx, move |name| {
-                if let Some(this) = tag_weak.upgrade() {
-                    this.add_tag(name);
-                }
-            });
-            tags_content.append(tag_input.widget());
-            Self {
-                ctx,
-                root,
-                page,
-                caption,
-                date_row,
-                stars,
-                details,
-                detail_rows: RefCell::default(),
-                place,
-                place_row,
-                map: RefCell::default(),
-                marker: RefCell::default(),
-                tags_box,
-                _tag_input: tag_input,
-                files,
-                file_rows: RefCell::default(),
-                current: Cell::new(None),
-                rating: Cell::new(0),
-                caption_text: RefCell::default(),
-            }
-        });
-        this.setup();
-        this
-    }
-
-    pub fn widget(&self) -> &adw::ToolbarView {
-        &self.root
-    }
-
-    fn setup(self: &Rc<Self>) {
-        let weak = Rc::downgrade(self);
-        self.caption.connect_apply(move |row| {
-            let Some(this) = weak.upgrade() else { return };
-            let Some(id) = this.current.get() else { return };
-            let text = row.text().trim().to_owned();
-            *this.caption_text.borrow_mut() = text.clone();
-            let ctx = Rc::clone(&this.ctx);
-            util::spawn(async move {
-                let caption = (!text.is_empty()).then_some(text);
-                if let Err(error) = ctx
-                    .call(move |library| library.set_caption(id, caption.as_deref()))
-                    .await
-                {
-                    ctx.error(&tr("Could not save the caption"), &error);
-                }
-            });
-        });
-        let weak = Rc::downgrade(self);
-        self.date_row.connect_activated(move |_| {
-            if let Some(this) = weak.upgrade() {
-                if let Some(id) = this.current.get() {
-                    crate::dialogs::date::show(&this.ctx, vec![id]);
-                }
-            }
-        });
-        for (index, star) in self.stars.iter().enumerate() {
-            let weak = Rc::downgrade(self);
-            let value = u8::try_from(index + 1).unwrap_or(5);
-            star.connect_clicked(move |_| {
-                let Some(this) = weak.upgrade() else { return };
-                let Some(id) = this.current.get() else { return };
-                // Clicking the current rating clears it.
-                let rating = if this.rating.get() == value { 0 } else { value };
-                this.show_rating(rating);
-                actions::set_rating(&this.ctx, vec![id], rating);
-            });
-        }
-    }
-
-    fn add_tag(&self, name: String) {
-        let Some(id) = self.current.get() else { return };
-        let ctx = Rc::clone(&self.ctx);
-        util::spawn(async move {
-            if let Err(error) = ctx.call(move |library| library.add_tag(&[id], &name)).await {
-                ctx.error(&tr("Could not add the tag"), &error);
-            }
-        });
-    }
-
-    fn show_rating(&self, rating: u8) {
-        self.rating.set(rating);
-        for (index, star) in self.stars.iter().enumerate() {
-            let filled = index < usize::from(rating);
-            star.set_icon_name(if filled {
-                "starred-symbolic"
-            } else {
-                "non-starred-symbolic"
-            });
-            if filled {
-                star.add_css_class("filled");
-            } else {
-                star.remove_css_class("filled");
-            }
-        }
-    }
-
-    pub fn set_error(&self, message: &str) {
-        self.date_row
-            .set_subtitle(&glib::markup_escape_text(message));
-    }
-
-    pub fn set_detail(self: &Rc<Self>, detail: &AssetDetail) {
-        let asset = &detail.asset;
-        let changed_asset = self.current.replace(Some(asset.id)) != Some(asset.id);
-        if changed_asset {
-            self.page.scroll_to_top();
-        }
-        let caption = asset.caption.clone().unwrap_or_default();
-        if changed_asset || *self.caption_text.borrow() != caption {
-            self.caption.set_text(&caption);
-            *self.caption_text.borrow_mut() = caption;
-        }
-
-        self.date_row.set_title(&match asset.taken.local_ms {
-            Some(ms) => util::date_time(ms),
-            None => tr("Unknown date"),
-        });
-        let mut source = tr(asset.taken.source.describe());
-        let offset = asset
-            .taken
-            .offset_minutes
-            .filter(|_| asset.taken.confidence >= medianest_service::core::Confidence::High);
-        if let Some(offset) = offset {
-            let sign = if offset < 0 { '−' } else { '+' };
-            let offset = offset.unsigned_abs();
-            source.push_str(&format!(" · UTC{sign}{}:{:02}", offset / 60, offset % 60));
-        }
-        if !asset.taken.is_trustworthy() {
-            source.push_str(" · ");
-            source.push_str(&tr("may be wrong"));
-        }
-        self.date_row
-            .set_subtitle(&glib::markup_escape_text(&source));
-        self.show_rating(asset.rating);
-
-        // Details.
-        for row in self.detail_rows.borrow_mut().drain(..) {
-            self.details.remove(&row);
-        }
-        let mut rows: Vec<(String, String)> = vec![(tr("Name"), asset.name.clone())];
-        let mut size = Vec::new();
-        if let Some((width, height)) = asset.display_size() {
-            size.push(format!("{width} × {height}"));
-        }
-        if let Some(megapixels) = asset.megapixels().filter(|mp| *mp >= 0.1) {
-            size.push(format!("{megapixels:.1} MP"));
-        }
-        size.push(util::bytes(asset.size));
-        size.push(asset.format.label().to_owned());
-        rows.push((tr("Size"), size.join(" · ")));
-        if let Some(duration) = asset.duration_ms {
-            rows.push((tr("Length"), util::duration(duration)));
-        }
-        if let Some(camera) = asset.camera_name() {
-            rows.push((tr("Camera"), camera));
-        }
-        if let Some(lens) = &asset.lens {
-            rows.push((tr("Lens"), lens.clone()));
-        }
-        let mut exposure = Vec::new();
-        if let Some(aperture) = asset.aperture {
-            exposure.push(format!("ƒ/{}", trim_float(aperture)));
-        }
-        if let Some(seconds) = asset.exposure_seconds {
-            exposure.push(if seconds > 0.0 && seconds < 1.0 {
-                format!("1/{} s", (1.0 / seconds).round())
-            } else {
-                format!("{} s", trim_float(seconds))
-            });
-        }
-        if let Some(iso) = asset.iso {
-            exposure.push(format!("ISO {iso}"));
-        }
-        if let Some(focal) = asset.focal_length_mm {
-            match asset.focal_length_35mm {
-                Some(equivalent) if (equivalent - focal).abs() > 0.5 => {
-                    exposure.push(format!(
-                        "{} mm ({} mm eq.)",
-                        trim_float(focal),
-                        trim_float(equivalent)
-                    ));
-                }
-                _ => exposure.push(format!("{} mm", trim_float(focal))),
-            }
-        }
-        if !exposure.is_empty() {
-            rows.push((tr("Exposure"), exposure.join(" · ")));
-        }
-        if asset.source != AssetSource::Unknown {
-            rows.push((tr("From"), moment_text::source_name(asset.source)));
-        }
-        for (title, value) in rows {
-            let row = adw::ActionRow::builder()
-                .title(title)
-                .subtitle(glib::markup_escape_text(&value))
-                .subtitle_selectable(true)
-                .css_classes(["property"])
-                .build();
-            self.details.add(&row);
-            self.detail_rows.borrow_mut().push(row.upcast());
-        }
-        let moment = detail
-            .moment
-            .as_ref()
-            .filter(|_| self.ctx.library.settings().understand_library);
-        if let Some(moment) = moment {
-            let row = adw::ActionRow::builder()
-                .title(tr("Moment"))
-                .subtitle(glib::markup_escape_text(&moment_text::moment_title(
-                    moment,
-                    &detail.moment_tags,
-                )))
-                .activatable(true)
-                .tooltip_text(tr("Show the Moment"))
-                .css_classes(["property"])
-                .build();
-            row.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
-            let ctx = Rc::clone(&self.ctx);
-            let id = moment.id;
-            row.connect_activated(move |_| {
-                ctx.nav.pop();
-                ctx.go(Destination::Moment(id));
-            });
-            self.details.add(&row);
-            self.detail_rows.borrow_mut().push(row.upcast());
-        }
-
-        // Place.
-        let has_place = asset.place.is_some() || asset.location.is_some();
-        self.place.set_visible(has_place);
-        if let Some(place) = &asset.place {
-            let mut name = place.city.clone();
-            if let Some(region) = &place.region {
-                if !name.is_empty() && region != &name {
-                    name.push_str(", ");
-                    name.push_str(region);
-                }
-            }
-            if !name.is_empty() {
-                name.push_str(", ");
-            }
-            name.push_str(&place.country);
-            self.place_row
-                .set_subtitle(&glib::markup_escape_text(&name));
-        } else {
-            self.place_row.set_subtitle("");
-        }
-        if let Some(point) = asset.location {
-            self.place_row
-                .set_title(&format!("{:.5}, {:.5}", point.latitude, point.longitude));
-            self.show_map(point.latitude, point.longitude);
-        } else {
-            self.place_row.set_title(&tr("Place"));
-        }
-
-        // Tags: the ones chosen, then the ones found in the photo.
-        self.tags_box.remove_all();
-        for tag in &detail.tags {
-            self.tags_box.append(&self.tag_chip(asset.id, tag));
-        }
-
-        // Files.
-        for row in self.file_rows.borrow_mut().drain(..) {
-            self.files.remove(&row);
-        }
-        for file in &detail.files {
-            let (kind, icon) = match file.source_kind {
-                SourceKind::Managed => (tr("In the library"), "mn-library-symbolic"),
-                SourceKind::Linked => (trf("In “{}”", &[&file.source_name]), "folder-symbolic"),
-            };
-            let status = match file.file.status {
-                FileStatus::Verified => file
-                    .file
-                    .checked_ms
-                    .map(|ms| trf("Verified {}", &[&util::ago(ms)]))
-                    .unwrap_or_else(|| tr("Verified")),
-                FileStatus::Unverified => tr("Not checked yet"),
-                FileStatus::Missing => tr("Missing — reconnect the disk or folder"),
-                FileStatus::Changed => tr("Changed on disk — see Review"),
-            };
-            let path = file.path().display().to_string();
-            let row = adw::ActionRow::builder()
-                .title(glib::markup_escape_text(&kind))
-                .subtitle(glib::markup_escape_text(&format!("{path}\n{status}")))
-                .subtitle_selectable(true)
-                .build();
-            row.add_prefix(&gtk::Image::from_icon_name(icon));
-            if matches!(file.file.status, FileStatus::Missing | FileStatus::Changed) {
-                let warning = gtk::Image::from_icon_name("dialog-warning-symbolic");
-                warning.add_css_class("warning");
-                row.add_suffix(&warning);
-            }
-            self.files.add(&row);
-            self.file_rows.borrow_mut().push(row.upcast());
-        }
-    }
-
-    /// A tag of the photo. One the model found says how sure it is and has a
-    /// button to confirm it; every tag has one to remove it.
-    fn tag_chip(&self, asset: AssetId, tag: &AssetTag) -> gtk::Box {
-        let chip = gtk::Box::builder()
-            .spacing(4)
-            .css_classes(["tag-chip"])
-            .build();
-        let name = gtk::Button::builder()
-            .label(&tag.name)
-            .css_classes(["flat", "small"])
-            .tooltip_text(match tag.score {
-                None => trf("Show Items Tagged “{}”", &[&tag.name]),
-                Some(score) => trf(
-                    "Found in this photo with {}% certainty",
-                    &[&format!("{:.0}", score * 100.0)],
-                ),
-            })
-            .build();
-        chip.append(&name);
-        let ctx = Rc::clone(&self.ctx);
-        let query = format!("tag:\"{}\"", tag.name.replace('"', ""));
-        name.connect_clicked(move |_| {
-            ctx.nav.pop();
-            ctx.go(Destination::Search(query.clone()));
-        });
-        if tag.score.is_some() {
-            chip.add_css_class("found");
-            let confirm = gtk::Button::builder()
-                .icon_name("object-select-symbolic")
-                .css_classes(["flat", "circular", "small"])
-                .tooltip_text(tr("Correct"))
-                .build();
-            let (ctx, id) = (Rc::clone(&self.ctx), tag.tag);
-            confirm.connect_clicked(move |_| correct_tag(&ctx, asset, id, true));
-            chip.append(&confirm);
-        }
-        let remove = gtk::Button::builder()
-            .icon_name("window-close-symbolic")
-            .css_classes(["flat", "circular", "small"])
-            .tooltip_text(if tag.score.is_some() {
-                tr("Not in This Photo")
-            } else {
-                tr("Remove Tag")
-            })
-            .build();
-        let (ctx, id) = (Rc::clone(&self.ctx), tag.tag);
-        remove.connect_clicked(move |_| correct_tag(&ctx, asset, id, false));
-        chip.append(&remove);
-        chip
-    }
-
-    fn show_map(&self, latitude: f64, longitude: f64) {
-        if !self.ctx.config.borrow().online_maps {
-            return;
-        }
-        if self.map.borrow().is_none() {
-            let map = shumate::SimpleMap::new();
-            let registry = shumate::MapSourceRegistry::with_defaults();
-            if let Some(source) = registry.by_id(shumate::MAP_SOURCE_OSM_MAPNIK) {
-                map.set_map_source(Some(&source));
-            }
-            map.set_height_request(180);
-            map.set_show_zoom_buttons(false);
-            map.add_css_class("card");
-            map.set_margin_top(6);
-            let Some(viewport) = map.viewport() else {
-                return;
-            };
-            let layer = shumate::MarkerLayer::new(&viewport);
-            let marker = shumate::Marker::new();
-            marker.set_child(Some(&gtk::Image::from_icon_name("mark-location-symbolic")));
-            layer.add_marker(&marker);
-            map.add_overlay_layer(&layer);
-            self.place.add(&map);
-            *self.marker.borrow_mut() = Some(marker);
-            *self.map.borrow_mut() = Some(map);
-        }
-        if let (Some(map), Some(marker)) =
-            (self.map.borrow().as_ref(), self.marker.borrow().as_ref())
-        {
-            marker.set_location(latitude, longitude);
-            if let Some(inner) = map.map() {
-                inner.center_on(latitude, longitude);
-                if let Some(viewport) = inner.viewport() {
-                    viewport.set_zoom_level(12.0);
-                }
-            }
-        }
-    }
-}
-
-/// Says that the photo shows a tag, or does not. A tag MediaNest looks for
-/// learns from it.
-fn correct_tag(ctx: &Rc<Ctx>, asset: AssetId, tag: TagId, shows: bool) {
-    let ctx = Rc::clone(ctx);
-    util::spawn(async move {
-        if let Err(error) = ctx
-            .call(move |library| library.correct_tag(&[asset], tag, shows))
-            .await
-        {
-            ctx.error(&tr("Could not change the tag"), &error);
-        }
-    });
-}
-
-/// `2.8` instead of `2.799999952316284`, `50` instead of `50.0`.
+/// A number without trailing zeros: 1.8, 50, 0.3.
 fn trim_float(value: f32) -> String {
     let text = format!("{value:.1}");
     text.strip_suffix(".0").map_or(text.clone(), str::to_owned)
+}
+
+/// The lines describing the photo itself, as (title, value).
+fn details(detail: &AssetDetail) -> Vec<(&'static str, String)> {
+    let asset = &detail.asset;
+    let mut rows = vec![("Name", asset.name.clone())];
+    let mut size = Vec::new();
+    if let Some((width, height)) = asset.display_size() {
+        size.push(format!("{width} × {height}"));
+    }
+    if let Some(megapixels) = asset.megapixels().filter(|mp| *mp >= 0.1) {
+        size.push(format!("{megapixels:.1} MP"));
+    }
+    size.push(format::bytes(asset.size));
+    size.push(asset.format.label().to_owned());
+    rows.push(("Size", size.join(" · ")));
+    if let Some(duration) = asset.duration_ms {
+        rows.push(("Length", format::duration(duration)));
+    }
+    if let Some(camera) = asset.camera_name() {
+        rows.push(("Camera", camera));
+    }
+    if let Some(lens) = &asset.lens {
+        rows.push(("Lens", lens.clone()));
+    }
+    let mut exposure = Vec::new();
+    if let Some(aperture) = asset.aperture {
+        exposure.push(format!("ƒ/{}", trim_float(aperture)));
+    }
+    if let Some(seconds) = asset.exposure_seconds {
+        exposure.push(if seconds > 0.0 && seconds < 1.0 {
+            format!("1/{} s", (1.0 / seconds).round())
+        } else {
+            format!("{} s", trim_float(seconds))
+        });
+    }
+    if let Some(iso) = asset.iso {
+        exposure.push(format!("ISO {iso}"));
+    }
+    if let Some(focal) = asset.focal_length_mm {
+        match asset.focal_length_35mm {
+            Some(equivalent) if (equivalent - focal).abs() > 0.5 => exposure.push(format!(
+                "{} mm ({} mm eq.)",
+                trim_float(focal),
+                trim_float(equivalent)
+            )),
+            _ => exposure.push(format!("{} mm", trim_float(focal))),
+        }
+    }
+    if !exposure.is_empty() {
+        rows.push(("Exposure", exposure.join(" · ")));
+    }
+    if asset.source != AssetSource::Unknown {
+        rows.push(("From", moment_text::source_name(asset.source).to_owned()));
+    }
+    if let Some(moment) = &detail.moment {
+        rows.push((
+            "Moment",
+            moment_text::moment_title(moment, &detail.moment_tags),
+        ));
+    }
+    rows
+}
+
+/// How sure the date is, and its time zone when known.
+fn date_note(detail: &AssetDetail) -> String {
+    let taken = &detail.asset.taken;
+    let mut note = taken.source.describe().to_owned();
+    if let Some(offset) = taken
+        .offset_minutes
+        .filter(|_| taken.confidence >= Confidence::High)
+    {
+        let sign = if offset < 0 { '−' } else { '+' };
+        let offset = offset.unsigned_abs();
+        note.push_str(&format!(" · UTC{sign}{}:{:02}", offset / 60, offset % 60));
+    }
+    if !taken.is_trustworthy() {
+        note.push_str(" · may be wrong");
+    }
+    note
+}
+
+fn place(detail: &AssetDetail) -> Option<(String, Option<String>)> {
+    let asset = &detail.asset;
+    let name = asset.place.as_ref().map(|place| {
+        let mut name = place.city.clone();
+        if let Some(region) = &place.region
+            && !name.is_empty()
+            && region != &name
+        {
+            name.push_str(", ");
+            name.push_str(region);
+        }
+        if !name.is_empty() {
+            name.push_str(", ");
+        }
+        name.push_str(&place.country);
+        name
+    });
+    let point = asset
+        .location
+        .map(|point| format!("{:.5}, {:.5}", point.latitude, point.longitude));
+    match (name, point) {
+        (Some(name), point) => Some((name, point)),
+        (None, Some(point)) => Some((point, None)),
+        (None, None) => None,
+    }
+}
+
+fn section<'a>(
+    title: &'a str,
+    action: Option<Element<'a, Message>>,
+    rows: Vec<Element<'a, Message>>,
+) -> Element<'a, Message> {
+    let mut heading = row![
+        widgets::muted(title)
+            .size(size::CAPTION)
+            .font(theme::SEMIBOLD)
+            .width(Length::Fill)
+    ]
+    .align_y(Alignment::Center);
+    if let Some(action) = action {
+        heading = heading.push(action);
+    }
+    column![
+        heading,
+        container(column(rows).spacing(space::M))
+            .padding(space::L)
+            .width(Length::Fill)
+            .style(theme::surface),
+    ]
+    .spacing(space::S)
+    .into()
+}
+
+fn property<'a>(title: &'a str, value: String) -> Element<'a, Message> {
+    column![
+        widgets::muted(title).size(size::CAPTION),
+        text(value).size(size::BODY),
+    ]
+    .spacing(2)
+    .into()
+}
+
+/// A small text button beside a section's title.
+fn link<'a>(label: &'a str, message: Message) -> Element<'a, Message> {
+    button(text(label).size(size::SMALL))
+        .padding([2, 8])
+        .style(theme::link)
+        .on_press(message)
+        .into()
+}
+
+/// A tag of the photo: its name finds the others with it. One the model
+/// found is outlined and can be confirmed; any can be taken off.
+fn tag_chip(tag: &AssetTag, editable: bool) -> Element<'_, Message> {
+    let small = |icon: icons::Icon, hint: &'static str, message: Message| {
+        widgets::hint_for(
+            button(icon.view(12.0))
+                .padding(3)
+                .style(theme::icon)
+                .on_press(message),
+            hint,
+        )
+    };
+    let name = button(text(tag.name.as_str()).size(size::SMALL))
+        .padding(0)
+        .style(theme::plain_text)
+        .on_press(Message::SearchTag(tag.name.clone()));
+    let mut chip = row![widgets::hint_for(name, "Show Items With This Tag")]
+        .spacing(2)
+        .align_y(Alignment::Center);
+    if editable {
+        if tag.score.is_some() {
+            chip = chip.push(small(icons::CHECK, "Correct", Message::ConfirmTag(tag.tag)));
+        }
+        chip = chip.push(small(
+            icons::CLOSE,
+            if tag.score.is_some() {
+                "Not in This Photo"
+            } else {
+                "Remove Tag"
+            },
+            Message::RemoveTag(tag.tag),
+        ));
+    }
+    container(chip)
+        .padding(Padding {
+            left: 10.0,
+            right: if editable { 4.0 } else { 10.0 },
+            top: 3.0,
+            bottom: 3.0,
+        })
+        .style(if tag.score.is_some() {
+            theme::chip_found
+        } else {
+            theme::chip_box
+        })
+        .into()
+}
+
+/// Five stars; pressing the current rating clears it.
+fn stars<'a>(rating: u8, editable: bool) -> Element<'a, Message> {
+    let mut line = row![].spacing(2);
+    for value in 1..=5u8 {
+        let filled = value <= rating;
+        let star = (if filled {
+            icons::STAR_FILLED
+        } else {
+            icons::STAR
+        })
+        .view(20.0)
+        .style(move |theme: &iced::Theme, _| iced::widget::svg::Style {
+            color: Some(if filled {
+                theme::tokens(theme).accent
+            } else {
+                theme::tokens(theme).faint
+            }),
+        });
+        let next = if value == rating { 0 } else { value };
+        line = line.push(
+            button(star)
+                .padding(2)
+                .style(theme::icon)
+                .on_press_maybe(editable.then_some(Message::Rate(next))),
+        );
+    }
+    line.into()
+}
+
+/// The panel for the item shown. `caption` is what is typed in the
+/// caption field; `editable` is false in the Trash.
+pub fn view<'a>(
+    detail: Option<&'a AssetDetail>,
+    error: Option<&'a str>,
+    rating: u8,
+    caption: &'a str,
+    editable: bool,
+) -> Element<'a, Message> {
+    let body: Element<'a, Message> = match (detail, error) {
+        (_, Some(error)) => widgets::muted(error).into(),
+        (None, None) => Space::new().into(),
+        (Some(detail), None) => {
+            let asset = &detail.asset;
+            let mut parts = column![].spacing(space::XL);
+            parts = parts.push(section(
+                "Date",
+                editable.then(|| link("Change…", Message::ChangeDate)),
+                vec![
+                    column![
+                        text(
+                            asset
+                                .taken
+                                .local_ms
+                                .map_or_else(|| "Unknown date".to_owned(), format::date_time)
+                        )
+                        .size(size::LEAD)
+                        .font(theme::MEDIUM),
+                        widgets::muted(date_note(detail)).size(size::SMALL),
+                    ]
+                    .spacing(2)
+                    .into(),
+                ],
+            ));
+            let mut about = vec![stars(rating, editable)];
+            if editable {
+                about.push(
+                    text_input("Add a caption", caption)
+                        .on_input(Message::Caption)
+                        .on_submit(Message::SaveCaption)
+                        .padding(8)
+                        .size(size::BODY)
+                        .style(theme::field)
+                        .into(),
+                );
+            } else if let Some(caption) = asset.caption.as_deref().filter(|c| !c.is_empty()) {
+                about.push(text(caption).size(size::BODY).into());
+            }
+            parts = parts.push(section("About", None, about));
+            let mut tags: Vec<Element<'a, Message>> = detail
+                .tags
+                .iter()
+                .map(|tag| tag_chip(tag, editable))
+                .collect();
+            if tags.is_empty() {
+                tags.push(widgets::muted("No tags").size(size::SMALL).into());
+            }
+            parts = parts.push(section(
+                "Tags",
+                editable.then(|| link("Add…", Message::AddTag)),
+                vec![row(tags).spacing(space::XS).wrap().into()],
+            ));
+            parts = parts.push(section(
+                "Details",
+                None,
+                details(detail)
+                    .into_iter()
+                    .map(|(title, value)| property(title, value))
+                    .collect(),
+            ));
+            if let Some((name, point)) = place(detail) {
+                let mut rows = vec![
+                    row![icons::PLACE.view(18.0), text(name).size(size::BODY)]
+                        .spacing(space::S)
+                        .into(),
+                ];
+                if let Some(point) = point {
+                    rows.push(widgets::muted(point).size(size::SMALL).into());
+                }
+                parts = parts.push(section("Place", None, rows));
+            }
+            let files = detail
+                .files
+                .iter()
+                .enumerate()
+                .map(|(index, file)| {
+                    let kind = match file.source_kind {
+                        SourceKind::Managed => "In the library".to_owned(),
+                        SourceKind::Linked => format!("In “{}”", file.source_name),
+                    };
+                    let status = match file.file.status {
+                        FileStatus::Verified => file.file.checked_ms.map_or_else(
+                            || "Verified".to_owned(),
+                            |ms| format!("Verified {}", format::ago(ms)),
+                        ),
+                        FileStatus::Unverified => "Not checked yet".to_owned(),
+                        FileStatus::Missing => "Missing; reconnect the disk or folder".to_owned(),
+                        FileStatus::Changed => "Changed on disk; see Review".to_owned(),
+                    };
+                    let present = file.file.status != FileStatus::Missing;
+                    row![
+                        column![
+                            text(kind).size(size::BODY).font(theme::MEDIUM),
+                            widgets::muted(file.path().display().to_string()).size(size::SMALL),
+                            widgets::muted(status).size(size::SMALL),
+                        ]
+                        .spacing(2)
+                        .width(Length::Fill),
+                        widgets::icon_button(
+                            icons::FOLDER,
+                            "Show in Files",
+                            present.then_some(Message::RevealFile(index)),
+                        ),
+                    ]
+                    .spacing(space::S)
+                    .into()
+                })
+                .collect();
+            parts = parts.push(section("Files", None, files));
+            parts.into()
+        }
+    };
+    container(
+        scrollable(container(body).padding(Padding::from([space::L, space::XL])))
+            .style(theme::scrollbars)
+            .height(Length::Fill),
+    )
+    .width(WIDTH)
+    .height(Length::Fill)
+    .style(theme::panel)
+    .into()
 }
