@@ -174,7 +174,7 @@ impl<Message: Clone + 'static> Menu<Message> {
             .view(18.0)
             .style(move |theme: &Theme, _| iced::widget::svg::Style {
                 color: Some(if filled {
-                    theme::tokens(theme).accent
+                    theme::tokens(theme).accent_text
                 } else {
                     theme::tokens(theme).faint
                 }),
@@ -227,7 +227,7 @@ impl<Message: Clone + 'static> Menu<Message> {
             content = content.push(icons::CHECK.view(16.0).style(move |theme: &Theme, _| {
                 iced::widget::svg::Style {
                     color: Some(if on {
-                        theme::tokens(theme).accent
+                        theme::tokens(theme).accent_text
                     } else {
                         Color::TRANSPARENT
                     }),

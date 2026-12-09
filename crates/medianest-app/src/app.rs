@@ -5,9 +5,10 @@ use std::path::PathBuf;
 
 use iced::theme::Mode;
 use iced::widget::{center, column, container, text};
-use iced::{Element, Size, Subscription, Task, Theme, keyboard, window};
+use iced::{Color, Element, Size, Subscription, Task, Theme, keyboard, window};
 use medianest_service::{Library, Settings};
 
+use crate::accent;
 use crate::config::{Appearance, Config};
 use crate::library::{self, Leave, LibraryView};
 use crate::shortcuts::{self, Scope, Shortcut};
@@ -123,6 +124,8 @@ struct Notice {
 pub struct App {
     config: Config,
     system: Mode,
+    /// The system's accent color, if it names one.
+    accent: Option<Color>,
     screen: Screen,
     welcome: welcome::State,
     window: Option<window::Id>,
@@ -140,6 +143,7 @@ pub enum Message {
     CloseAnyway,
     KeepWorking,
     SystemTheme(Mode),
+    SystemAccent(Option<Color>),
     WindowOpened(window::Id),
     WindowResized(Size),
     WindowScaled(f32),
@@ -168,6 +172,7 @@ impl App {
         let app = Self {
             config,
             system: Mode::Light,
+            accent: None,
             screen: Screen::Welcome,
             welcome: welcome::State::default(),
             window: None,
@@ -201,12 +206,13 @@ impl App {
     }
 
     fn theme(&self) -> Theme {
-        theme::theme(self.mode())
+        theme::theme(self.mode(), self.accent)
     }
 
     fn subscription(&self) -> Subscription<Message> {
         let mut subscriptions = vec![
             iced::system::theme_changes().map(Message::SystemTheme),
+            accent::changes().map(Message::SystemAccent),
             window::resize_events().map(|(_, size)| Message::WindowResized(size)),
             window::close_requests().map(|_| Message::CloseRequested),
             iced::event::listen_with(|event, _, _| match event {
@@ -229,6 +235,10 @@ impl App {
                 if mode != Mode::None {
                     self.system = mode;
                 }
+                Task::none()
+            }
+            Message::SystemAccent(accent) => {
+                self.accent = accent;
                 Task::none()
             }
             Message::WindowOpened(id) => {

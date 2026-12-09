@@ -326,7 +326,7 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Card<'_, Message> {
                 }
             }
 
-            self.draw_text(renderer, bounds, clip, corner, tokens);
+            self.draw_text(renderer, bounds, clip, corner, &tokens);
 
             if let Some(icon) = self.badge {
                 let mark = Rectangle::new(

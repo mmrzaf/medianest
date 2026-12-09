@@ -3,6 +3,7 @@
 // No console window behind the application on Windows.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod accent;
 mod actions;
 mod activity;
 mod app;

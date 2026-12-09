@@ -1077,7 +1077,7 @@ impl<Message> Widget<Message, Theme, Renderer> for Grid<'_, Message> {
                                 width: 22.0,
                                 height: 22.0,
                             };
-                            draw_mark(renderer, check, bounds, selected, tokens.faint, tokens);
+                            draw_mark(renderer, check, bounds, selected, tokens.faint, &tokens);
                             x += 30.0;
                         }
                         let baseline = header.y + header.height - 38.0;
@@ -1130,7 +1130,14 @@ impl<Message> Widget<Message, Theme, Renderer> for Grid<'_, Message> {
                                         Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.25)),
                                     );
                                 }
-                                draw_mark(renderer, check, clip, selected, theme::ON_PHOTO, tokens);
+                                draw_mark(
+                                    renderer,
+                                    check,
+                                    clip,
+                                    selected,
+                                    theme::ON_PHOTO,
+                                    &tokens,
+                                );
                             }
                             if inner.focused && inner.cursor == Some(index) && !hovered {
                                 renderer.fill_quad(

@@ -384,7 +384,7 @@ fn status(report: &HealthReport, healthy: bool) -> Element<'_, Message> {
         .style(move |theme: &Theme, _| {
             let t = theme::tokens(theme);
             iced::widget::svg::Style {
-                color: Some(if healthy { t.accent } else { t.danger }),
+                color: Some(if healthy { t.accent_text } else { t.danger }),
             }
         }),
     )

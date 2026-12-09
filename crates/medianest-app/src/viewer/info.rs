@@ -234,7 +234,7 @@ fn stars<'a>(rating: u8, editable: bool) -> Element<'a, Message> {
         .view(20.0)
         .style(move |theme: &iced::Theme, _| iced::widget::svg::Style {
             color: Some(if filled {
-                theme::tokens(theme).accent
+                theme::tokens(theme).accent_text
             } else {
                 theme::tokens(theme).faint
             }),

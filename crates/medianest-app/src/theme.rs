@@ -1,8 +1,10 @@
-//! MediaNest's look: one calm identity, the same on every system.
+//! MediaNest's look: neutral greys, the system's accent color, and the
+//! bundled Inter typeface.
 //!
-//! Colors come in two sets, light and dark, chosen by [`tokens`]. Sizes come
-//! from the scales below. Widgets take their look from the style functions
-//! here; nothing else in the interface names a color or a radius.
+//! Colors come from [`tokens`], which reads the appearance and the accent
+//! from the theme in use. Sizes come from the scales below. Widgets take
+//! their look from the style functions here; nothing else in the interface
+//! names a color or a radius.
 
 use iced::border::Radius;
 use iced::font::Weight;
@@ -35,8 +37,8 @@ pub mod size {
     pub const BODY: f32 = 14.0;
     pub const LEAD: f32 = 16.0;
     pub const TITLE: f32 = 20.0;
-    pub const HEADLINE: f32 = 28.0;
-    pub const DISPLAY: f32 = 40.0;
+    pub const HEADLINE: f32 = 26.0;
+    pub const DISPLAY: f32 = 34.0;
 }
 
 /// Spacing, in logical pixels.
@@ -51,12 +53,22 @@ pub mod space {
 
 /// Corner radii, in logical pixels.
 pub mod radius {
-    pub const SMALL: f32 = 8.0;
-    pub const MEDIUM: f32 = 12.0;
-    pub const LARGE: f32 = 18.0;
-    pub const XL: f32 = 24.0;
+    /// Thumbnails, chips and small controls.
+    pub const SMALL: f32 = 4.0;
+    /// Buttons, fields and rows.
+    pub const MEDIUM: f32 = 6.0;
+    /// Cards, menus and panels.
+    pub const LARGE: f32 = 8.0;
+    /// Dialogs.
+    pub const XL: f32 = 12.0;
     pub const PILL: f32 = 999.0;
 }
+
+/// The accent when the system does not name one: the platform's own blue.
+#[cfg(windows)]
+pub const DEFAULT_ACCENT: Color = color!(0x0078d4);
+#[cfg(not(windows))]
+pub const DEFAULT_ACCENT: Color = color!(0x3584e4);
 
 /// The colors of one appearance.
 #[derive(Clone, Copy, Debug)]
@@ -65,7 +77,7 @@ pub struct Tokens {
     pub canvas: Color,
     /// Cards, panels and dialogs.
     pub surface: Color,
-    /// Hovered and secondary surfaces.
+    /// Buttons and hovered rows.
     pub raised: Color,
     /// Placeholders and fields.
     pub sunken: Color,
@@ -76,7 +88,11 @@ pub struct Tokens {
     pub muted: Color,
     /// Text that only hints.
     pub faint: Color,
+    /// Selection, focus, progress and the primary button.
     pub accent: Color,
+    /// The accent as text or an icon on the canvas, readable on it.
+    pub accent_text: Color,
+    /// Text and icons on the accent.
     pub on_accent: Color,
     /// A wash of the accent, behind selected things.
     pub accent_soft: Color,
@@ -84,57 +100,76 @@ pub struct Tokens {
     pub shadow: Color,
 }
 
-pub const LIGHT: Tokens = Tokens {
-    canvas: color!(0xf6f4ef),
+const LIGHT: Tokens = Tokens {
+    canvas: color!(0xffffff),
     surface: color!(0xffffff),
-    raised: color!(0xece9e2),
-    sunken: color!(0xe6e2d9),
-    line: Color::from_rgba(0.0, 0.0, 0.0, 0.08),
-    text: color!(0x1e1d1a),
-    muted: color!(0x67635b),
-    faint: color!(0x99948a),
-    accent: color!(0x2d6a5e),
-    on_accent: color!(0xffffff),
-    accent_soft: Color::from_rgba(0.176, 0.416, 0.369, 0.12),
-    danger: color!(0xb3412f),
-    shadow: Color::from_rgba(0.08, 0.06, 0.02, 0.16),
+    raised: color!(0xebebeb),
+    sunken: color!(0xf2f2f2),
+    line: Color::from_rgba(0.0, 0.0, 0.0, 0.11),
+    text: color!(0x1c1c1c),
+    muted: color!(0x5e5e5e),
+    faint: color!(0x8c8c8c),
+    accent: DEFAULT_ACCENT,
+    accent_text: DEFAULT_ACCENT,
+    on_accent: Color::WHITE,
+    accent_soft: DEFAULT_ACCENT,
+    danger: color!(0xc01c28),
+    shadow: Color::from_rgba(0.0, 0.0, 0.0, 0.14),
 };
 
-pub const DARK: Tokens = Tokens {
-    canvas: color!(0x141413),
-    surface: color!(0x1d1c1a),
-    raised: color!(0x2a2926),
-    sunken: color!(0x232220),
-    line: Color::from_rgba(1.0, 1.0, 1.0, 0.08),
-    text: color!(0xedeae3),
-    muted: color!(0xa9a499),
-    faint: color!(0x75716a),
-    accent: color!(0x6cc2ae),
-    on_accent: color!(0x0e2620),
-    accent_soft: Color::from_rgba(0.424, 0.761, 0.682, 0.16),
-    danger: color!(0xe2735f),
-    shadow: Color::from_rgba(0.0, 0.0, 0.0, 0.45),
+const DARK: Tokens = Tokens {
+    canvas: color!(0x1c1c1c),
+    surface: color!(0x262626),
+    raised: color!(0x333333),
+    sunken: color!(0x242424),
+    line: Color::from_rgba(1.0, 1.0, 1.0, 0.10),
+    text: color!(0xf2f2f2),
+    muted: color!(0xa8a8a8),
+    faint: color!(0x737373),
+    accent: DEFAULT_ACCENT,
+    accent_text: DEFAULT_ACCENT,
+    on_accent: Color::WHITE,
+    accent_soft: DEFAULT_ACCENT,
+    danger: color!(0xff7b63),
+    shadow: Color::from_rgba(0.0, 0.0, 0.0, 0.5),
 };
+
+impl Tokens {
+    /// The colors of an appearance with an accent.
+    #[must_use]
+    pub fn new(dark: bool, accent: Color) -> Self {
+        let base = if dark { DARK } else { LIGHT };
+        let accent = Color { a: 1.0, ..accent };
+        Self {
+            accent,
+            accent_text: readable_on(accent, base.canvas),
+            on_accent: on(accent),
+            accent_soft: with_alpha(accent, if dark { 0.24 } else { 0.14 }),
+            ..base
+        }
+    }
+}
 
 /// Over photos and video, whatever the appearance.
 pub const SCRIM: Color = Color::from_rgba(0.0, 0.0, 0.0, 0.55);
 pub const ON_PHOTO: Color = Color::WHITE;
 
-/// The theme for an appearance.
+/// The theme for an appearance and an accent.
 #[must_use]
-pub fn theme(mode: Mode) -> Theme {
-    let (name, tokens) = if mode == Mode::Dark {
-        ("MediaNest Dark", DARK)
-    } else {
-        ("MediaNest Light", LIGHT)
-    };
+pub fn theme(mode: Mode, accent: Option<Color>) -> Theme {
+    let dark = mode == Mode::Dark;
+    let tokens = Tokens::new(dark, accent.unwrap_or(DEFAULT_ACCENT));
     Theme::custom(
-        name,
+        if dark {
+            "MediaNest Dark"
+        } else {
+            "MediaNest Light"
+        },
         Palette {
             background: tokens.canvas,
             text: tokens.text,
             primary: tokens.accent,
-            success: tokens.accent,
+            success: color!(0x2e8540),
             warning: color!(0xc98a1b),
             danger: tokens.danger,
         },
@@ -143,12 +178,55 @@ pub fn theme(mode: Mode) -> Theme {
 
 /// The colors of the theme in use.
 #[must_use]
-pub fn tokens(theme: &Theme) -> &'static Tokens {
-    if theme.extended_palette().is_dark {
-        &DARK
+pub fn tokens(theme: &Theme) -> Tokens {
+    Tokens::new(theme.extended_palette().is_dark, theme.palette().primary)
+}
+
+/// WCAG relative luminance.
+fn luminance(color: Color) -> f32 {
+    let linear = |c: f32| {
+        if c <= 0.040_45 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * linear(color.r) + 0.7152 * linear(color.g) + 0.0722 * linear(color.b)
+}
+
+/// WCAG contrast ratio between two opaque colors.
+fn contrast(a: Color, b: Color) -> f32 {
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+/// White on `background` while it reads (3:1, as for buttons and icons),
+/// near black otherwise. Comparing the two ratios instead would put black
+/// on mid-tone blues, where platforms put white.
+fn on(background: Color) -> Color {
+    if contrast(Color::WHITE, background) >= 3.0 {
+        Color::WHITE
     } else {
-        &LIGHT
+        color!(0x1c1c1c)
     }
+}
+
+fn mix(a: Color, b: Color, amount: f32) -> Color {
+    Color::from_rgb(
+        a.r + (b.r - a.r) * amount,
+        a.g + (b.g - a.g) * amount,
+        a.b + (b.b - a.b) * amount,
+    )
+}
+
+/// `color`, moved toward the text color just far enough to read as text on
+/// `background` (contrast 4.5).
+fn readable_on(color: Color, background: Color) -> Color {
+    let toward = on(background);
+    (0..=10)
+        .map(|step| mix(color, toward, step as f32 / 10.0))
+        .find(|candidate| contrast(*candidate, background) >= 4.5)
+        .unwrap_or(toward)
 }
 
 fn with_alpha(color: Color, alpha: f32) -> Color {
@@ -162,7 +240,7 @@ fn rounded(radius: f32) -> Border {
     }
 }
 
-fn lift(tokens: &Tokens, blur: f32, y: f32) -> Shadow {
+fn lift(tokens: Tokens, blur: f32, y: f32) -> Shadow {
     Shadow {
         color: tokens.shadow,
         offset: Vector::new(0.0, y),
@@ -191,15 +269,15 @@ pub fn primary(theme: &Theme, status: button::Status) -> button::Style {
         button::Status::Disabled => with_alpha(t.accent, 0.4),
         button::Status::Active => t.accent,
     };
-    button_style(Some(background), t.on_accent, radius::PILL)
+    button_style(Some(background), t.on_accent, radius::MEDIUM)
 }
 
 /// Any other action shown as a button.
 pub fn secondary(theme: &Theme, status: button::Status) -> button::Style {
     let t = tokens(theme);
     let background = match status {
-        button::Status::Hovered => t.sunken,
-        button::Status::Pressed => t.line,
+        button::Status::Hovered => mix(t.raised, t.text, 0.06),
+        button::Status::Pressed => mix(t.raised, t.text, 0.12),
         button::Status::Disabled | button::Status::Active => t.raised,
     };
     let text = if status == button::Status::Disabled {
@@ -207,7 +285,7 @@ pub fn secondary(theme: &Theme, status: button::Status) -> button::Style {
     } else {
         t.text
     };
-    button_style(Some(background), text, radius::PILL)
+    button_style(Some(background), text, radius::MEDIUM)
 }
 
 /// An action that removes or forgets something.
@@ -219,17 +297,17 @@ pub fn destructive(theme: &Theme, status: button::Status) -> button::Style {
         button::Status::Disabled => with_alpha(t.danger, 0.4),
         button::Status::Active => t.danger,
     };
-    button_style(Some(background), Color::WHITE, radius::PILL)
+    button_style(Some(background), on(t.danger), radius::MEDIUM)
 }
 
 /// A button that is only text or an icon until it is hovered.
 pub fn flat(theme: &Theme, status: button::Status) -> button::Style {
     let t = tokens(theme);
     match status {
-        button::Status::Hovered => button_style(Some(t.raised), t.text, radius::SMALL),
-        button::Status::Pressed => button_style(Some(t.sunken), t.text, radius::SMALL),
-        button::Status::Disabled => button_style(None, t.faint, radius::SMALL),
-        button::Status::Active => button_style(None, t.text, radius::SMALL),
+        button::Status::Hovered => button_style(Some(t.raised), t.text, radius::MEDIUM),
+        button::Status::Pressed => button_style(Some(t.line), t.text, radius::MEDIUM),
+        button::Status::Disabled => button_style(None, t.faint, radius::MEDIUM),
+        button::Status::Active => button_style(None, t.text, radius::MEDIUM),
     }
 }
 
@@ -249,7 +327,7 @@ pub fn icon_on(theme: &Theme, status: button::Status) -> button::Style {
     } else {
         t.accent_soft
     };
-    button_style(Some(background), t.accent, radius::PILL)
+    button_style(Some(background), t.accent_text, radius::PILL)
 }
 
 /// A button floating over photos or video.
@@ -283,17 +361,14 @@ pub fn dock(theme: &Theme, status: button::Status) -> button::Style {
             width: 1.0,
             radius: Radius::from(radius::PILL),
         },
-        shadow: lift(t, 20.0, 6.0),
+        shadow: lift(t, 12.0, 2.0),
         snap: true,
     }
 }
 
 /// A row in a list or a menu.
 pub fn row(theme: &Theme, status: button::Status) -> button::Style {
-    button::Style {
-        border: rounded(radius::MEDIUM),
-        ..flat(theme, status)
-    }
+    flat(theme, status)
 }
 
 /// A tag or other label shown as a pill, not pressable itself.
@@ -302,7 +377,7 @@ pub fn chip_box(theme: &Theme) -> container::Style {
     container::Style {
         background: Some(Background::Color(t.raised)),
         text_color: Some(t.text),
-        border: Border::default().rounded(radius::PILL),
+        border: Border::default().rounded(radius::SMALL),
         ..container::Style::default()
     }
 }
@@ -316,7 +391,7 @@ pub fn chip_found(theme: &Theme) -> container::Style {
         border: Border {
             color: t.line.scale_alpha(2.5),
             width: 1.0,
-            radius: Radius::from(radius::PILL),
+            radius: Radius::from(radius::SMALL),
         },
         ..container::Style::default()
     }
@@ -326,11 +401,11 @@ pub fn chip_found(theme: &Theme) -> container::Style {
 pub fn choice(theme: &Theme, status: button::Status) -> button::Style {
     let t = tokens(theme);
     let background = match status {
-        button::Status::Hovered => t.sunken,
-        button::Status::Pressed => t.line,
+        button::Status::Hovered => mix(t.raised, t.text, 0.06),
+        button::Status::Pressed => mix(t.raised, t.text, 0.12),
         button::Status::Disabled | button::Status::Active => t.raised,
     };
-    button_style(Some(background), t.text, radius::MEDIUM)
+    button_style(Some(background), t.text, radius::LARGE)
 }
 
 /// A row that is the current choice, as in navigation.
@@ -384,10 +459,10 @@ pub fn chip(selected: bool) -> impl Fn(&Theme, button::Status) -> button::Style 
     move |theme, status| {
         let t = tokens(theme);
         if selected {
-            button_style(Some(t.text), t.canvas, radius::PILL)
+            button_style(Some(t.accent_soft), t.accent_text, radius::PILL)
         } else {
             let background = if status == button::Status::Hovered {
-                t.sunken
+                mix(t.raised, t.text, 0.06)
             } else {
                 t.raised
             };
@@ -400,7 +475,7 @@ pub fn chip(selected: bool) -> impl Fn(&Theme, button::Status) -> button::Style 
 pub fn plain_text(theme: &Theme, status: button::Status) -> button::Style {
     let t = tokens(theme);
     let text = if status == button::Status::Hovered {
-        t.accent
+        t.accent_text
     } else {
         t.text
     };
@@ -413,7 +488,7 @@ pub fn link(theme: &Theme, status: button::Status) -> button::Style {
     let text = if status == button::Status::Hovered {
         t.text
     } else {
-        t.accent
+        t.accent_text
     };
     button_style(None, text, 0.0)
 }
@@ -471,7 +546,7 @@ pub fn floating(theme: &Theme) -> container::Style {
             width: 1.0,
             radius: Radius::from(radius::LARGE),
         },
-        shadow: lift(t, 28.0, 8.0),
+        shadow: lift(t, 16.0, 4.0),
         snap: true,
     }
 }
@@ -485,7 +560,7 @@ pub fn dialog(theme: &Theme) -> container::Style {
             width: 1.0,
             radius: Radius::from(radius::XL),
         },
-        shadow: lift(t, 48.0, 16.0),
+        shadow: lift(t, 32.0, 8.0),
         ..floating(theme)
     }
 }
@@ -493,7 +568,7 @@ pub fn dialog(theme: &Theme) -> container::Style {
 /// Dims the window behind a dialog.
 pub fn dim(_theme: &Theme) -> container::Style {
     container::Style {
-        background: Some(Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.4))),
+        background: Some(Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.32))),
         ..container::Style::default()
     }
 }
@@ -542,7 +617,7 @@ pub fn keycap(theme: &Theme) -> container::Style {
         border: Border {
             color: t.line,
             width: 1.0,
-            radius: Radius::from(6.0),
+            radius: Radius::from(radius::SMALL),
         },
         ..container::Style::default()
     }
@@ -622,5 +697,48 @@ pub fn progress(theme: &Theme) -> progress_bar::Style {
         background: Background::Color(t.sunken),
         bar: Background::Color(t.accent),
         border: rounded(radius::PILL),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn text_on_the_accent_reads_on_light_and_dark_accents() {
+        assert_eq!(on(color!(0x3584e4)), Color::WHITE);
+        assert_ne!(on(color!(0xf6d32d)), Color::WHITE, "yellow takes dark text");
+    }
+
+    #[test]
+    fn accent_text_reads_on_both_canvases_for_any_accent() {
+        for accent in [
+            color!(0x3584e4),
+            color!(0xf6d32d),
+            color!(0x2190a4),
+            color!(0x0078d4),
+            color!(0x1c1c1c),
+            Color::WHITE,
+        ] {
+            for dark in [false, true] {
+                let tokens = Tokens::new(dark, accent);
+                assert!(
+                    contrast(tokens.accent_text, tokens.canvas) >= 4.5,
+                    "{accent:?} dark={dark}"
+                );
+                assert!(
+                    contrast(tokens.on_accent, tokens.accent) >= 3.0,
+                    "{accent:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_theme_carries_its_accent() {
+        let accent = color!(0x9141ac);
+        assert_eq!(tokens(&theme(Mode::Dark, Some(accent))).accent, accent);
+        assert_eq!(tokens(&theme(Mode::Light, None)).accent, DEFAULT_ACCENT);
+        assert!(!theme(Mode::Light, None).extended_palette().is_dark);
     }
 }

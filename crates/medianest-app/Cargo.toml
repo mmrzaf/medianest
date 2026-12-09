@@ -35,6 +35,7 @@ iced = { version = "0.14", default-features = false, features = [
 # Uploading pictures before they are shown; iced re-exports this only with
 # its own image decoders, which MediaNest does not use.
 iced_runtime = "0.14"
+mundy = { version = "0.2", default-features = false, features = ["accent-color", "async-io"] }
 jpeg-decoder.workspace = true
 png = "0.18"
 resvg = { version = "0.45", default-features = false }

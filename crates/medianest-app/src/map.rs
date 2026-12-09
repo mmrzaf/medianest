@@ -617,12 +617,12 @@ impl<Message> Widget<Message, Theme, Renderer> for Map<'_, Message> {
             .collect();
         renderer.with_layer(clip, |renderer| {
             for &(index, area) in &shown {
-                self.draw_marker(renderer, &self.markers[index], area, clip, tokens);
+                self.draw_marker(renderer, &self.markers[index], area, clip, &tokens);
             }
         });
         renderer.with_layer(clip, |renderer| {
             for &(index, area) in &shown {
-                draw_count(renderer, self.markers[index].count, area, clip, tokens);
+                draw_count(renderer, self.markers[index].count, area, clip, &tokens);
             }
         });
     }

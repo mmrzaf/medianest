@@ -2918,6 +2918,7 @@ dependencies = [
  "ico",
  "jpeg-decoder",
  "medianest-service",
+ "mundy",
  "png 0.18.1",
  "resvg",
  "rfd",
