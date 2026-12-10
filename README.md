@@ -61,6 +61,8 @@ it to your applications menu, run `medianest/install-desktop-entry`.
 
 Everything MediaNest needs, including the video engine, comes in the archive;
 on Linux it uses the graphics, sound and font libraries every desktop has.
+MediaNest draws with the graphics card through Vulkan, DirectX 12 or OpenGL,
+so it needs a working graphics driver; without one it does not start.
 A library belongs to the system it was made on: a Windows library is opened
 on Windows, a Linux one on Linux.
 
