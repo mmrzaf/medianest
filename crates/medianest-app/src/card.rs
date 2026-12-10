@@ -402,8 +402,8 @@ impl<Message> Card<'_, Message> {
                 Background::Gradient(iced::Gradient::Linear(
                     iced::gradient::Linear::new(Radians(std::f32::consts::PI))
                         .add_stop(0.0, Color::from_rgba(0.0, 0.0, 0.0, 0.0))
-                        .add_stop(0.4, Color::from_rgba(0.0, 0.0, 0.0, 0.32))
-                        .add_stop(1.0, Color::from_rgba(0.0, 0.0, 0.0, 0.74)),
+                        .add_stop(0.3, Color::from_rgba(0.0, 0.0, 0.0, 0.56))
+                        .add_stop(1.0, Color::from_rgba(0.0, 0.0, 0.0, 0.76)),
                 )),
             );
         }
@@ -414,7 +414,7 @@ impl<Message> Card<'_, Message> {
             renderer.fill_text(
                 label(kicker, size::SMALL, theme::MEDIUM, width),
                 Point::new(x, y),
-                soft_color,
+                text_color,
                 clip,
             );
             y += line(size::SMALL) + 2.0;
