@@ -3,8 +3,15 @@
 
 use std::time::Duration;
 
-/// How MediaNest names itself to the servers it asks.
-pub const USER_AGENT: &str = concat!("MediaNest/", env!("CARGO_PKG_VERSION"));
+/// How MediaNest names itself to the servers it asks, with where to find
+/// out more, as OpenStreetMap's tile policy asks of every client.
+pub const USER_AGENT: &str = concat!(
+    "MediaNest/",
+    env!("CARGO_PKG_VERSION"),
+    " (+",
+    env!("CARGO_PKG_HOMEPAGE"),
+    ")"
+);
 
 /// A client that names MediaNest and gives up on a stalled server.
 #[must_use]
