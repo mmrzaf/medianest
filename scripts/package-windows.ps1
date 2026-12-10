@@ -2,7 +2,8 @@
 #
 # The archive carries MediaNest, the GStreamer plugins it plays and reads
 # videos with, and every DLL those need, found by following each file's
-# imports. Needs the GStreamer MSVC development files (GSTREAMER_ROOT is
+# imports. The DLLs live in `lib`, a private assembly the program's manifest
+# names, so the folder beside the program holds only it and its licences. Needs the GStreamer MSVC development files (GSTREAMER_ROOT is
 # their msvc_x86_64 folder), libheif from vcpkg as a static library
 # (`libheif[core,libde265,dav1d]:x64-windows-static-md`, so no GPL encoder
 # comes along), the Visual Studio build tools, and cargo-about.
@@ -17,11 +18,12 @@ $sources = @((Join-Path $gstreamer 'bin'), (Join-Path $env:SystemRoot 'System32'
 $fromSystem = @('vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll')
 
 Write-Host "==> building MediaNest $version"
-cargo build --release --locked -p medianest-app
+cargo build --release --locked -p medianest-app --features lib-folder
 if ($LASTEXITCODE -ne 0) { throw 'the build failed' }
 
 $stage = 'dist\medianest'
-$plugins = Join-Path $stage 'lib\gstreamer-1.0'
+$lib = Join-Path $stage 'lib'
+$plugins = Join-Path $lib 'gstreamer-1.0'
 Remove-Item -Recurse -Force $stage, "dist\$name.zip" -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force $plugins | Out-Null
 Copy-Item target\release\medianest.exe $stage
@@ -45,7 +47,7 @@ $dumpbin = & $vswhere -latest -products * -find 'VC\Tools\MSVC\**\bin\Hostx64\x6
     Select-Object -First 1
 if (-not $dumpbin) { throw 'dumpbin was not found' }
 
-# Copies the DLLs a file imports, and theirs, next to the program.
+# Copies the DLLs a file imports, and theirs, into lib.
 $bundled = @{}
 function Add-Imports([string] $file) {
     $imports = & $dumpbin /nologo /dependents $file |
@@ -59,7 +61,7 @@ function Add-Imports([string] $file) {
             if (-not (Test-Path $candidate)) { continue }
             if ($folder -like "$env:SystemRoot*" -and $fromSystem -notcontains $key) { break }
             $bundled[$key] = $true
-            Copy-Item $candidate $stage
+            Copy-Item $candidate $lib
             Add-Imports $candidate
             break
         }
@@ -69,6 +71,16 @@ function Add-Imports([string] $file) {
 Write-Host '==> collecting DLLs'
 Add-Imports (Join-Path $stage 'medianest.exe')
 Get-ChildItem $plugins -Filter *.dll | ForEach-Object { Add-Imports $_.FullName }
+# The assembly's manifest; its identity is the one crates/medianest-app/build.rs
+# puts in the program's manifest.
+$files = Get-ChildItem $lib -Filter *.dll | ForEach-Object { "  <file name=`"$($_.Name)`"/>" }
+@(
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+    '<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">'
+    '  <assemblyIdentity type="win32" name="lib" version="1.0.0.0" processorArchitecture="amd64"/>'
+    $files
+    '</assembly>'
+) | Set-Content -Encoding utf8 (Join-Path $lib 'lib.manifest')
 
 Write-Host '==> collecting licences'
 $licences = Join-Path $stage 'licenses'

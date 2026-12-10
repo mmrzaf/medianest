@@ -1,5 +1,8 @@
 //! On Windows, gives the program its icon and a manifest: paths longer than
-//! 260 characters, sharp text on every monitor, and UTF-8 everywhere.
+//! 260 characters, sharp text on every monitor, and UTF-8 everywhere. With
+//! the `lib-folder` feature the manifest also names the `lib` folder as an
+//! assembly, so Windows loads the DLLs listed in its `lib.manifest` from
+//! there.
 
 use std::error::Error;
 use std::path::Path;
@@ -27,7 +30,16 @@ const MANIFEST: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?
         processorArchitecture="*" publicKeyToken="6595b64144ccf1df" language="*"/>
     </dependentAssembly>
   </dependency>
-</assembly>
+{lib}</assembly>
+"#;
+
+/// The `lib` folder as a private assembly; `scripts/package-windows.ps1`
+/// writes its manifest with the same identity.
+const LIB_DEPENDENCY: &str = r#"  <dependency>
+    <dependentAssembly>
+      <assemblyIdentity type="win32" name="lib" version="1.0.0.0" processorArchitecture="amd64"/>
+    </dependentAssembly>
+  </dependency>
 "#;
 
 fn main() -> Result<(), Box<dyn Error>> {
@@ -36,13 +48,18 @@ fn main() -> Result<(), Box<dyn Error>> {
     if std::env::var("CARGO_CFG_TARGET_OS")? != "windows" {
         return Ok(());
     }
+    let lib = if std::env::var_os("CARGO_FEATURE_LIB_FOLDER").is_some() {
+        LIB_DEPENDENCY
+    } else {
+        ""
+    };
     let out = std::env::var("OUT_DIR")?;
     let icon = Path::new(&out).join("medianest.ico");
     write_icon(Path::new("../../data/icons/medianest.svg"), &icon)?;
     let mut resource = winresource::WindowsResource::new();
     resource
         .set_icon(&icon.to_string_lossy())
-        .set_manifest(MANIFEST)
+        .set_manifest(&MANIFEST.replace("{lib}", lib))
         .set("FileDescription", "MediaNest")
         .set("ProductName", "MediaNest");
     resource.compile()?;

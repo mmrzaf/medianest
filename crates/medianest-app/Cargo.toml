@@ -67,6 +67,9 @@ tempfile.workspace = true
 [features]
 # Links libheif in, so the release archives carry no copy of it.
 embedded-libheif = ["medianest-service/embedded-libheif"]
+# On Windows, loads the program's DLLs from the `lib` folder beside it, as
+# the release archive lays them out.
+lib-folder = []
 
 [lints]
 workspace = true
