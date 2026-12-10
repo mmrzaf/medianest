@@ -965,6 +965,11 @@ fn trash_round_trip_in_private_home() {
             .trashed_ms
             .is_some()
     );
+    let forgotten = lib.vault().purge_emptied_trash().expect("purge");
+    assert!(
+        forgotten.is_empty(),
+        "a file still in the trash was forgotten"
+    );
     let report = lib.vault().restore_assets(&[asset]).expect("restore");
     assert_eq!(report.restored, 1, "{report:?}");
     assert!(managed.exists());
