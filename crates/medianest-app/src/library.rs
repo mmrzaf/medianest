@@ -833,9 +833,6 @@ impl LibraryView {
 
     /// Finds the items' original files, to put on the clipboard.
     fn copy_files(&self, ids: Vec<AssetId>) -> Task<Message> {
-        if ids.is_empty() {
-            return Task::none();
-        }
         Task::perform(
             self.library.run(move |library| {
                 ids.iter()
