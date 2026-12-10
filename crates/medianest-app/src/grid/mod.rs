@@ -1077,29 +1077,45 @@ impl<Message> Widget<Message, Theme, Renderer> for Grid<'_, Message> {
                             let room = header.x + header.width - x;
                             let titles = match first.and_then(|item| item.local_ms) {
                                 Some(ms) if inner.grouping() == Grouping::Month => {
-                                    [format::month_title(ms), format::month_title(ms)]
+                                    vec![format::month_title(ms)]
                                 }
-                                Some(ms) => [format::day_title(ms), format::short_day_title(ms)],
-                                None => ["No date".to_owned(), "No date".to_owned()],
+                                Some(ms) => format::day_titles(ms),
+                                None => vec!["No date".to_owned()],
                             };
-                            let [long, short] = titles;
-                            let long_width = measure(&long, HEADER_SIZE, theme::SEMIBOLD);
-                            let (title, title_width) = if long_width <= room {
-                                (long, long_width)
-                            } else {
-                                let width = measure(&short, HEADER_SIZE, theme::SEMIBOLD);
-                                (short, width)
-                            };
+                            let measured: Vec<(String, f32)> = titles
+                                .into_iter()
+                                .map(|title| {
+                                    let width =
+                                        theme::text_width(&title, HEADER_SIZE, theme::SEMIBOLD);
+                                    (title, width)
+                                })
+                                .collect();
+                            let (title, title_width) = measured
+                                .iter()
+                                .find(|(_, width)| *width <= room)
+                                .or(measured.last())
+                                .cloned()
+                                .unwrap_or_default();
                             let baseline = header.y + header.height - 34.0;
+                            // Laid out as wide as it is, so it never wraps;
+                            // a title that does not fit even at its shortest
+                            // is cut at the edge of its column.
+                            let column = Rectangle {
+                                x,
+                                width: room,
+                                ..header
+                            };
                             renderer.fill_text(
-                                label(&title, HEADER_SIZE, theme::SEMIBOLD, room),
+                                label(&title, HEADER_SIZE, theme::SEMIBOLD, title_width + 1.0),
                                 Point::new(x, baseline),
                                 tokens.text,
-                                bounds,
+                                column.intersection(&bounds).unwrap_or(column),
                             );
                             let count = format::items(section.items.len() as u64);
                             let count_x = x + title_width + 8.0;
-                            if count_x + measure(&count, size::SMALL, theme::FONT) <= x + room {
+                            if count_x + theme::text_width(&count, size::SMALL, theme::FONT)
+                                <= x + room
+                            {
                                 renderer.fill_text(
                                     label(&count, size::SMALL, theme::FONT, room),
                                     Point::new(count_x, baseline + 1.5),
@@ -1221,7 +1237,7 @@ impl<Message> Widget<Message, Theme, Renderer> for Grid<'_, Message> {
                         .and_then(|index| inner.items.get(index)?.local_ms)
                         .map(format::month_title)
                 {
-                    let width = measure(&title, size::BODY, theme::MEDIUM) + 28.0;
+                    let width = theme::text_width(&title, size::BODY, theme::MEDIUM) + 28.0;
                     let pill = Rectangle {
                         x: thumb.x - width - 10.0,
                         y: thumb.center_y() - 16.0,
@@ -1290,23 +1306,6 @@ pub fn label(content: &str, size: f32, font: iced::Font, width: f32) -> Text<Str
         shaping: Shaping::Auto,
         wrapping: Wrapping::None,
     }
-}
-
-/// The width a one-line label takes.
-pub fn measure(content: &str, size: f32, font: iced::Font) -> f32 {
-    use iced::advanced::text::Paragraph as _;
-    let paragraph = <Renderer as text::Renderer>::Paragraph::with_text(Text {
-        content,
-        bounds: Size::INFINITE,
-        size: Pixels(size),
-        line_height: LineHeight::default(),
-        font,
-        align_x: text::Alignment::Left,
-        align_y: Vertical::Top,
-        shaping: Shaping::Auto,
-        wrapping: Wrapping::None,
-    });
-    paragraph.min_width()
 }
 
 /// Draws a picture to fill `area`, cropping what overflows, turned by the
@@ -1475,7 +1474,7 @@ fn draw_badges(
     }
     if video {
         let text = format::duration(u64::from(item.duration_ms));
-        let width = measure(&text, size::CAPTION, theme::MEDIUM);
+        let width = theme::text_width(&text, size::CAPTION, theme::MEDIUM);
         renderer.draw_svg(
             Svg::new(icons::PLAY.handle()).color(theme::ON_PHOTO),
             Rectangle::new(

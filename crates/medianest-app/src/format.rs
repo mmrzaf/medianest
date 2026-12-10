@@ -60,32 +60,23 @@ fn same_year(a: i64, b: i64) -> bool {
     matches!((wall(a), wall(b)), (Some(a), Some(b)) if a.year() == b.year())
 }
 
-/// Header of a day: "Today", "Yesterday", "Saturday", "Saturday 14 July" or
-/// "14 July 2019".
+/// The titles of a day, longest first, to take the first that fits:
+/// "Today", "Yesterday", "Saturday" or "Sat", "Saturday 14 July" down to
+/// "14 Jul", and "14 July 2019" or "14 Jul 2019".
 #[must_use]
-pub fn day_title(local_ms: i64) -> String {
-    let now = now_local_ms();
-    match now.div_euclid(DAY_MS) - local_ms.div_euclid(DAY_MS) {
-        0 => "Today".to_owned(),
-        1 => "Yesterday".to_owned(),
-        2..=6 => pattern(local_ms, "%A"),
-        _ if same_year(local_ms, now) => pattern(local_ms, "%A %-e %B"),
-        _ => pattern(local_ms, "%-e %B %Y"),
-    }
+pub fn day_titles(local_ms: i64) -> Vec<String> {
+    day_titles_at(local_ms, now_local_ms())
 }
 
-/// A day's title where there is little room: "Today", "Tue", "Tue 14 Jul",
-/// "14 Jul 2023".
-#[must_use]
-pub fn short_day_title(local_ms: i64) -> String {
-    let now = now_local_ms();
-    match now.div_euclid(DAY_MS) - local_ms.div_euclid(DAY_MS) {
-        0 => "Today".to_owned(),
-        1 => "Yesterday".to_owned(),
-        2..=6 => pattern(local_ms, "%a"),
-        _ if same_year(local_ms, now) => pattern(local_ms, "%a %-e %b"),
-        _ => pattern(local_ms, "%-e %b %Y"),
-    }
+fn day_titles_at(local_ms: i64, now: i64) -> Vec<String> {
+    let patterns: &[&str] = match now.div_euclid(DAY_MS) - local_ms.div_euclid(DAY_MS) {
+        0 => return vec!["Today".to_owned()],
+        1 => return vec!["Yesterday".to_owned()],
+        2..=6 => &["%A", "%a"],
+        _ if same_year(local_ms, now) => &["%A %-e %B", "%a %-e %b", "%-e %b"],
+        _ => &["%-e %B %Y", "%-e %b %Y"],
+    };
+    patterns.iter().map(|p| pattern(local_ms, p)).collect()
 }
 
 /// "July 2023".
@@ -186,6 +177,22 @@ mod tests {
         assert_eq!(pattern(ms, "%Y-%m-%d %H:%M"), "2023-07-14 10:15");
         assert_eq!(pattern(ms - 13 * DAY_MS, "%-e %B"), "1 July");
         assert_eq!(date_time(ms), "Friday 14 July 2023 at 10:15");
+    }
+
+    #[test]
+    fn day_titles_shorten_to_fit() {
+        // 2023-07-14 10:15 as wall-clock milliseconds.
+        let ms = 1_689_329_700_000;
+        assert_eq!(day_titles_at(ms, ms), ["Today"]);
+        assert_eq!(day_titles_at(ms, ms + 3 * DAY_MS), ["Friday", "Fri"]);
+        assert_eq!(
+            day_titles_at(ms, ms + 30 * DAY_MS),
+            ["Friday 14 July", "Fri 14 Jul", "14 Jul"]
+        );
+        assert_eq!(
+            day_titles_at(ms, ms + 400 * DAY_MS),
+            ["14 July 2023", "14 Jul 2023"]
+        );
     }
 
     #[test]

@@ -21,7 +21,7 @@ use iced::{
 };
 
 use crate::card::Picture;
-use crate::grid::{draw_cover, label, measure};
+use crate::grid::{draw_cover, label};
 use crate::icons;
 use crate::land;
 use crate::theme::{self, size};
@@ -457,7 +457,7 @@ fn draw_count(
     use iced::advanced::text::Renderer as _;
     if count > 1 {
         let text = crate::format::number(count);
-        let width = measure(&text, size::CAPTION, theme::SEMIBOLD) + 12.0;
+        let width = theme::text_width(&text, size::CAPTION, theme::SEMIBOLD) + 12.0;
         let pill = Rectangle::new(
             Point::new(area.x + area.width - width + 6.0, area.y - 7.0),
             Size::new(width.max(22.0), 22.0),

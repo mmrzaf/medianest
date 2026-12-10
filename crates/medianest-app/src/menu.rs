@@ -8,7 +8,12 @@ use crate::icons::{self, Icon};
 use crate::theme::{self, size, space};
 use crate::widgets::{self, HEADER_HEIGHT};
 
-const WIDTH: f32 = 272.0;
+/// The narrowest a menu is; it widens to fit its longest entry.
+const MIN_WIDTH: f32 = 272.0;
+const ICON_SIZE: f32 = 18.0;
+const CHECK_SIZE: f32 = 16.0;
+/// Each row's padding on the left and on the right.
+const ROW_PADDING: f32 = 12.0;
 const ROW_HEIGHT: f32 = 36.0;
 const ROW_SPACING: f32 = 2.0;
 /// The line between groups, with the space around it.
@@ -144,6 +149,32 @@ impl<Message> Menu<Message> {
         }
     }
 
+    /// As wide as the longest entry needs, with a clear gap before any
+    /// shortcut or count.
+    fn width(&self) -> f32 {
+        let entry = |entry: &Entry<Message>| {
+            if entry.stars.is_some() {
+                return 0.0;
+            }
+            let mut width = 2.0 * ROW_PADDING
+                + ICON_SIZE
+                + space::M
+                + theme::text_width(&entry.label, size::BODY, theme::FONT);
+            if let Some(detail) = &entry.detail {
+                width += space::XL + theme::text_width(detail, size::SMALL, theme::FONT);
+            }
+            if entry.checked.is_some() {
+                width += space::M + CHECK_SIZE;
+            }
+            width + 2.0 * space::XS
+        };
+        self.groups
+            .iter()
+            .flatten()
+            .map(entry)
+            .fold(MIN_WIDTH, f32::max)
+    }
+
     #[allow(clippy::cast_precision_loss)]
     fn height(&self) -> f32 {
         let rows: usize = self.groups.iter().map(Vec::len).sum();
@@ -156,7 +187,7 @@ impl<Message> Menu<Message> {
 impl<Message: Clone + 'static> Menu<Message> {
     fn stars(current: u8, messages: &[Message]) -> Element<'_, Message> {
         let mut line = row![
-            icons::STAR.view(18.0),
+            icons::STAR.view(ICON_SIZE),
             text("Rating")
                 .size(size::BODY)
                 .width(Length::Fill)
@@ -171,7 +202,7 @@ impl<Message: Clone + 'static> Menu<Message> {
             } else {
                 icons::STAR
             })
-            .view(18.0)
+            .view(ICON_SIZE)
             .style(move |theme: &Theme, _| iced::widget::svg::Style {
                 color: Some(if filled {
                     theme::tokens(theme).accent_text
@@ -186,7 +217,7 @@ impl<Message: Clone + 'static> Menu<Message> {
             .width(Length::Fill)
             .height(ROW_HEIGHT)
             .padding(Padding {
-                left: 12.0,
+                left: ROW_PADDING,
                 right: 6.0,
                 top: 0.0,
                 bottom: 0.0,
@@ -205,7 +236,7 @@ impl<Message: Clone + 'static> Menu<Message> {
             if destructive { t.danger } else { t.text }
         };
         let mut content = row![
-            entry.icon.view(18.0).style(move |theme: &Theme, _| {
+            entry.icon.view(ICON_SIZE).style(move |theme: &Theme, _| {
                 iced::widget::svg::Style {
                     color: Some(color(theme)),
                 }
@@ -224,20 +255,22 @@ impl<Message: Clone + 'static> Menu<Message> {
             content = content.push(widgets::muted(detail.as_str()));
         }
         if let Some(on) = entry.checked {
-            content = content.push(icons::CHECK.view(16.0).style(move |theme: &Theme, _| {
-                iced::widget::svg::Style {
-                    color: Some(if on {
-                        theme::tokens(theme).accent_text
-                    } else {
-                        Color::TRANSPARENT
+            content = content.push(
+                icons::CHECK
+                    .view(CHECK_SIZE)
+                    .style(move |theme: &Theme, _| iced::widget::svg::Style {
+                        color: Some(if on {
+                            theme::tokens(theme).accent_text
+                        } else {
+                            Color::TRANSPARENT
+                        }),
                     }),
-                }
-            }));
+            );
         }
         button(content)
             .width(Length::Fill)
             .height(ROW_HEIGHT)
-            .padding(Padding::from([8, 12]))
+            .padding(Padding::from([8.0, ROW_PADDING]))
             .style(theme::row)
             .on_press(entry.message.clone())
             .into()
@@ -259,8 +292,9 @@ impl<Message: Clone + 'static> Menu<Message> {
                 list = list.push(Self::entry(entry));
             }
         }
+        let width = self.width().min(window.width - 16.0);
         let card = container(list)
-            .width(WIDTH)
+            .width(width)
             .padding(space::XS)
             .style(theme::floating);
         let height = self.height();
@@ -275,7 +309,7 @@ impl<Message: Clone + 'static> Menu<Message> {
                 })
                 .into(),
             Anchor::At(point) => {
-                let x = point.x.min(window.width - WIDTH - 8.0).max(8.0);
+                let x = point.x.min(window.width - width - 8.0).max(8.0);
                 let y = if point.y + height > window.height - 8.0 {
                     (point.y - height).max(8.0)
                 } else {

@@ -30,6 +30,24 @@ pub const FONT_FILES: [&[u8]; 3] = [
     include_bytes!("../../../data/fonts/Inter-SemiBold.otf"),
 ];
 
+/// The width `content` takes on one line at `size` in `font`.
+#[must_use]
+pub fn text_width(content: &str, size: f32, font: Font) -> f32 {
+    use iced::advanced::text::{self, LineHeight, Paragraph as _, Shaping, Text, Wrapping};
+    let paragraph = <iced::Renderer as text::Renderer>::Paragraph::with_text(Text {
+        content,
+        bounds: iced::Size::INFINITE,
+        size: iced::Pixels(size),
+        line_height: LineHeight::default(),
+        font,
+        align_x: text::Alignment::Left,
+        align_y: iced::alignment::Vertical::Top,
+        shaping: Shaping::Auto,
+        wrapping: Wrapping::None,
+    });
+    paragraph.min_width()
+}
+
 /// Text sizes, in logical pixels.
 pub mod size {
     pub const CAPTION: f32 = 12.0;
