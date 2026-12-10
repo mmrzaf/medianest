@@ -31,34 +31,13 @@ pub struct TrashReport {
     pub failed: Vec<(String, String)>,
 }
 
-/// Whether `item` is the file that was at `original`.
-///
-/// Windows names a trashed file as Explorer shows it, which leaves the
-/// extension out while Explorer hides known ones (its default); the file's
-/// own place in the recycle bin keeps the extension.
-fn was_at(item: &trash::TrashItem, original: &Path) -> bool {
-    if Some(item.original_parent.as_path()) != original.parent() {
-        return false;
-    }
-    let name = Some(item.name.as_os_str());
-    name == original.file_name()
-        || (cfg!(windows)
-            && original.extension().is_some()
-            && name == original.file_stem()
-            && Path::new(&item.id).extension() == original.extension())
-}
-
-/// The newest trashed file that was at `original`, named as it was there:
-/// restoring puts a file back under the item's name, which on Windows may
-/// lack the extension (see [`was_at`]).
+/// The newest trashed file that was at `original`.
 fn find_trashed(original: &Path) -> Option<trash::TrashItem> {
-    let items = trash::os_limited::list().ok()?;
-    let mut item = items
+    trash::os_limited::list()
+        .ok()?
         .into_iter()
-        .filter(|item| was_at(item, original))
-        .max_by_key(|item| item.time_deleted)?;
-    item.name = original.file_name()?.to_owned();
-    Some(item)
+        .filter(|item| item.original_path() == original)
+        .max_by_key(|item| item.time_deleted)
 }
 
 impl Vault<'_> {
@@ -183,55 +162,12 @@ impl Vault<'_> {
             let gone = !paths.is_empty()
                 && paths.iter().all(|(_, original)| {
                     let path = original.to_path_buf();
-                    !path.exists() && !items.iter().any(|item| was_at(item, &path))
+                    !path.exists() && !items.iter().any(|item| item.original_path() == path)
                 });
             if gone {
                 forgotten.push(self.write(|writer| writer.forget_asset(asset))?);
             }
         }
         Ok(forgotten)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use std::ffi::OsString;
-    use std::path::{Path, PathBuf};
-
-    use super::was_at;
-
-    fn item(id: &str, name: &str, parent: &str) -> trash::TrashItem {
-        trash::TrashItem {
-            id: OsString::from(id),
-            name: OsString::from(name),
-            original_parent: PathBuf::from(parent),
-            time_deleted: 0,
-        }
-    }
-
-    #[test]
-    fn a_trashed_file_is_found_by_where_it_was() {
-        let original = Path::new("/library/Media/2024/IMG_1.jpg");
-        assert!(was_at(
-            &item("/trash/files/IMG_1.jpg", "IMG_1.jpg", "/library/Media/2024"),
-            original
-        ));
-        assert!(!was_at(
-            &item("/trash/files/IMG_1.jpg", "IMG_1.jpg", "/library/Media/2023"),
-            original
-        ));
-        assert!(!was_at(
-            &item("/trash/files/IMG_2.jpg", "IMG_2.jpg", "/library/Media/2024"),
-            original
-        ));
-    }
-
-    #[test]
-    fn a_name_shown_without_its_extension_matches_only_on_windows() {
-        let original = Path::new("/library/Media/2024/IMG_1.jpg");
-        let hidden = item("/bin/$RX1.jpg", "IMG_1", "/library/Media/2024");
-        assert_eq!(was_at(&hidden, original), cfg!(windows));
-        let other_kind = item("/bin/$RX1.png", "IMG_1", "/library/Media/2024");
-        assert!(!was_at(&other_kind, original));
     }
 }
