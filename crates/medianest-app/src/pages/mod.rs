@@ -105,6 +105,8 @@ pub enum Action<M> {
     Configure(Setting),
     /// Show an item's original file, or open it.
     File(AssetId, FileUse),
+    /// Put the items' original files on the clipboard.
+    Copy(Vec<AssetId>),
     /// A short note at the bottom of the window.
     Note(String),
     /// A note that something went wrong.
@@ -127,6 +129,7 @@ impl<M: Send + 'static> Action<M> {
             Self::Zoom(zoom) => Action::Zoom(zoom),
             Self::Configure(setting) => Action::Configure(setting),
             Self::File(id, how) => Action::File(id, how),
+            Self::Copy(ids) => Action::Copy(ids),
             Self::Note(text) => Action::Note(text),
             Self::Error(text) => Action::Error(text),
         }

@@ -91,6 +91,7 @@ pub struct LibraryView {
     counts_stale: bool,
     counting: bool,
     window: Size,
+    clipboard: system::Clipboard,
 }
 
 #[derive(Clone, Debug)]
@@ -120,6 +121,8 @@ pub enum Message {
     FolderAdded(Result<(), String>),
     /// An original file was shown or opened, or why it was not.
     FileUsed(FileUse, Result<(), String>),
+    /// The original files to put on the clipboard, or why they were not found.
+    Copy(Result<Vec<PathBuf>, String>),
     Leave(Leave),
 }
 
@@ -149,6 +152,7 @@ impl LibraryView {
             counts_stale: true,
             counting: false,
             window: Size::new(config.window_width, config.window_height),
+            clipboard: system::Clipboard::default(),
         };
         let home = Page::Home(Home::new(view.name()));
         let task = view.push(home);
@@ -449,6 +453,22 @@ impl LibraryView {
             Message::FolderAdded(Err(error)) => {
                 self.show_note(format!("Could not add the folder: {error}"), false, true)
             }
+            Message::Copy(Ok(paths)) => {
+                let count = paths.len() as u64;
+                match self.clipboard.copy_files(&paths) {
+                    Ok(()) => self.show_note(
+                        format!("Copied {}", crate::format::items(count)),
+                        false,
+                        false,
+                    ),
+                    Err(error) => {
+                        self.show_note(format!("Could not copy the files: {error}"), false, true)
+                    }
+                }
+            }
+            Message::Copy(Err(error)) => {
+                self.show_note(format!("Could not copy the files: {error}"), false, true)
+            }
             Message::FileUsed(_, Ok(())) => Task::none(),
             Message::FileUsed(how, Err(error)) => {
                 self.show_note(format!("{}: {error}", how.failure()), false, true)
@@ -645,6 +665,7 @@ impl LibraryView {
                 Task::none()
             }
             pages::Action::File(id, how) => self.use_file(id, how),
+            pages::Action::Copy(ids) => self.copy_files(ids),
             pages::Action::Note(text) => self.show_note(text, false, false),
             pages::Action::Error(text) => self.show_note(text, false, true),
         }
@@ -694,6 +715,7 @@ impl LibraryView {
             viewer::Action::Forget(ids) => self.open_dialog(Dialog::Forget(ids)),
             viewer::Action::Dialog(dialog) => self.open_dialog(dialog),
             viewer::Action::File(id, how) => self.use_file(id, how),
+            viewer::Action::Copy(id) => self.copy_files(vec![id]),
             viewer::Action::Menu(menu) => {
                 self.menu =
                     Some(menu.map(|message| Message::Chose(Box::new(Message::Viewer(message)))));
@@ -806,6 +828,21 @@ impl LibraryView {
                 }
             },
             move |result| Message::FileUsed(how, result),
+        )
+    }
+
+    /// Finds the items' original files, to put on the clipboard.
+    fn copy_files(&self, ids: Vec<AssetId>) -> Task<Message> {
+        if ids.is_empty() {
+            return Task::none();
+        }
+        Task::perform(
+            self.library.run(move |library| {
+                ids.iter()
+                    .map(|id| library.original_path(*id).map_err(|e| e.to_string()))
+                    .collect::<Result<Vec<_>, _>>()
+            }),
+            |result| Message::Copy(result.unwrap_or_else(|| Err("the library closed".to_owned()))),
         )
     }
 

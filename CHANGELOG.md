@@ -32,7 +32,7 @@ Windows.
   the outline of land; OpenStreetMap images only once turned on.
 - **Looking after the library.** A review inbox for photos without dates,
   missing or changed files and interrupted work; near-duplicate detection;
-  library health; trash; export.
+  library health; trash; export; copying files to paste into other apps.
 - **Formats.** JPEG, PNG, WebP, GIF, TIFF, HEIC/HEIF, AVIF, JPEG XL, RAW
   previews and common video formats.
 - **Appearance.** Light and dark, following the system, with the system's

@@ -40,6 +40,7 @@ pub enum Shortcut {
     RotateLeft,
     Hide,
     Export,
+    Copy,
     Trash,
     Info,
     // Viewer
@@ -267,6 +268,7 @@ pub const TABLE: &[Binding] = &[
     ),
     bind(Shortcut::Hide, Photos, "Hide", &[ctrl(key("h"))]),
     bind(Shortcut::Export, Photos, "Export", &[ctrl(key("e"))]),
+    bind(Shortcut::Copy, Photos, "Copy the files", &[ctrl(key("c"))]),
     listed(Shortcut::Trash, Photos, "Move to the trash", "Delete"),
     bind(
         Shortcut::Info,
@@ -317,6 +319,7 @@ pub const TABLE: &[Binding] = &[
         &[ctrl(key("d"))],
     ),
     bind(Shortcut::Export, Viewer, "Export", &[ctrl(key("e"))]),
+    bind(Shortcut::Copy, Viewer, "Copy the file", &[ctrl(key("c"))]),
     bind(
         Shortcut::PlayPause,
         Viewer,

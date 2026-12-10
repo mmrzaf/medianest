@@ -209,6 +209,7 @@ pub enum SelectionChange {
     ChangeDate,
     Rate(u8),
     Export,
+    Copy,
     File(FileUse),
 }
 
@@ -486,6 +487,7 @@ impl Timeline {
                 Action::Dialog(Dialog::Date(Date::new(ids, current)))
             }
             SelectionChange::Export => Action::Dialog(Dialog::Export(Export::new(ids))),
+            SelectionChange::Copy => Action::Copy(ids),
             SelectionChange::File(how) => match ids.as_slice() {
                 [id] => Action::File(*id, how),
                 _ => Action::None,
@@ -622,11 +624,10 @@ impl Timeline {
                 change(SelectionChange::Hide),
             ));
         }
-        let mut files = vec![Entry::new(
-            icons::EXPORT,
-            "Export…",
-            change(SelectionChange::Export),
-        )];
+        let mut files = vec![
+            Entry::new(icons::EXPORT, "Export…", change(SelectionChange::Export)),
+            Entry::new(icons::COPY, "Copy", change(SelectionChange::Copy)),
+        ];
         if self.grid.selection_count() == 1 {
             files.push(Entry::new(
                 icons::FOLDER,
@@ -702,6 +703,9 @@ impl Timeline {
                     SelectionChange::Hide
                 }
             }
+            Shortcut::ChangeDate => SelectionChange::ChangeDate,
+            Shortcut::Export => SelectionChange::Export,
+            Shortcut::Copy => SelectionChange::Copy,
             _ => return Action::None,
         };
         self.selection_change(change, ids)

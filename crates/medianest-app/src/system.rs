@@ -1,5 +1,5 @@
 //! Handing files to the rest of the computer: opening them in their usual
-//! app, and showing them in the file manager.
+//! app, showing them in the file manager, and copying them.
 
 use std::path::{Path, PathBuf};
 
@@ -102,6 +102,38 @@ fn file_uri(path: &Path) -> String {
         }
     }
     uri
+}
+
+/// The system clipboard, kept open with the library. On X11 this process
+/// hands the copied files out until something else is copied; closing it
+/// passes them to a clipboard manager, where there is one.
+#[derive(Default)]
+pub struct Clipboard(Option<arboard::Clipboard>);
+
+impl Clipboard {
+    /// Puts `paths` on the clipboard as files, to paste into a file manager
+    /// or another app.
+    pub fn copy_files(&mut self, paths: &[PathBuf]) -> Result<(), String> {
+        let mut clipboard = match self.0.take() {
+            Some(clipboard) => clipboard,
+            None => arboard::Clipboard::new().map_err(|error| error.to_string())?,
+        };
+        let copied = clipboard
+            .set()
+            .file_list(paths)
+            .map_err(|error| error.to_string());
+        self.0 = Some(clipboard);
+        copied
+    }
+}
+
+impl std::fmt::Debug for Clipboard {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_tuple("Clipboard")
+            .field(&self.0.is_some())
+            .finish()
+    }
 }
 
 /// Variables the Linux archive's launcher sets so GStreamer uses the plugins

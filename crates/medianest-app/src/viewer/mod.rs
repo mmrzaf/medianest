@@ -112,6 +112,7 @@ pub enum Message {
     ShowMenu,
     ChangeDate,
     Export,
+    Copy,
     File(FileUse),
     Caption(String),
     SaveCaption,
@@ -153,6 +154,8 @@ pub enum Action {
     Dialog(Dialog),
     /// Show the item's original file, or open it.
     File(AssetId, FileUse),
+    /// Put the item's original file on the clipboard.
+    Copy(AssetId),
     /// Say that something went wrong.
     Error(String),
     /// Close and search the library for this.
@@ -642,6 +645,10 @@ impl Viewer {
                 Some(item) => Action::Dialog(Dialog::Export(Export::new(vec![item.id]))),
                 None => Action::None,
             },
+            Message::Copy => match self.current() {
+                Some(item) => Action::Copy(item.id),
+                None => Action::None,
+            },
             Message::File(how) => match self.current() {
                 Some(item) => Action::File(item.id, how),
                 None => Action::None,
@@ -736,6 +743,7 @@ impl Viewer {
         .group(entries)
         .group(vec![
             Entry::new(icons::EXPORT, "Export…", Message::Export).detail(keys(Shortcut::Export)),
+            Entry::new(icons::COPY, "Copy", Message::Copy).detail(keys(Shortcut::Copy)),
             Entry::new(
                 icons::FOLDER,
                 "Show in Files",
@@ -883,6 +891,7 @@ impl Viewer {
             Shortcut::Rate(stars) => Message::Rate(stars),
             Shortcut::ChangeDate => Message::ChangeDate,
             Shortcut::Export => Message::Export,
+            Shortcut::Copy => Message::Copy,
             Shortcut::PlayPause => {
                 if let Some(video) = &mut self.video {
                     video.toggle();
