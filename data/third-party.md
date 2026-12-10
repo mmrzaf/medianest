@@ -4,7 +4,9 @@ MediaNest itself is released under the MIT License (see `LICENSE`). The
 release archives also carry the following, each under its own license.
 Their source code is available from their projects, and, for the libraries
 in the Linux archive, from the source packages of Debian 12, which the
-archive is built on.
+archive is built on. In the Linux archive, the full copyright and license
+text of each one is in this folder, under the name of its Debian package or
+project.
 
 | Component | What it does in MediaNest | License |
 |---|---|---|

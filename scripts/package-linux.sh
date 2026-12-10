@@ -25,6 +25,9 @@ libav_plugin=$(scripts/build-libav.sh)
 libav_libs=$(dirname "$(dirname "$libav_plugin")")
 
 rm -rf "$stage" "dist/$name.tar.gz"
+# Every file taken from the system, to find the licence of its package.
+taken=$(mktemp)
+trap 'rm -f "$taken"' EXIT
 mkdir -p "$plugins"
 
 install -m 755 "${CARGO_TARGET_DIR:-target}/release/medianest" "$lib/medianest"
@@ -38,10 +41,12 @@ optional="videoconvertscale videoconvert videoscale va dav1d opus vorbis id3demu
 source_plugins=$(pkg-config --variable=pluginsdir gstreamer-1.0)
 for plugin in $required; do
     install -m 644 "$source_plugins/libgst$plugin.so" "$plugins/"
+    echo "$source_plugins/libgst$plugin.so" >>"$taken"
 done
 for plugin in $optional; do
     if [ -f "$source_plugins/libgst$plugin.so" ]; then
         install -m 644 "$source_plugins/libgst$plugin.so" "$plugins/"
+        echo "$source_plugins/libgst$plugin.so" >>"$taken"
     fi
 done
 # Decoding, from the FFmpeg built for MediaNest instead of the system's.
@@ -59,6 +64,10 @@ bundle_needs() {
         fi
         if [ ! -e "$lib/$base" ]; then
             install -m 644 "$(readlink -f "$needed")" "$lib/$base"
+            case $needed in
+            "$libav_libs"/*) ;;
+            *) readlink -f "$needed" >>"$taken" ;;
+            esac
             bundle_needs "$lib/$base"
         fi
     done
@@ -128,10 +137,32 @@ chmod 755 "$stage/install-desktop-entry"
 
 install -m 644 data/medianest.desktop "$stage/medianest.desktop"
 install -m 644 data/icons/medianest.svg "$stage/medianest.svg"
-mkdir -p "$stage/licenses"
+echo "==> collecting licences"
+licences=$stage/licenses
+mkdir -p "$licences"
 install -m 644 LICENSE "$stage/LICENSE"
-install -m 644 data/fonts/OFL.txt "$stage/licenses/Inter-OFL.txt"
-install -m 644 data/third-party.md "$stage/licenses/third-party.md"
+install -m 644 data/fonts/OFL.txt "$licences/Inter-OFL.txt"
+install -m 644 data/third-party.md "$licences/third-party.md"
+# The copyright and licence of each package a library or plugin came from,
+# and the common licence texts they refer to.
+sort -u "$taken" | while read -r file; do
+    package=$(dpkg -S "*/$(basename "$file")" | head -n 1 | cut -d: -f1)
+    install -m 644 "/usr/share/doc/$package/copyright" "$licences/$package.txt"
+done
+grep -ho '/usr/share/common-licenses/[A-Za-z0-9.+-]*[A-Za-z0-9+-]' "$licences"/*.txt |
+    sort -u | while read -r text; do
+        install -m 644 "$text" "$licences/$(basename "$text")"
+    done
+# What was built from source: FFmpeg, its plugin, and libheif inside MediaNest.
+for project in "$libav_libs/../share/licenses"/*; do
+    for text in "$project"/*; do
+        install -m 644 "$text" "$licences/$(basename "$project")-$(basename "$text")"
+    done
+done
+libheif_sys=$(cargo metadata --format-version 1 --locked |
+    grep -o '"manifest_path":"[^"]*/libheif-sys-[^"]*/Cargo.toml"' | head -n 1 |
+    sed 's/^"manifest_path":"//; s/"$//')
+install -m 644 "$(dirname "$libheif_sys")/vendor/libheif/COPYING" "$licences/libheif-COPYING"
 
 echo "==> packing"
 tar -C dist -czf "dist/$name.tar.gz" medianest

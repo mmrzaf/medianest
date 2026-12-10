@@ -54,6 +54,7 @@ opus vorbis mpegaudio amr"
             --enable-libdav1d $components >&2
         make -j"$(nproc)" >&2
         make install >&2
+        install -D -m 644 -t "$prefix/share/licenses/FFmpeg" LICENSE.md COPYING.LGPLv2.1
     )
 fi
 
@@ -68,6 +69,7 @@ if [ ! -f "$prefix/lib/gstreamer-1.0/libgstlibav.so" ]; then
         --prefix="$prefix" --libdir=lib --buildtype=release -Ddoc=disabled \
         -Dtests=disabled >&2
     meson install -C "$work/$gst_libav/build" >&2
+    install -D -m 644 -t "$prefix/share/licenses/gst-libav" "$work/$gst_libav/COPYING"
 fi
 
 echo "$prefix/lib/gstreamer-1.0/libgstlibav.so"
