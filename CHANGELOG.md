@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.0.0 — Unreleased
+## 1.0.0 — 2026-12-10
 
 The first release of MediaNest: a photo and video library for Linux and
 Windows.
