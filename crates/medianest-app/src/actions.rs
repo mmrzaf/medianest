@@ -155,6 +155,13 @@ pub fn apply(library: &Library, change: Change) -> Result<Outcome, String> {
         }
         Change::AddTag(ids, name) => {
             let tag = library.add_tag(&ids, &name).map_err(text)?;
+            // An existing tag keeps its own spelling, whatever was typed.
+            let name = library
+                .read(|db| db.tags_in(&ids))
+                .map_err(text)?
+                .into_iter()
+                .find(|existing| existing.id == tag)
+                .map_or(name, |existing| existing.name);
             Ok(Outcome::noted(
                 format!("Tagged {} “{name}”", items(&ids)),
                 Some(Change::RemoveTag(ids, tag)),
