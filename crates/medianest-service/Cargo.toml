@@ -6,15 +6,19 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
 
 [dependencies]
 medianest-catalog.workspace = true
 medianest-core.workspace = true
 medianest-media.workspace = true
 medianest-vault.workspace = true
+medianest-vision.workspace = true
 async-channel.workspace = true
 chrono.workspace = true
 crossbeam-channel.workspace = true
+dunce.workspace = true
 futures-channel.workspace = true
 image.workspace = true
 jpeg-decoder.workspace = true
@@ -26,8 +30,13 @@ tracing.workspace = true
 walkdir.workspace = true
 
 [dev-dependencies]
+chrono.workspace = true
 image.workspace = true
+rusqlite.workspace = true
 tempfile.workspace = true
+
+[features]
+embedded-libheif = ["medianest-media/embedded-libheif"]
 
 [lints]
 workspace = true

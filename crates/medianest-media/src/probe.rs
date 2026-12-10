@@ -7,9 +7,11 @@ use std::path::Path;
 use chrono::{DateTime, Local};
 use medianest_core::{AssetMetadata, CaptureTime, Confidence, DateSource, Format, MediaKind};
 
-use crate::decode::Decoder;
+use crate::decode::{self, Decoder};
 use crate::exif::{self, ExifData};
-use crate::ffmpeg::VideoTools;
+use crate::source::{self, SourceFacts};
+use crate::video::Video;
+use crate::worker::Isolation;
 use crate::{bmff, dates, geocode, jpeg, sniff};
 
 #[derive(Debug, thiserror::Error)]
@@ -26,26 +28,33 @@ pub enum ProbeError {
 #[derive(Clone, Debug)]
 pub struct MediaToolkit {
     pub decoder: Decoder,
-    pub video: VideoTools,
+    pub video: Video,
 }
 
 impl MediaToolkit {
-    /// Uses helper processes for risky decoders and finds video tools on `PATH`.
     #[must_use]
-    pub fn new() -> Self {
+    pub fn new(isolation: &Isolation) -> Self {
         Self {
-            decoder: Decoder::isolated(),
-            video: VideoTools::detect(),
+            decoder: Decoder::new(isolation.clone()),
+            video: Video::new(isolation.clone()),
         }
+    }
+
+    /// Runs libheif and GStreamer in media worker processes. Should the
+    /// running executable not be found, they run in this process instead.
+    #[must_use]
+    pub fn isolated() -> Self {
+        let isolation = Isolation::helper().unwrap_or_else(|error| {
+            tracing::error!(%error, "media workers are unavailable; decoding in this process");
+            Isolation::InProcess
+        });
+        Self::new(&isolation)
     }
 
     /// Decodes everything in this process. For tests.
     #[must_use]
     pub fn in_process() -> Self {
-        Self {
-            decoder: Decoder::in_process(),
-            video: VideoTools::detect(),
-        }
+        Self::new(&Isolation::InProcess)
     }
 
     /// Reads a file's metadata. Never modifies the file.
@@ -65,12 +74,6 @@ impl MediaToolkit {
             MediaKind::Photo => probe_photo(path, format, &mut metadata)?,
             MediaKind::Video => self.probe_video(path, &mut metadata),
         }
-        if format == Format::Jxl {
-            if let Ok(info) = self.video.probe(path) {
-                metadata.width = info.width;
-                metadata.height = info.height;
-            }
-        }
         if !metadata.taken.is_known() {
             metadata.taken = dates::date_from_file_name(&name)
                 .map(|local| CaptureTime::floating(local, DateSource::FileName, Confidence::Medium))
@@ -88,12 +91,17 @@ impl MediaToolkit {
         if let Some(location) = metadata.location {
             metadata.place = geocode::reverse(location);
         }
+        metadata.source = source::classify(&SourceFacts::of(&name, &metadata));
         Ok(metadata)
     }
 
     fn probe_video(&self, path: &Path, metadata: &mut AssetMetadata) {
-        let Ok(info) = self.video.probe(path) else {
-            return;
+        let info = match self.video.probe(path) {
+            Ok(info) => info,
+            Err(error) => {
+                tracing::warn!(path = %path.display(), %error, "could not read a video");
+                return;
+            }
         };
         metadata.duration_ms = info.duration_ms;
         metadata.width = info.width;
@@ -110,7 +118,7 @@ impl MediaToolkit {
 
 impl Default for MediaToolkit {
     fn default() -> Self {
-        Self::new()
+        Self::isolated()
     }
 }
 
@@ -215,7 +223,10 @@ fn probe_photo(
             metadata.height = Some(height);
         }
         Format::Jxl => {
-            // Sized by ffprobe in `MediaToolkit::probe`, which can read JPEG XL.
+            let (width, height) = decode::jxl_size(path)
+                .ok_or_else(|| ProbeError::Corrupt("unreadable JPEG XL header".into()))?;
+            metadata.width = Some(width);
+            metadata.height = Some(height);
         }
         raw if raw.is_raw() => {
             let data = fs::read(path)?;
@@ -224,17 +235,17 @@ fn probe_photo(
                 metadata.height = Some(preview.height);
                 if exif.is_none() {
                     let embedded = &data[preview.offset..];
-                    if let Some(payload) = jpeg::exif_payload(embedded) {
-                        if let Some(found) = exif::read_raw(payload.to_vec()) {
-                            apply_exif(
-                                metadata,
-                                ExifData {
-                                    width: None,
-                                    height: None,
-                                    ..found
-                                },
-                            );
-                        }
+                    if let Some(payload) = jpeg::exif_payload(embedded)
+                        && let Some(found) = exif::read_raw(payload.to_vec())
+                    {
+                        apply_exif(
+                            metadata,
+                            ExifData {
+                                width: None,
+                                height: None,
+                                ..found
+                            },
+                        );
                     }
                 }
             }
@@ -279,6 +290,7 @@ mod tests {
         assert_eq!(metadata.format, Format::Png);
         assert_eq!((metadata.width, metadata.height), (Some(30), Some(20)));
         assert!(metadata.is_screenshot);
+        assert_eq!(metadata.source, medianest_core::AssetSource::Screenshot);
         assert_eq!(metadata.taken.source, DateSource::FileName);
         assert_eq!(metadata.taken.confidence, Confidence::Medium);
     }

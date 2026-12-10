@@ -1,31 +1,24 @@
 //! Turns image files into pixels, orientation applied.
 //!
-//! Pure-Rust decoders handle JPEG, PNG, WebP, GIF and TIFF. RAW files show
-//! their embedded preview. HEIF and AVIF need the libheif C library and are
-//! decoded in a separate helper process, and JPEG XL is decoded by ffmpeg, so
-//! that a malformed file can at worst crash a helper, never MediaNest.
+//! Pure-Rust decoders handle JPEG, PNG, WebP, GIF, TIFF and JPEG XL. RAW
+//! files show their embedded preview. HEIF and AVIF need the libheif C
+//! library and are decoded by the media worker (see `worker.rs`), so that a
+//! malformed file can at worst crash a helper, never MediaNest.
 
 use std::fs::File;
-use std::io::{BufRead, BufReader, BufWriter, Read, Write};
-use std::os::unix::ffi::OsStrExt;
-use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::io::{BufReader, Read};
+use std::path::Path;
 
-use image::imageops::{self, FilterType};
+use image::imageops;
 use image::{DynamicImage, ImageReader, Limits, RgbaImage};
-use medianest_core::Format;
+use medianest_core::{Format, PathBytes};
+use serde::{Deserialize, Serialize};
 
-use crate::ffmpeg::VideoTools;
 use crate::jpeg;
+use crate::worker::{Isolation, Reply, Request, WorkerError};
 
 /// Largest image MediaNest will decode, in pixels.
 pub const MAX_PIXELS: u64 = 250_000_000;
-
-/// Command-line flag that turns any MediaNest binary into a decode helper.
-pub const HELPER_FLAG: &str = "--medianest-decode-helper";
 
 #[derive(Debug, thiserror::Error)]
 pub enum DecodeError {
@@ -37,14 +30,12 @@ pub enum DecodeError {
     TooLarge(u64),
     #[error("{0} images cannot be displayed")]
     Unsupported(&'static str),
-    #[error("the image decoder stopped responding")]
-    HelperTimeout,
-    #[error("the image decoder failed: {0}")]
-    Helper(String),
+    #[error(transparent)]
+    Worker(#[from] WorkerError),
 }
 
 /// How large a decoded image needs to be. Decoders may return more.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Size {
     /// Full resolution.
     Full,
@@ -55,23 +46,6 @@ pub enum Size {
 }
 
 impl Size {
-    fn wire(self) -> String {
-        match self {
-            Self::Full => "full".into(),
-            Self::ShortSide(value) => format!("short:{value}"),
-            Self::LongSide(value) => format!("long:{value}"),
-        }
-    }
-
-    fn from_wire(text: &str) -> Option<Self> {
-        match text.split_once(':') {
-            None if text == "full" => Some(Self::Full),
-            Some(("short", value)) => value.parse().ok().map(Self::ShortSide),
-            Some(("long", value)) => value.parse().ok().map(Self::LongSide),
-            _ => None,
-        }
-    }
-
     /// Whether an image of this size already satisfies the request.
     #[must_use]
     pub fn fits(self, width: u32, height: u32) -> bool {
@@ -112,7 +86,7 @@ pub fn shrink_short_side(image: &RgbaImage, short: u32) -> RgbaImage {
         ((f64::from(width) * scale).round() as u32).max(1),
         ((f64::from(height) * scale).round() as u32).max(1),
     );
-    imageops::resize(image, new_w, new_h, FilterType::Triangle)
+    shrink(image, new_w, new_h)
 }
 
 /// Scales an image down so its longer side is at most `long`.
@@ -129,7 +103,15 @@ pub fn shrink_long_side(image: &RgbaImage, long: u32) -> RgbaImage {
         ((f64::from(width) * scale).round() as u32).max(1),
         ((f64::from(height) * scale).round() as u32).max(1),
     );
-    imageops::resize(image, new_w, new_h, FilterType::Triangle)
+    shrink(image, new_w, new_h)
+}
+
+/// Scales an image down by averaging the pixels each new pixel covers. Unlike
+/// a filtered resize it keeps no buffer beyond the result, where a filtered
+/// resize of a camera photo holds about 100 MB while it works.
+#[must_use]
+pub fn shrink(image: &RgbaImage, width: u32, height: u32) -> RgbaImage {
+    imageops::thumbnail(image, width, height)
 }
 
 fn check_pixels(width: u32, height: u32) -> Result<(), DecodeError> {
@@ -183,7 +165,9 @@ pub fn decode_jpeg(reader: impl Read, size: Size) -> Result<DynamicImage, Decode
         }
         jpeg_decoder::PixelFormat::L16 => {
             let samples: Vec<u16> = pixels
-                .chunks_exact(2)
+                .as_chunks::<2>()
+                .0
+                .iter()
                 .map(|pair| u16::from_be_bytes([pair[0], pair[1]]))
                 .collect();
             DynamicImage::ImageLuma16(
@@ -195,7 +179,9 @@ pub fn decode_jpeg(reader: impl Read, size: Size) -> Result<DynamicImage, Decode
         }
         jpeg_decoder::PixelFormat::CMYK32 => {
             let rgb: Vec<u8> = pixels
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .flat_map(|cmyk| {
                     let k = u16::from(cmyk[3]);
                     [cmyk[0], cmyk[1], cmyk[2]].map(|channel| {
@@ -232,12 +218,17 @@ fn decode_with_image_crate(path: &Path) -> Result<DynamicImage, DecodeError> {
         .map_err(|error| DecodeError::Corrupt(error.to_string()))
 }
 
-/// JPEG XL is decoded by ffmpeg's libjxl decoder, in its own process.
-fn decode_jxl(path: &Path, tools: &VideoTools) -> Result<DynamicImage, DecodeError> {
-    let bytes = tools
-        .frame(path, 0.0, 16_384)
-        .map_err(|error| DecodeError::Helper(error.to_string()))?;
-    decode_jpeg(bytes.as_slice(), Size::Full)
+fn decode_jxl(path: &Path) -> Result<DynamicImage, DecodeError> {
+    let decoder = jxl_oxide::integration::JxlDecoder::new(BufReader::new(File::open(path)?))
+        .map_err(|error| DecodeError::Corrupt(error.to_string()))?;
+    DynamicImage::from_decoder(decoder).map_err(|error| DecodeError::Corrupt(error.to_string()))
+}
+
+/// Size of a JPEG XL image as displayed, from its header.
+#[must_use]
+pub fn jxl_size(path: &Path) -> Option<(u32, u32)> {
+    let image = jxl_oxide::JxlImage::builder().open(path).ok()?;
+    Some((image.width(), image.height()))
 }
 
 fn decode_raw_preview(path: &Path, size: Size) -> Result<DynamicImage, DecodeError> {
@@ -248,8 +239,9 @@ fn decode_raw_preview(path: &Path, size: Size) -> Result<DynamicImage, DecodeErr
     decode_jpeg(&data[preview.offset..], size)
 }
 
-/// Decodes HEIF or AVIF with libheif in this process. Only the helper calls this.
-fn decode_heif_in_process(path: &Path) -> Result<RgbaImage, DecodeError> {
+/// Decodes HEIF or AVIF with libheif in this process. Only the media worker
+/// calls this.
+pub(crate) fn decode_heif(path: &Path) -> Result<RgbaImage, DecodeError> {
     use libheif_rs::{ColorSpace, HeifContext, LibHeif, RgbChroma};
     let name = path
         .to_str()
@@ -285,47 +277,26 @@ fn decode_heif_in_process(path: &Path) -> Result<RgbaImage, DecodeError> {
         .ok_or_else(|| DecodeError::Corrupt("pixel size mismatch".into()))
 }
 
-/// Where HEIF and AVIF decoding happens.
-#[derive(Clone, Debug)]
-pub enum HeifBackend {
-    /// In helper processes started from this executable.
-    Helper(Arc<HelperPool>),
-    /// In this process. For tests and tools that accept the risk.
-    InProcess,
+/// Scales a decoded image down to what `size` asks for.
+pub(crate) fn fit(image: RgbaImage, size: Size) -> RgbaImage {
+    match size {
+        Size::Full => image,
+        Size::ShortSide(target) => shrink_short_side(&image, target),
+        Size::LongSide(target) => shrink_long_side(&image, target),
+    }
 }
 
 /// Decodes images of every supported format.
 #[derive(Clone, Debug)]
 pub struct Decoder {
-    heif: HeifBackend,
-    tools: VideoTools,
+    isolation: Isolation,
 }
 
 impl Decoder {
-    /// A decoder that isolates libheif in helper processes running `executable`.
+    /// A decoder that runs libheif where `isolation` says.
     #[must_use]
-    pub fn with_helper(executable: PathBuf) -> Self {
-        Self {
-            heif: HeifBackend::Helper(Arc::new(HelperPool::new(executable))),
-            tools: VideoTools::detect(),
-        }
-    }
-
-    /// A decoder that uses the current executable as its helper.
-    #[must_use]
-    pub fn isolated() -> Self {
-        match std::env::current_exe() {
-            Ok(executable) => Self::with_helper(executable),
-            Err(_) => Self::in_process(),
-        }
-    }
-
-    #[must_use]
-    pub fn in_process() -> Self {
-        Self {
-            heif: HeifBackend::InProcess,
-            tools: VideoTools::detect(),
-        }
+    pub fn new(isolation: Isolation) -> Self {
+        Self { isolation }
     }
 
     /// Decodes an image with its orientation applied.
@@ -345,238 +316,23 @@ impl Decoder {
             Format::Png | Format::Webp | Format::Gif | Format::Tiff => {
                 decode_with_image_crate(path)?
             }
-            Format::Jxl => decode_jxl(path, &self.tools)?,
+            Format::Jxl => decode_jxl(path)?,
             Format::Heic | Format::Avif => {
-                let image = match &self.heif {
-                    HeifBackend::Helper(pool) => pool.decode(path, size)?,
-                    HeifBackend::InProcess => decode_heif_in_process(path)?,
+                let request = Request::DecodeHeif {
+                    path: PathBytes::from_path(path),
+                    size,
                 };
-                DynamicImage::ImageRgba8(image)
+                match self.isolation.run(request)? {
+                    Reply::Images(mut images) if images.len() == 1 => {
+                        DynamicImage::ImageRgba8(images.remove(0))
+                    }
+                    _ => return Err(DecodeError::Corrupt("unexpected worker reply".into())),
+                }
             }
             format if format.is_raw() => decode_raw_preview(path, size)?,
             _ => return Err(DecodeError::Unsupported("Video")),
         };
         Ok(orient(decoded, orientation).into_rgba8())
-    }
-}
-
-// ----- helper process -------------------------------------------------------
-
-/// Runs the decode helper loop when the process was started with
-/// [`HELPER_FLAG`]. Call this first thing in `main` of every binary that
-/// creates an isolated [`Decoder`]. Returns normally otherwise.
-pub fn run_helper_if_requested() {
-    if std::env::args_os()
-        .nth(1)
-        .is_some_and(|arg| arg == HELPER_FLAG)
-    {
-        let code = match helper_loop() {
-            Ok(()) => 0,
-            Err(_) => 1,
-        };
-        std::process::exit(code);
-    }
-}
-
-fn hex_decode(text: &str) -> Option<Vec<u8>> {
-    if text.len() % 2 != 0 {
-        return None;
-    }
-    (0..text.len())
-        .step_by(2)
-        .map(|index| u8::from_str_radix(text.get(index..index + 2)?, 16).ok())
-        .collect()
-}
-
-fn hex_encode(bytes: &[u8]) -> String {
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        out.push(char::from(DIGITS[usize::from(byte >> 4)]));
-        out.push(char::from(DIGITS[usize::from(byte & 0x0f)]));
-    }
-    out
-}
-
-fn helper_loop() -> std::io::Result<()> {
-    let stdin = std::io::stdin();
-    let mut output = BufWriter::new(std::io::stdout().lock());
-    for line in stdin.lock().lines() {
-        let line = line?;
-        let mut parts = line.split(' ');
-        let (Some("decode"), Some(path), Some(size)) = (parts.next(), parts.next(), parts.next())
-        else {
-            writeln!(output, "error malformed request")?;
-            output.flush()?;
-            continue;
-        };
-        let result = hex_decode(path)
-            .map(|bytes| PathBuf::from(std::ffi::OsStr::from_bytes(&bytes)))
-            .ok_or_else(|| DecodeError::Corrupt("bad path".into()))
-            .and_then(|path| {
-                let size = Size::from_wire(size).unwrap_or(Size::Full);
-                let image = decode_heif_in_process(&path)?;
-                Ok(match size {
-                    Size::Full => image,
-                    Size::ShortSide(target) => shrink_short_side(&image, target),
-                    Size::LongSide(target) => shrink_long_side(&image, target),
-                })
-            });
-        match result {
-            Ok(image) => {
-                writeln!(output, "ok {} {}", image.width(), image.height())?;
-                output.write_all(image.as_raw())?;
-            }
-            Err(error) => writeln!(output, "error {}", error.to_string().replace('\n', " "))?,
-        }
-        output.flush()?;
-    }
-    Ok(())
-}
-
-/// A decoded image from the helper, or its error message.
-type HelperResponse = Result<(u32, u32, Vec<u8>), String>;
-
-struct Helper {
-    child: Child,
-    stdin: ChildStdin,
-    responses: Receiver<HelperResponse>,
-}
-
-impl Helper {
-    fn spawn(executable: &Path) -> std::io::Result<Self> {
-        let mut child = Command::new(executable)
-            .arg(HELPER_FLAG)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()?;
-        let stdin = child
-            .stdin
-            .take()
-            .ok_or_else(|| std::io::Error::other("helper has no stdin"))?;
-        let stdout = child
-            .stdout
-            .take()
-            .ok_or_else(|| std::io::Error::other("helper has no stdout"))?;
-        let (sender, responses) = channel();
-        std::thread::Builder::new()
-            .name("decode-helper-reader".into())
-            .spawn(move || {
-                let mut reader = BufReader::new(stdout);
-                loop {
-                    let mut header = String::new();
-                    match reader.read_line(&mut header) {
-                        Ok(0) | Err(_) => break,
-                        Ok(_) => {}
-                    }
-                    let header = header.trim_end();
-                    let response = if let Some(rest) = header.strip_prefix("ok ") {
-                        let mut numbers = rest
-                            .split(' ')
-                            .filter_map(|value| value.parse::<u32>().ok());
-                        match (numbers.next(), numbers.next()) {
-                            (Some(width), Some(height)) => {
-                                let length = u64::from(width) * u64::from(height) * 4;
-                                let mut pixels = Vec::new();
-                                match (&mut reader).take(length).read_to_end(&mut pixels) {
-                                    Ok(read) if read as u64 == length => {
-                                        Ok((width, height, pixels))
-                                    }
-                                    _ => Err("truncated image data".to_owned()),
-                                }
-                            }
-                            _ => Err("malformed response".to_owned()),
-                        }
-                    } else {
-                        Err(header.strip_prefix("error ").unwrap_or(header).to_owned())
-                    };
-                    let failed = response.is_err() && header.starts_with("ok");
-                    if sender.send(response).is_err() || failed {
-                        break;
-                    }
-                }
-            })?;
-        Ok(Self {
-            child,
-            stdin,
-            responses,
-        })
-    }
-}
-
-impl Drop for Helper {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
-/// A small pool of decode helper processes.
-pub struct HelperPool {
-    executable: PathBuf,
-    idle: Mutex<Vec<Helper>>,
-    timeout: Duration,
-}
-
-impl std::fmt::Debug for HelperPool {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("HelperPool")
-            .field("executable", &self.executable)
-            .finish_non_exhaustive()
-    }
-}
-
-impl HelperPool {
-    #[must_use]
-    pub fn new(executable: PathBuf) -> Self {
-        Self {
-            executable,
-            idle: Mutex::new(Vec::new()),
-            timeout: Duration::from_secs(60),
-        }
-    }
-
-    fn decode(&self, path: &Path, size: Size) -> Result<RgbaImage, DecodeError> {
-        let helper = self.idle.lock().ok().and_then(|mut idle| idle.pop());
-        let mut helper = match helper {
-            Some(helper) => helper,
-            None => Helper::spawn(&self.executable)?,
-        };
-        let request = format!(
-            "decode {} {}\n",
-            hex_encode(path.as_os_str().as_bytes()),
-            size.wire()
-        );
-        helper.stdin.write_all(request.as_bytes())?;
-        helper.stdin.flush()?;
-        let result = match helper.responses.recv_timeout(self.timeout) {
-            Ok(Ok((width, height, pixels))) => {
-                let image = RgbaImage::from_raw(width, height, pixels)
-                    .ok_or_else(|| DecodeError::Helper("pixel size mismatch".into()));
-                if image.is_ok() {
-                    if let Ok(mut idle) = self.idle.lock() {
-                        if idle.len() < 4 {
-                            idle.push(helper);
-                        }
-                    }
-                }
-                return image;
-            }
-            Ok(Err(message)) => Err(DecodeError::Corrupt(message)),
-            Err(RecvTimeoutError::Timeout) => Err(DecodeError::HelperTimeout),
-            Err(RecvTimeoutError::Disconnected) => {
-                Err(DecodeError::Helper("the decoder crashed".into()))
-            }
-        };
-        if matches!(result, Err(DecodeError::Corrupt(_))) {
-            if let Ok(mut idle) = self.idle.lock() {
-                if idle.len() < 4 {
-                    idle.push(helper);
-                }
-            }
-        }
-        result
     }
 }
 
@@ -604,7 +360,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("big.jpg");
         write_jpeg(&path, 1600, 1200);
-        let decoder = Decoder::in_process();
+        let decoder = Decoder::new(Isolation::InProcess);
         let thumb = decoder
             .decode(&path, Format::Jpeg, 1, Size::ShortSide(300))
             .expect("decode");
@@ -625,7 +381,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("wide.jpg");
         write_jpeg(&path, 64, 32);
-        let decoder = Decoder::in_process();
+        let decoder = Decoder::new(Isolation::InProcess);
         for (orientation, expected) in [
             (1, (64, 32)),
             (3, (64, 32)),
@@ -650,7 +406,7 @@ mod tests {
         raw.extend_from_slice(b" sensor data");
         let raw_path = dir.path().join("photo.nef");
         std::fs::write(&raw_path, raw).expect("write");
-        let image = Decoder::in_process()
+        let image = Decoder::new(Isolation::InProcess)
             .decode(&raw_path, Format::Nef, 6, Size::Full)
             .expect("decode");
         assert_eq!(image.dimensions(), (200, 300));
@@ -662,27 +418,16 @@ mod tests {
         let path = dir.path().join("broken.jpg");
         std::fs::write(&path, b"\xff\xd8\xff\xe0 not really").expect("write");
         assert!(
-            Decoder::in_process()
+            Decoder::new(Isolation::InProcess)
                 .decode(&path, Format::Jpeg, 1, Size::Full)
                 .is_err()
         );
         let png = dir.path().join("broken.png");
         std::fs::write(&png, b"\x89PNG\r\n\x1a\nnope").expect("write");
         assert!(
-            Decoder::in_process()
+            Decoder::new(Isolation::InProcess)
                 .decode(&png, Format::Png, 1, Size::Full)
                 .is_err()
-        );
-    }
-
-    #[test]
-    fn size_wire_format_round_trips() {
-        for size in [Size::Full, Size::ShortSide(360), Size::LongSide(2048)] {
-            assert_eq!(Size::from_wire(&size.wire()), Some(size));
-        }
-        assert_eq!(
-            hex_decode(&hex_encode(b"/tmp/caf\xe9.heic")),
-            Some(b"/tmp/caf\xe9.heic".to_vec())
         );
     }
 }

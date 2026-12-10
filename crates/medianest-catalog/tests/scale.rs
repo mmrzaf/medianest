@@ -1,4 +1,5 @@
-//! A catalog of 100,000 photos stays quick to browse and search.
+//! A catalog of 100,000 photos stays quick to browse, search and group into
+//! moments.
 //!
 //! Ignored by default because building the catalog takes a while. Run with
 //! `cargo test --release -p medianest-catalog --test scale -- --ignored`.
@@ -10,7 +11,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use medianest_catalog::{NewFile, View, Writer};
+use medianest_catalog::{LocalRange, NewFile, View, Writer};
 use medianest_core::query::Query;
 use medianest_core::{
     AssetMetadata, CaptureTime, Confidence, DateSource, FileStamp, FileStatus, Format, GeoPoint,
@@ -57,7 +58,7 @@ fn metadata(rng: &mut Rng, index: u64) -> AssetMetadata {
     if rng.below(3) > 0 {
         let cities = [
             ("Paris", "France", "FR", 48.85, 2.35),
-            ("Tehran", "Iran", "IR", 35.69, 51.39),
+            ("Lisbon", "Portugal", "PT", 38.72, -9.14),
             ("Tokyo", "Japan", "JP", 35.68, 139.69),
             ("New York City", "United States", "US", 40.71, -74.0),
             ("Rome", "Italy", "IT", 41.9, 12.5),
@@ -81,19 +82,9 @@ fn catalog_path(dir: &Path) -> (PathBuf, bool) {
     }
 }
 
-#[test]
-#[ignore = "builds a 100,000 item catalog"]
-fn a_hundred_thousand_photos() {
-    let dir = tempfile::tempdir().unwrap();
-    let (path, existing) = catalog_path(dir.path());
-    let mut writer = if existing {
-        Writer::open(&path).unwrap()
-    } else {
-        Writer::create(&path, LibraryUuid::new(), &dir.path().join("Media")).unwrap()
-    };
-    let source = writer
-        .add_source(&dir.path().join("Scale"), "Scale test")
-        .unwrap();
+/// Adds [`COUNT`] photos to a new linked folder of the catalog.
+fn fill(writer: &mut Writer, dir: &Path) {
+    let source = writer.add_source(&dir.join("Scale"), "Scale test").unwrap();
     let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
 
     let started = Instant::now();
@@ -117,7 +108,7 @@ fn a_hundred_thousand_photos() {
                     stamp: FileStamp {
                         size: 2_000_000 + rng.below(3_000_000),
                         mtime_ns: 1,
-                        ctime_ns: 1,
+                        ctime_ns: Some(1),
                         btime_ns: None,
                         device: 1,
                         inode: i + 1,
@@ -143,6 +134,19 @@ fn a_hundred_thousand_photos() {
         "inserted {COUNT} items in {inserting:?} ({:?} with thumbnail states)",
         started.elapsed()
     );
+}
+
+#[test]
+#[ignore = "builds a 100,000 item catalog"]
+fn a_hundred_thousand_photos() {
+    let dir = tempfile::tempdir().unwrap();
+    let (path, existing) = catalog_path(dir.path());
+    let mut writer = if existing {
+        Writer::open(&path).unwrap()
+    } else {
+        Writer::create(&path, LibraryUuid::new(), &dir.path().join("Media")).unwrap()
+    };
+    fill(&mut writer, dir.path());
 
     let db = medianest_catalog::Db::open_read_only(&path).unwrap();
     let time = |label: &str, run: &dyn Fn() -> usize| {
@@ -175,4 +179,51 @@ fn a_hundred_thousand_photos() {
     for elapsed in [timeline, search, text, stats, map] {
         assert!(elapsed < limit, "a query took {elapsed:?}");
     }
+}
+
+#[test]
+#[ignore = "builds a 100,000 item catalog"]
+fn moments_for_a_hundred_thousand_photos() {
+    use medianest_service::moments;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("catalog.sqlite3");
+    let mut writer = Writer::create(&path, LibraryUuid::new(), &dir.path().join("Media")).unwrap();
+    fill(&mut writer, dir.path());
+
+    let started = Instant::now();
+    let items = writer.moment_items(LocalRange::ALL).unwrap();
+    let locations = writer.moment_locations().unwrap();
+    eprintln!("read {} items in {:?}", items.len(), started.elapsed());
+    assert_eq!(items.len(), usize::try_from(COUNT).unwrap());
+
+    let started = Instant::now();
+    let home = moments::find_home(locations);
+    let plan = moments::plan(&items, home.map(|home| home.point()));
+    let computing = started.elapsed();
+    eprintln!(
+        "computed {} moments and {} trips in {computing:?}",
+        plan.moments.len(),
+        plan.trips.len()
+    );
+    assert!(
+        computing < std::time::Duration::from_secs(1),
+        "computing took {computing:?}"
+    );
+
+    let started = Instant::now();
+    let changes = writer
+        .replace_moments(LocalRange::ALL, &plan.trips, &plan.moments)
+        .unwrap();
+    eprintln!("stored them in {:?}: {changes:?}", started.elapsed());
+    assert_eq!(changes.moments_added, plan.moments.len());
+
+    // Recomputing the same library keeps every id and writes nothing.
+    let started = Instant::now();
+    let again = moments::plan(&items, home.map(|home| home.point()));
+    let unchanged = writer
+        .replace_moments(LocalRange::ALL, &again.trips, &again.moments)
+        .unwrap();
+    eprintln!("recomputed and compared in {:?}", started.elapsed());
+    assert!(unchanged.is_empty(), "{unchanged:?}");
 }

@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use medianest_catalog::ReviewItem;
-use medianest_core::{FileStamp, ReviewId, ReviewKind, ReviewState, SourceKind};
+use medianest_core::{ReviewId, ReviewKind, ReviewState, SourceKind};
 use medianest_vault::{Control, ImportMode};
 
 use crate::events::Event;
@@ -125,9 +125,7 @@ impl Library {
                 let path = location.path();
                 let metadata = self.probe(&path)?;
                 let (hash, _) = medianest_vault::hash_file(&path, &Control::new())?;
-                let stamp = std::fs::symlink_metadata(&path)
-                    .map(|meta| FileStamp::from_metadata(&meta))
-                    .map_err(Error::io(&path))?;
+                let stamp = medianest_vault::stamp(&path).map_err(Error::io(&path))?;
                 self.write(|writer| writer.accept_changed(file, &hash, &stamp, &metadata))?;
                 if let Ok(asset) = self.read(|db| db.file(file)) {
                     let uuid = self.read(|db| db.asset(asset.file.asset_id))?.uuid;

@@ -51,16 +51,20 @@ row_id!(
     TagId
 );
 row_id!(
-    /// A manual or smart album.
-    AlbumId
-);
-row_id!(
     /// An entry in the review inbox.
     ReviewId
 );
 row_id!(
     /// A background job recorded in the job history.
     JobId
+);
+row_id!(
+    /// A run of photos taken close together in time and place.
+    MomentId
+);
+row_id!(
+    /// Consecutive moments spent far from home.
+    TripId
 );
 
 macro_rules! uuid_id {

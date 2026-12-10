@@ -6,8 +6,7 @@
 //! identity is checked after it: same device, inode, size and modification
 //! time. If cataloguing fails afterwards the file is renamed back.
 
-use std::fs::{self, File, Metadata};
-use std::os::unix::fs::MetadataExt;
+use std::fs::{self, File};
 use std::path::Path;
 
 use medianest_catalog::Operation;
@@ -15,17 +14,18 @@ use medianest_core::{AssetMetadata, FileStamp, OperationKind, OperationState, Pa
 
 use crate::control::Control;
 use crate::faults::{Checkpoint, hit};
-use crate::fsops::{create_dir_all_durable, hash_reader, rename_no_replace, sync_dir};
+use crate::fsops::{create_dir_all_durable, hash_reader, sync_dir};
 use crate::naming::with_hash_suffix;
+use crate::platform::{self, rename_no_replace};
 use crate::{ImportOutcome, Result, Vault, VaultError};
 
 impl Vault<'_> {
     /// Whether moving `source` into the library can be a rename: it is on the
     /// library's filesystem and has no other hard links. A second link would
     /// leave the library's file sharing its content with a file outside it.
-    pub(crate) fn can_rename(&self, source: &Metadata) -> bool {
-        source.nlink() == 1
-            && fs::metadata(self.layout.media()).is_ok_and(|media| media.dev() == source.dev())
+    pub(crate) fn can_rename(&self, source: &File, stamp: &FileStamp) -> bool {
+        platform::link_count(source).is_ok_and(|links| links == 1)
+            && platform::stamp(&self.layout.media()).is_ok_and(|media| media.device == stamp.device)
     }
 
     /// Moves the operation's source into the library by renaming it.
@@ -63,8 +63,7 @@ impl Vault<'_> {
                 return Err(error);
             }
         };
-        let unchanged = fs::symlink_metadata(&source)
-            .map(|meta| FileStamp::from_metadata(&meta))
+        let unchanged = platform::stamp(&source)
             .is_ok_and(|after| stamp.same_file_unchanged(&after) && after.size == size);
         if !unchanged {
             let error = VaultError::SourceChanged(source);
@@ -76,22 +75,22 @@ impl Vault<'_> {
         // Identical content already lives in the library: the original is a
         // duplicate, removed like the original of any other move.
         let existing = self.writer().asset_by_hash(&hash)?;
-        if let Some(existing) = existing {
-            if self.managed_copy(existing)?.is_some() {
-                // The original is removed like any move's: only the kind changes.
-                operation.kind = OperationKind::MoveIn;
-                operation.asset_id = Some(existing);
-                return self
-                    .finish(
-                        operation,
-                        ImportOutcome::AlreadyInLibrary {
-                            asset: existing,
-                            awaiting_removal: None,
-                        },
-                        control,
-                    )
-                    .map(Some);
-            }
+        if let Some(existing) = existing
+            && self.managed_copy(existing)?.is_some()
+        {
+            // The original is removed like any move's: only the kind changes.
+            operation.kind = OperationKind::MoveIn;
+            operation.asset_id = Some(existing);
+            return self
+                .finish(
+                    operation,
+                    ImportOutcome::AlreadyInLibrary {
+                        asset: existing,
+                        awaiting_removal: None,
+                    },
+                    control,
+                )
+                .map(Some);
         }
 
         // The name is chosen and journaled before the rename, so recovery
@@ -148,9 +147,8 @@ impl Vault<'_> {
             sync_dir(&folder)?;
         }
 
-        let in_place = fs::symlink_metadata(&destination)
-            .map(|meta| FileStamp::from_metadata(&meta))
-            .is_ok_and(|found| stamp.same_file_renamed(&found));
+        let in_place =
+            platform::stamp(&destination).is_ok_and(|found| stamp.same_file_renamed(&found));
         if !in_place {
             let error = VaultError::VerificationFailed(source);
             self.undo_rename(operation, &error)?;
@@ -217,7 +215,7 @@ mod tests {
         let source = dir.path().join("Camera/IMG_1.jpg");
         fs::create_dir_all(source.parent().unwrap()).expect("dir");
         fs::write(&source, b"photo").expect("write");
-        let stamp = FileStamp::from_metadata(&fs::metadata(&source).expect("stat"));
+        let stamp = platform::stamp(&source).expect("stat");
         let relpath = PathBytes::from_path(Path::new("2023/07/01/IMG_1.jpg"));
         let mut operation = Operation::planned(
             OperationKind::RenameIn,
@@ -247,7 +245,7 @@ mod tests {
 
         let source = dir.path().join("IMG_1.jpg");
         fs::write(&source, b"someone else's file").expect("write");
-        let stamp = FileStamp::from_metadata(&fs::metadata(&source).expect("stat"));
+        let stamp = platform::stamp(&source).expect("stat");
         let relpath = PathBytes::from_path(Path::new("IMG_1.jpg"));
         let mut operation = Operation::planned(
             OperationKind::RenameIn,

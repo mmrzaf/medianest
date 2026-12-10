@@ -1,303 +1,238 @@
-//! All tags, with counts; rename, merge and delete.
+//! Tags: every name on your photos, given by you or found by MediaNest.
 
-use std::cell::Cell;
-use std::rc::Rc;
-
-use adw::prelude::*;
-use gtk::glib;
-use medianest_service::Event;
+use iced::widget::{Space, button, column, container, row, text, text_input};
+use iced::{Element, Length, Task};
+use medianest_service::Library;
 use medianest_service::catalog::{Tag, View};
 use medianest_service::core::query::Query;
 
-use super::Section;
-use super::timeline::{TimelineKind, TimelineOptions, TimelinePage};
-use crate::context::Ctx;
-use crate::i18n::{tr, trf};
-use crate::util::{self, Debounce};
+use super::{Action, Context, Destination, PhotoSet, timeline};
+use crate::card::{self, Card};
+use crate::dialogs::Dialog;
+use crate::format;
+use crate::icons;
+use crate::shot::Shot;
+use crate::theme::{self, size, space};
+use crate::widgets;
 
-pub struct TagsPage {
-    this: std::rc::Weak<Self>,
-    ctx: Rc<Ctx>,
-    nav: adw::NavigationView,
-    list: gtk::ListBox,
-    filter: gtk::SearchEntry,
-    stack: gtk::Stack,
-    stale: Cell<bool>,
-    debounce: Debounce,
+const MAX_WIDTH: f32 = 1180.0;
+/// Past this many tags the page offers a filter.
+const FILTER_FROM: usize = 12;
+
+/// A tag with the picture that stands for it.
+#[derive(Clone, Debug)]
+pub struct Entry {
+    tag: Tag,
+    cover: Option<Shot>,
+    subtitle: String,
 }
 
-impl TagsPage {
-    pub fn new(ctx: Rc<Ctx>, toggle: gtk::ToggleButton) -> Rc<Self> {
-        let header = adw::HeaderBar::new();
-        header.pack_start(&toggle);
-        let filter = gtk::SearchEntry::builder()
-            .placeholder_text(tr("Filter tags"))
-            .build();
-        let list = gtk::ListBox::builder()
-            .css_classes(["boxed-list"])
-            .selection_mode(gtk::SelectionMode::None)
-            .valign(gtk::Align::Start)
-            .build();
-        let content = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .spacing(18)
-            .margin_top(24)
-            .margin_bottom(24)
-            .margin_start(12)
-            .margin_end(12)
-            .build();
-        content.append(&filter);
-        content.append(&list);
-        let clamp = adw::Clamp::builder()
-            .maximum_size(640)
-            .child(&content)
-            .build();
-        let scroller = gtk::ScrolledWindow::builder()
-            .hscrollbar_policy(gtk::PolicyType::Never)
-            .child(&clamp)
-            .build();
-        let empty = adw::StatusPage::builder()
-            .icon_name("mn-tag-symbolic")
-            .title(tr("No Tags"))
-            .description(tr(
-                "Select photos and press T to tag them. Tags make photos easy to find.",
-            ))
-            .build();
-        let stack = gtk::Stack::new();
-        stack.add_named(&scroller, Some("tags"));
-        stack.add_named(&empty, Some("empty"));
-        let toolbar = adw::ToolbarView::new();
-        toolbar.add_top_bar(&header);
-        toolbar.set_content(Some(&stack));
-        let nav = adw::NavigationView::new();
-        nav.add(
-            &adw::NavigationPage::builder()
-                .title(tr("Tags"))
-                .tag("tags")
-                .child(&toolbar)
-                .build(),
+#[derive(Debug, Default)]
+pub struct Tags {
+    entries: Option<Result<Vec<Entry>, String>>,
+    filter: String,
+    generation: u64,
+}
+
+#[derive(Clone, Debug)]
+pub enum Message {
+    Loaded(u64, Result<Vec<Entry>, String>),
+    Filter(String),
+    Open(usize),
+    New,
+    Back,
+}
+
+/// The query that finds a tag's photos.
+#[must_use]
+pub fn query(name: &str) -> String {
+    format!("tag:\"{}\"", name.replace('"', ""))
+}
+
+/// The page of a tag's photos.
+#[must_use]
+pub fn photos(tag: &Tag) -> PhotoSet {
+    PhotoSet {
+        kind: timeline::Kind::Tag(tag.id),
+        title: tag.name.clone(),
+        view: View::library().with_query(Query::parse(&query(&tag.name))),
+    }
+}
+
+impl Tags {
+    pub fn reload(&mut self, library: &Library) -> Task<Message> {
+        self.generation += 1;
+        let generation = self.generation;
+        Task::perform(
+            library.run(|library| load(library).map_err(|error| error.to_string())),
+            move |result| {
+                Message::Loaded(
+                    generation,
+                    result.unwrap_or_else(|| Err("the library closed".to_owned())),
+                )
+            },
+        )
+    }
+
+    pub fn update(&mut self, _library: &Library, message: Message) -> Action<Message> {
+        match message {
+            Message::Loaded(generation, result) => {
+                if generation == self.generation {
+                    self.entries = Some(result);
+                }
+                Action::None
+            }
+            Message::Filter(filter) => {
+                self.filter = filter;
+                Action::None
+            }
+            Message::Open(index) => match &self.entries {
+                Some(Ok(entries)) => match entries.get(index) {
+                    Some(entry) => Action::Go(Destination::Photos(photos(&entry.tag))),
+                    None => Action::None,
+                },
+                _ => Action::None,
+            },
+            Message::New => Action::Dialog(Dialog::new_tag()),
+            Message::Back => Action::Back,
+        }
+    }
+
+    pub fn view<'a>(&'a self, context: Context<'a>) -> Element<'a, Message> {
+        let header = widgets::header(
+            widgets::icon_button(icons::BACK, "Back", Some(Message::Back)),
+            widgets::title_block(
+                "Tags".to_owned(),
+                match &self.entries {
+                    Some(Ok(entries)) if !entries.is_empty() => {
+                        Some(format::count(entries.len() as u64, "tag", "tags"))
+                    }
+                    _ => None,
+                },
+            ),
+            widgets::icon_button(icons::ADD, "New Tag", Some(Message::New)),
         );
-        let this = Rc::new_cyclic(|weak| Self {
-            this: weak.clone(),
-            ctx,
-            nav,
-            list,
-            filter,
-            stack,
-            stale: Cell::new(true),
-            debounce: Debounce::new(300),
-        });
-        let list = this.list.clone();
-        this.filter.connect_search_changed(move |entry| {
-            let needle = entry.text().to_lowercase();
-            let mut child = list.first_child();
-            while let Some(widget) = child {
-                if let Some(row) = widget.downcast_ref::<adw::ActionRow>() {
-                    row.set_visible(
-                        needle.is_empty() || row.title().to_lowercase().contains(&needle),
+        let body: Element<'a, Message> = match &self.entries {
+            None => Space::new().width(Length::Fill).height(Length::Fill).into(),
+            Some(Err(error)) => widgets::empty(
+                icons::WARNING,
+                "Could Not Load Tags",
+                error.as_str(),
+                Vec::new(),
+            ),
+            Some(Ok(entries)) if entries.is_empty() => widgets::empty(
+                icons::TAG,
+                "No Tags",
+                "Select photos and press T to tag them. With a recognition model, MediaNest \
+                 also tags photos by what they show.",
+                vec![
+                    widgets::text_button(
+                        Some(icons::ADD),
+                        "New Tag…",
+                        Some(Message::New),
+                        widgets::Kind::Primary,
+                    )
+                    .into(),
+                ],
+            ),
+            Some(Ok(entries)) => {
+                let needle = self.filter.trim().to_lowercase();
+                let shown: Vec<(usize, &Entry)> = entries
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, entry)| {
+                        needle.is_empty() || entry.tag.name.to_lowercase().contains(&needle)
+                    })
+                    .collect();
+                context.thumbnails.want(
+                    card::MAX_WIDTH * crate::thumbnails::WIDEST,
+                    shown
+                        .iter()
+                        .filter_map(|(_, entry)| entry.cover)
+                        .map(Shot::key),
+                );
+                let (pictured, empty): (Vec<_>, Vec<_>) = shown
+                    .into_iter()
+                    .partition(|(_, entry)| entry.tag.count > 0);
+                let cards = card::grid(pictured.into_iter().map(|(index, entry)| {
+                    Card::new(&entry.tag.name)
+                        .subtitle(&entry.subtitle)
+                        .picture(
+                            entry
+                                .cover
+                                .and_then(|shot| shot.picture(context.thumbnails)),
+                        )
+                        .on_press(Message::Open(index))
+                }));
+                // Tags no photo has yet, such as those the recognition model
+                // looks for, are names to pick, not empty pictures.
+                let unused = (!empty.is_empty()).then(|| {
+                    column![
+                        widgets::heading("No photos yet", size::BODY),
+                        row(empty.into_iter().map(|(index, entry)| {
+                            button(text(entry.tag.name.as_str()).size(size::SMALL))
+                                .padding([5, 12])
+                                .style(theme::chip(false))
+                                .on_press(Message::Open(index))
+                                .into()
+                        }))
+                        .spacing(space::S)
+                        .wrap()
+                        .vertical_spacing(space::S),
+                    ]
+                    .spacing(space::M)
+                });
+                let mut content = column![].spacing(space::XL);
+                if entries.len() > FILTER_FROM {
+                    content = content.push(
+                        container(
+                            text_input("Filter tags", &self.filter)
+                                .on_input(Message::Filter)
+                                .padding(10)
+                                .size(size::BODY)
+                                .style(theme::field),
+                        )
+                        .max_width(420),
                     );
                 }
-                child = widget.next_sibling();
-            }
-        });
-        this
-    }
-
-    fn reload(&self) {
-        self.stale.set(false);
-        let ctx = Rc::clone(&self.ctx);
-        let weak = self.this.clone();
-        util::spawn(async move {
-            let tags = ctx.call(|library| library.read(|db| db.tags())).await;
-            let Some(this) = weak.upgrade() else { return };
-            match tags {
-                Ok(tags) => this.show(tags),
-                Err(error) => this.ctx.error(&tr("Could not load tags"), &error),
-            }
-        });
-    }
-
-    fn show(&self, tags: Vec<Tag>) {
-        while let Some(row) = self.list.first_child() {
-            self.list.remove(&row);
-        }
-        self.stack
-            .set_visible_child_name(if tags.is_empty() { "empty" } else { "tags" });
-        self.filter.set_visible(tags.len() > 12);
-        let names: Rc<Vec<Tag>> = Rc::new(tags.clone());
-        for tag in tags {
-            let row = adw::ActionRow::builder()
-                .title(glib::markup_escape_text(&tag.name))
-                .subtitle(util::items(tag.count))
-                .activatable(true)
-                .build();
-            row.add_prefix(&gtk::Image::from_icon_name("mn-tag-symbolic"));
-            let menu = gtk::gio::Menu::new();
-            menu.append(Some(&tr("_Rename…")), Some("tag.rename"));
-            menu.append(Some(&tr("_Merge Into…")), Some("tag.merge"));
-            menu.append(Some(&tr("_Delete…")), Some("tag.delete"));
-            let more = gtk::MenuButton::builder()
-                .icon_name("view-more-symbolic")
-                .menu_model(&menu)
-                .valign(gtk::Align::Center)
-                .css_classes(["flat"])
-                .tooltip_text(tr("Tag Actions"))
-                .build();
-            row.add_suffix(&more);
-            row.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
-            row.insert_action_group("tag", Some(&self.tag_actions(&tag, Rc::clone(&names))));
-            let weak = self.this.clone();
-            let name = tag.name.clone();
-            row.connect_activated(move |_| {
-                if let Some(this) = weak.upgrade() {
-                    this.open(&name);
+                content = content.push(cards);
+                if let Some(unused) = unused {
+                    content = content.push(unused);
                 }
-            });
-            self.list.append(&row);
-        }
-    }
-
-    fn open(&self, name: &str) {
-        let query = format!("tag:\"{}\"", name.replace('"', ""));
-        let page = TimelinePage::new(
-            Rc::clone(&self.ctx),
-            TimelineOptions {
-                title: name.to_owned(),
-                view: View::library().with_query(Query::parse(&query)),
-                kind: TimelineKind::Filtered,
-                searchable: false,
-                empty_icon: "mn-tag-symbolic",
-                empty_title: tr("Nothing Tagged"),
-                empty_description: String::new(),
-                sidebar_toggle: None,
-            },
-        );
-        self.nav.push(&page.navigation_page());
-    }
-
-    fn tag_actions(&self, tag: &Tag, all: Rc<Vec<Tag>>) -> gtk::gio::SimpleActionGroup {
-        let group = gtk::gio::SimpleActionGroup::new();
-        let rename = gtk::gio::SimpleAction::new("rename", None);
-        let (ctx, tag_ref) = (Rc::clone(&self.ctx), tag.clone());
-        rename.connect_activate(move |_, _| {
-            let dialog = adw::AlertDialog::new(Some(&tr("Rename Tag")), None);
-            let entry = adw::EntryRow::builder()
-                .title(tr("Name"))
-                .text(&tag_ref.name)
-                .activates_default(true)
-                .build();
-            let list = gtk::ListBox::builder().css_classes(["boxed-list"]).build();
-            list.append(&entry);
-            dialog.set_extra_child(Some(&list));
-            dialog.add_responses(&[("cancel", &tr("_Cancel")), ("rename", &tr("_Rename"))]);
-            dialog.set_response_appearance("rename", adw::ResponseAppearance::Suggested);
-            dialog.set_default_response(Some("rename"));
-            let (ctx2, id) = (Rc::clone(&ctx), tag_ref.id);
-            dialog.connect_response(Some("rename"), move |_, _| {
-                let name = entry.text().trim().to_owned();
-                if name.is_empty() {
-                    return;
-                }
-                let ctx = Rc::clone(&ctx2);
-                util::spawn(async move {
-                    if let Err(error) = ctx.call(move |library| library.rename_tag(id, &name)).await
-                    {
-                        ctx.error(&tr("Could not rename the tag"), &error);
-                    }
-                });
-            });
-            dialog.present(Some(&ctx.window));
-        });
-        group.add_action(&rename);
-
-        let merge = gtk::gio::SimpleAction::new("merge", None);
-        let (ctx, tag_ref) = (Rc::clone(&self.ctx), tag.clone());
-        merge.connect_activate(move |_, _| {
-            let others: Vec<Tag> = all.iter().filter(|t| t.id != tag_ref.id).cloned().collect();
-            if others.is_empty() {
-                return;
+                widgets::page_scroll(content, MAX_WIDTH)
             }
-            let dialog = adw::AlertDialog::new(
-                Some(&trf("Merge “{}” Into…", &[&tag_ref.name])),
-                Some(&tr("Photos keep the other tag; this one is removed.")),
-            );
-            let names: Vec<String> = others.iter().map(|t| t.name.clone()).collect();
-            let model = gtk::StringList::new(&names.iter().map(String::as_str).collect::<Vec<_>>());
-            let combo = adw::ComboRow::builder()
-                .title(tr("Tag"))
-                .model(&model)
-                .enable_search(true)
-                .build();
-            let list = gtk::ListBox::builder().css_classes(["boxed-list"]).build();
-            list.append(&combo);
-            dialog.set_extra_child(Some(&list));
-            dialog.add_responses(&[("cancel", &tr("_Cancel")), ("merge", &tr("_Merge"))]);
-            dialog.set_response_appearance("merge", adw::ResponseAppearance::Suggested);
-            let (ctx2, from) = (Rc::clone(&ctx), tag_ref.id);
-            dialog.connect_response(Some("merge"), move |_, _| {
-                let Some(into) = others.get(combo.selected() as usize).map(|t| t.id) else {
-                    return;
-                };
-                let ctx = Rc::clone(&ctx2);
-                util::spawn(async move {
-                    if let Err(error) = ctx
-                        .call(move |library| library.merge_tags(from, into))
-                        .await
-                    {
-                        ctx.error(&tr("Could not merge the tags"), &error);
-                    }
-                });
-            });
-            dialog.present(Some(&ctx.window));
-        });
-        group.add_action(&merge);
-
-        let delete = gtk::gio::SimpleAction::new("delete", None);
-        let (ctx, tag_ref) = (Rc::clone(&self.ctx), tag.clone());
-        delete.connect_activate(move |_, _| {
-            let (ctx2, id) = (Rc::clone(&ctx), tag_ref.id);
-            ctx.confirm(
-                &trf("Delete the Tag “{}”?", &[&tag_ref.name]),
-                &tr("The tag is removed from every photo. The photos stay in your library."),
-                &tr("_Delete"),
-                true,
-                move || {
-                    let ctx = ctx2;
-                    util::spawn(async move {
-                        if let Err(error) = ctx.call(move |library| library.delete_tag(id)).await {
-                            ctx.error(&tr("Could not delete the tag"), &error);
-                        }
-                    });
-                },
-            );
-        });
-        group.add_action(&delete);
-        group
+        };
+        column![header, body].into()
     }
 }
 
-impl Section for TagsPage {
-    fn widget(&self) -> gtk::Widget {
-        self.nav.clone().upcast()
+fn load(library: &Library) -> medianest_service::Result<Vec<Entry>> {
+    let mut tags = library.read(|db| db.tags())?;
+    tags.sort_by(|a, b| {
+        b.count
+            .cmp(&a.count)
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+    let mut entries = Vec::with_capacity(tags.len());
+    for tag in tags {
+        let cover = if tag.count > 0 {
+            library
+                .tag_cover(&tag)?
+                .and_then(|id| library.read(|db| db.asset(id)).ok())
+                .map(|asset| Shot::of(&asset))
+        } else {
+            None
+        };
+        let subtitle = if tag.count == 0 {
+            "No photos yet".to_owned()
+        } else {
+            format::items(tag.count)
+        };
+        entries.push(Entry {
+            tag,
+            cover,
+            subtitle,
+        });
     }
-
-    fn shown(&self) {
-        if self.stale.get() {
-            self.reload();
-        }
-    }
-
-    fn event(&self, event: &Event, visible: bool) {
-        if matches!(event, Event::TagsChanged | Event::ContentChanged) {
-            self.stale.set(true);
-            if visible {
-                let weak = self.this.clone();
-                self.debounce.call(move || {
-                    if let Some(this) = weak.upgrade() {
-                        this.reload();
-                    }
-                });
-            }
-        }
-    }
+    Ok(entries)
 }

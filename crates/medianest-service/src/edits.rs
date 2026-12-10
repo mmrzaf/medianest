@@ -1,7 +1,8 @@
-//! Changes people make: favorites, ratings, tags, albums, dates and more.
+//! Changes people make: favorites, ratings, tags, dates and more.
 
-use medianest_catalog::{Album, Asset, FileLocation, Tag};
-use medianest_core::{AlbumId, AlbumSort, AssetId, CaptureTime, TagId};
+use medianest_catalog::{Asset, AssetTag, FileLocation, Moment, Tag, View};
+use medianest_core::query::Query;
+use medianest_core::{AssetId, CaptureTime, TagId};
 use medianest_vault::{LinkedPolicy, TrashReport};
 
 use crate::events::Event;
@@ -12,18 +13,29 @@ use crate::{Library, Result};
 pub struct AssetDetail {
     pub asset: Asset,
     pub files: Vec<FileLocation>,
-    pub tags: Vec<Tag>,
-    pub albums: Vec<Album>,
+    /// Its tags: the ones the user chose first, then what MediaNest
+    /// recognized in it, most likely first.
+    pub tags: Vec<AssetTag>,
+    /// The moment it belongs to.
+    pub moment: Option<Moment>,
+    /// The tags that describe that moment, the most distinctive first.
+    pub moment_tags: Vec<String>,
 }
 
 impl Library {
     pub fn asset_detail(&self, id: AssetId) -> Result<AssetDetail> {
         self.read(|db| {
+            let moment = db.moment_of(id)?;
+            let moment_tags = match &moment {
+                Some(moment) => db.moment_tags()?.remove(&moment.id).unwrap_or_default(),
+                None => Vec::new(),
+            };
             Ok(AssetDetail {
                 asset: db.asset(id)?,
                 files: db.files_of(id)?,
                 tags: db.tags_of(id)?,
-                albums: db.albums_of(id)?,
+                moment,
+                moment_tags,
             })
         })
     }
@@ -120,86 +132,10 @@ impl Library {
         Ok(())
     }
 
-    // ----- albums --------------------------------------------------------------
-
-    /// Creates a manual album, or a smart album when `query` is given.
-    pub fn create_album(&self, name: &str, query: Option<&str>) -> Result<AlbumId> {
-        let album = self.write(|writer| writer.create_album(name, query))?;
-        self.emit(Event::AlbumsChanged);
-        Ok(album)
-    }
-
-    pub fn rename_album(&self, album: AlbumId, name: &str) -> Result<()> {
-        self.write(|writer| writer.rename_album(album, name))?;
-        self.emit(Event::AlbumsChanged);
-        Ok(())
-    }
-
-    pub fn set_album_query(&self, album: AlbumId, query: &str) -> Result<()> {
-        self.write(|writer| writer.set_album_query(album, query))?;
-        self.emit(Event::AlbumsChanged);
-        Ok(())
-    }
-
-    pub fn set_album_sort(&self, album: AlbumId, sort: AlbumSort) -> Result<()> {
-        self.write(|writer| writer.set_album_sort(album, sort))?;
-        self.emit(Event::AlbumsChanged);
-        Ok(())
-    }
-
-    pub fn set_album_cover(&self, album: AlbumId, cover: Option<AssetId>) -> Result<()> {
-        self.write(|writer| writer.set_album_cover(album, cover))?;
-        self.emit(Event::AlbumsChanged);
-        Ok(())
-    }
-
-    /// Deletes an album. Its photos are not affected.
-    pub fn delete_album(&self, album: AlbumId) -> Result<()> {
-        self.write(|writer| writer.delete_album(album))?;
-        self.emit(Event::AlbumsChanged);
-        Ok(())
-    }
-
-    pub fn add_to_album(&self, album: AlbumId, ids: &[AssetId]) -> Result<usize> {
-        let added = self.write(|writer| writer.add_to_album(album, ids))?;
-        self.emit(Event::AlbumsChanged);
-        self.emit(Event::AssetsChanged(ids.to_vec()));
-        Ok(added)
-    }
-
-    pub fn remove_from_album(&self, album: AlbumId, ids: &[AssetId]) -> Result<()> {
-        self.write(|writer| writer.remove_from_album(album, ids))?;
-        self.emit(Event::AlbumsChanged);
-        self.emit(Event::ContentChanged);
-        Ok(())
-    }
-
-    pub fn reorder_album(
-        &self,
-        album: AlbumId,
-        ids: &[AssetId],
-        before: Option<AssetId>,
-    ) -> Result<()> {
-        self.write(|writer| writer.reorder_album(album, ids, before))?;
-        self.emit(Event::ContentChanged);
-        Ok(())
-    }
-
-    /// A cover for an album: its chosen cover, or its first photo.
-    pub fn album_cover(&self, album: &Album) -> Result<Option<AssetId>> {
-        if let Some(cover) = album.cover {
-            return Ok(Some(cover));
-        }
-        let view = match &album.query {
-            Some(query) => medianest_catalog::View::library()
-                .with_query(medianest_core::query::Query::parse(query)),
-            None => medianest_catalog::View {
-                scope: medianest_catalog::Scope::Album(album.id),
-                query: medianest_core::query::Query::default(),
-                sort: medianest_catalog::Sort::NewestFirst,
-            },
-        };
-        self.read(|db| db.first_of(&view))
+    /// A cover for a tag: its newest photo.
+    pub fn tag_cover(&self, tag: &Tag) -> Result<Option<AssetId>> {
+        let query = Query::parse(&format!("tag:\"{}\"", tag.name.replace('"', "")));
+        self.read(|db| db.first_of(&View::library().with_query(query)))
     }
 
     // ----- trash ---------------------------------------------------------------

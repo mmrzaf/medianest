@@ -1,273 +1,283 @@
 //! Correcting capture dates: set an exact date, shift by an amount (for a
-//! camera clock that was wrong), or go back to the date in the file.
+//! camera whose clock was wrong), or go back to the date in the file.
 
-use std::rc::Rc;
-
-use adw::prelude::*;
-use chrono::{NaiveDate, NaiveDateTime, NaiveTime};
+use chrono::{Datelike, NaiveDate, NaiveDateTime, NaiveTime, Timelike};
+use iced::widget::{button, column, row, text, text_input};
+use iced::{Alignment, Element, Length};
 use medianest_service::core::{AssetId, CaptureTime, Confidence, DateSource};
 
-use crate::context::Ctx;
-use crate::i18n::{tr, trn};
-use crate::util;
+use super::Action;
+use crate::actions::Change;
+use crate::format;
+use crate::theme::{self, size, space};
+use crate::widgets::{self, Kind};
 
-const DAY_MS: i64 = 86_400_000;
+pub const FIRST_FIELD: &str = "date-first";
 
-pub fn show(ctx: &Rc<Ctx>, ids: Vec<AssetId>) {
-    let count = ids.len() as u64;
-    let ctx = Rc::clone(ctx);
-    util::spawn(async move {
-        // Start from the first item's current date.
-        let first = ids[0];
-        let current = ctx
-            .call(move |library| Ok(library.read(|db| db.asset(first))?.taken))
-            .await
-            .ok()
-            .and_then(|taken| taken.local_ms);
-        build(&ctx, ids, count, current);
-    });
+const WIDTH: f32 = 480.0;
+const MINUTE_MS: i64 = 60_000;
+const HOUR_MS: i64 = 60 * MINUTE_MS;
+const DAY_MS: i64 = 24 * HOUR_MS;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    Set,
+    Shift,
+    Reset,
 }
 
-fn spin(lower: f64, upper: f64, value: f64) -> gtk::SpinButton {
-    let adjustment = gtk::Adjustment::new(value, lower, upper, 1.0, 10.0, 0.0);
-    gtk::SpinButton::builder()
-        .adjustment(&adjustment)
-        .numeric(true)
-        .valign(gtk::Align::Center)
-        .build()
+/// The fields, as typed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Field {
+    Year,
+    Month,
+    Day,
+    Hour,
+    Minute,
+    ShiftDays,
+    ShiftHours,
+    ShiftMinutes,
 }
 
-fn build(ctx: &Rc<Ctx>, ids: Vec<AssetId>, count: u64, current: Option<i64>) {
-    let start = current
-        .and_then(|ms| chrono::DateTime::from_timestamp_millis(ms).map(|d| d.naive_utc()))
-        .unwrap_or_else(|| chrono::Local::now().naive_local());
+#[derive(Debug)]
+pub struct Date {
+    ids: Vec<AssetId>,
+    /// The first item's date, to start from and to preview a shift.
+    current: Option<i64>,
+    mode: Mode,
+    year: String,
+    month: String,
+    day: String,
+    hour: String,
+    minute: String,
+    days: String,
+    hours: String,
+    minutes: String,
+}
 
-    // Set an exact date.
-    let calendar = gtk::Calendar::builder().build();
-    if let Ok(date) = gtk::glib::DateTime::from_local(
-        chrono::Datelike::year(&start),
-        i32::try_from(chrono::Datelike::month(&start)).unwrap_or(1),
-        i32::try_from(chrono::Datelike::day(&start)).unwrap_or(1),
-        0,
-        0,
-        0.0,
-    ) {
-        calendar.select_day(&date);
-    }
-    let hour = spin(0.0, 23.0, f64::from(chrono::Timelike::hour(&start)));
-    let minute = spin(0.0, 59.0, f64::from(chrono::Timelike::minute(&start)));
-    let time_row = adw::ActionRow::builder().title(tr("Time")).build();
-    let time_box = gtk::Box::builder()
-        .spacing(6)
-        .valign(gtk::Align::Center)
-        .build();
-    time_box.append(&hour);
-    time_box.append(&gtk::Label::new(Some(":")));
-    time_box.append(&minute);
-    time_row.add_suffix(&time_box);
-    let set_group = adw::PreferencesGroup::builder()
-        .description(if count > 1 {
-            tr("Every selected item gets this date and time.")
-        } else {
-            String::new()
-        })
-        .build();
-    let calendar_box = gtk::Box::builder()
-        .halign(gtk::Align::Center)
-        .margin_bottom(12)
-        .build();
-    calendar_box.append(&calendar);
-    set_group.add(&calendar_box);
-    set_group.add(&time_row);
+#[derive(Clone, Debug)]
+pub enum Message {
+    Mode(Mode),
+    Edit(Field, String),
+    Apply,
+    Close,
+}
 
-    // Shift.
-    let days = adw::SpinRow::with_range(-36_500.0, 36_500.0, 1.0);
-    days.set_title(&tr("Days"));
-    let hours = adw::SpinRow::with_range(-23.0, 23.0, 1.0);
-    hours.set_title(&tr("Hours"));
-    let minutes = adw::SpinRow::with_range(-59.0, 59.0, 1.0);
-    minutes.set_title(&tr("Minutes"));
-    for row in [&days, &hours, &minutes] {
-        row.set_value(0.0);
-    }
-    let shift_group = adw::PreferencesGroup::builder()
-        .description(tr(
-            "Moves every selected item by the same amount, keeping their order. Useful when a \
-             camera's clock was set wrong or to another time zone.",
-        ))
-        .build();
-    shift_group.add(&days);
-    shift_group.add(&hours);
-    shift_group.add(&minutes);
-    let preview = gtk::Label::builder()
-        .css_classes(["dim-label"])
-        .wrap(true)
-        .xalign(0.0)
-        .margin_top(12)
-        .build();
-    shift_group.add(&preview);
-
-    let reset_status = adw::StatusPage::builder()
-        .icon_name("edit-undo-symbolic")
-        .title(tr("Use the Date From the File"))
-        .description(tr(
-            "Undo manual changes and go back to the date read from each file.",
-        ))
-        .build();
-    reset_status.add_css_class("compact");
-
-    let stack = adw::ViewStack::new();
-    stack.add_titled(&set_group, Some("set"), &tr("Set"));
-    stack.add_titled(&shift_group, Some("shift"), &tr("Shift"));
-    stack.add_titled(&reset_status, Some("reset"), &tr("Reset"));
-    stack.set_visible_child_name(if count > 1 { "shift" } else { "set" });
-    let switcher = adw::InlineViewSwitcher::builder()
-        .stack(&stack)
-        .margin_bottom(12)
-        .build();
-
-    let apply = gtk::Button::builder()
-        .label(tr("_Apply"))
-        .use_underline(true)
-        .css_classes(["suggested-action"])
-        .build();
-    let cancel = gtk::Button::builder()
-        .label(tr("_Cancel"))
-        .use_underline(true)
-        .build();
-    let header = adw::HeaderBar::builder()
-        .show_end_title_buttons(false)
-        .show_start_title_buttons(false)
-        .build();
-    header.pack_start(&cancel);
-    header.pack_end(&apply);
-    let content = gtk::Box::builder()
-        .orientation(gtk::Orientation::Vertical)
-        .margin_top(6)
-        .margin_bottom(18)
-        .margin_start(18)
-        .margin_end(18)
-        .build();
-    content.append(&switcher);
-    content.append(&stack);
-    let toolbar = adw::ToolbarView::new();
-    toolbar.add_top_bar(&header);
-    toolbar.set_content(Some(&content));
-    let dialog = adw::Dialog::builder()
-        .title(trn(
-            "Change Date of {} Item",
-            "Change Date of {} Items",
-            count,
-        ))
-        .content_width(420)
-        .child(&toolbar)
-        .build();
-
-    let shift_ms = {
-        let (days, hours, minutes) = (days.clone(), hours.clone(), minutes.clone());
-        move || {
-            #[allow(clippy::cast_possible_truncation)]
-            let value = days.value() as i64 * DAY_MS
-                + hours.value() as i64 * 3_600_000
-                + minutes.value() as i64 * 60_000;
-            value
+impl Date {
+    /// Changes the dates of `ids`, starting from `current`, the first
+    /// one's date, or today.
+    #[must_use]
+    pub fn new(ids: Vec<AssetId>, current: Option<i64>) -> Self {
+        let start = current
+            .and_then(chrono::DateTime::from_timestamp_millis)
+            .map_or_else(
+                || chrono::Local::now().naive_local(),
+                |date| date.naive_utc(),
+            );
+        Self {
+            ids,
+            current,
+            mode: Mode::Set,
+            year: start.year().to_string(),
+            month: start.month().to_string(),
+            day: start.day().to_string(),
+            hour: format!("{:02}", start.hour()),
+            minute: format!("{:02}", start.minute()),
+            days: "0".to_owned(),
+            hours: "0".to_owned(),
+            minutes: "0".to_owned(),
         }
-    };
-    let update_preview = {
-        let preview = preview.clone();
-        let shift_ms = shift_ms.clone();
-        move || {
-            let shift = shift_ms();
-            match current {
-                Some(ms) if shift != 0 => preview.set_label(&format!(
-                    "{} → {}",
-                    util::date_time(ms),
-                    util::date_time(ms + shift)
-                )),
-                _ => preview.set_label(""),
+    }
+
+    /// The date typed in Set, if it is a real one.
+    fn date(&self) -> Option<NaiveDateTime> {
+        let day = NaiveDate::from_ymd_opt(
+            self.year.trim().parse().ok()?,
+            self.month.trim().parse().ok()?,
+            self.day.trim().parse().ok()?,
+        )?;
+        let time = NaiveTime::from_hms_opt(
+            self.hour.trim().parse().ok()?,
+            self.minute.trim().parse().ok()?,
+            0,
+        )?;
+        Some(NaiveDateTime::new(day, time))
+    }
+
+    /// The amount typed in Shift, if every field is a whole number.
+    fn shift(&self) -> Option<i64> {
+        let number = |text: &str| -> Option<i64> {
+            let text = text.trim();
+            if text.is_empty() {
+                Some(0)
+            } else {
+                text.replace('−', "-").parse().ok()
             }
-        }
-    };
-    for row in [&days, &hours, &minutes] {
-        let update = update_preview.clone();
-        row.connect_value_notify(move |_| update());
+        };
+        number(&self.days)?
+            .checked_mul(DAY_MS)?
+            .checked_add(number(&self.hours)?.checked_mul(HOUR_MS)?)?
+            .checked_add(number(&self.minutes)?.checked_mul(MINUTE_MS)?)
     }
 
-    cancel.connect_clicked({
-        let dialog = dialog.clone();
-        move |_| {
-            dialog.close();
-        }
-    });
-    let window = ctx.window.clone();
-    let ctx = Rc::clone(ctx);
-    let dialog_ref = dialog.clone();
-    apply.connect_clicked(move |_| {
-        let mode = stack.visible_child_name().unwrap_or_default().to_string();
-        let ctx = Rc::clone(&ctx);
-        let ids = ids.clone();
-        dialog_ref.close();
-        match mode.as_str() {
-            "set" => {
-                let date = calendar.date();
-                let naive = NaiveDate::from_ymd_opt(
-                    date.year(),
-                    date.month().unsigned_abs(),
-                    date.day_of_month().unsigned_abs(),
+    fn change(&self) -> Option<Change> {
+        let ids = self.ids.clone();
+        match self.mode {
+            Mode::Set => self.date().map(|date| {
+                Change::SetDate(
+                    ids,
+                    CaptureTime::floating(date, DateSource::Manual, Confidence::High),
                 )
-                .and_then(|day| {
-                    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-                    let time =
-                        NaiveTime::from_hms_opt(hour.value() as u32, minute.value() as u32, 0)?;
-                    Some(NaiveDateTime::new(day, time))
-                });
-                let Some(naive) = naive else { return };
-                let time = CaptureTime::floating(naive, DateSource::Manual, Confidence::High);
-                util::spawn(async move {
-                    match ctx.call(move |library| library.set_taken(&ids, time)).await {
-                        Ok(()) => ctx.toast(&tr("Date changed")),
-                        Err(error) => ctx.error(&tr("Could not change the date"), &error),
-                    }
-                });
-            }
-            "shift" => {
-                let shift = shift_ms();
-                if shift == 0 {
-                    return;
-                }
-                util::spawn(async move {
-                    let change = ids.clone();
-                    match ctx
-                        .call(move |library| library.shift_taken(&change, shift))
-                        .await
-                    {
-                        Ok(()) => {
-                            let undo_ctx = Rc::clone(&ctx);
-                            ctx.toast_undo(
-                                &trn("{} date shifted", "{} dates shifted", ids.len() as u64),
-                                move || {
-                                    let ctx = undo_ctx;
-                                    util::spawn(async move {
-                                        let _ = ctx
-                                            .call(move |library| library.shift_taken(&ids, -shift))
-                                            .await;
-                                    });
-                                },
-                            );
-                        }
-                        Err(error) => ctx.error(&tr("Could not shift the dates"), &error),
-                    }
-                });
-            }
-            _ => {
-                util::spawn(async move {
-                    match ctx.call(move |library| library.reset_taken(&ids)).await {
-                        Ok(()) => ctx.toast(&tr("Dates reset to the files’ own dates")),
-                        Err(error) => ctx.error(&tr("Could not reset the dates"), &error),
-                    }
-                });
-            }
+            }),
+            Mode::Shift => self
+                .shift()
+                .filter(|shift| *shift != 0)
+                .map(|shift| Change::ShiftDates(ids, shift)),
+            Mode::Reset => Some(Change::ResetDates(ids)),
         }
-    });
-    dialog.present(Some(&window));
+    }
+
+    pub fn update(&mut self, message: Message) -> Action<Message> {
+        match message {
+            Message::Mode(mode) => {
+                self.mode = mode;
+                Action::Stay
+            }
+            Message::Edit(field, value) => {
+                let target = match field {
+                    Field::Year => &mut self.year,
+                    Field::Month => &mut self.month,
+                    Field::Day => &mut self.day,
+                    Field::Hour => &mut self.hour,
+                    Field::Minute => &mut self.minute,
+                    Field::ShiftDays => &mut self.days,
+                    Field::ShiftHours => &mut self.hours,
+                    Field::ShiftMinutes => &mut self.minutes,
+                };
+                *target = value;
+                Action::Stay
+            }
+            Message::Apply => self.change().map_or(Action::Stay, Action::Apply),
+            Message::Close => Action::Close,
+        }
+    }
+
+    pub fn view(&self) -> Element<'_, Message> {
+        let mode = |label: &'static str, mode: Mode| {
+            button(text(label).size(size::BODY))
+                .padding([6, 14])
+                .style(theme::chip(self.mode == mode))
+                .on_press(Message::Mode(mode))
+        };
+        let modes = row![
+            mode("Set", Mode::Set),
+            mode("Shift", Mode::Shift),
+            mode("Use the File’s Date", Mode::Reset),
+        ]
+        .spacing(space::XS);
+        let body: Element<'_, Message> = match self.mode {
+            Mode::Set => {
+                let preview = match self.date() {
+                    Some(date) => {
+                        widgets::muted(format::date_time(date.and_utc().timestamp_millis()))
+                    }
+                    None => widgets::danger("That is not a date"),
+                };
+                column![
+                    row![
+                        field("Day", &self.day, Field::Day, 56.0, true),
+                        field("Month", &self.month, Field::Month, 64.0, false),
+                        field("Year", &self.year, Field::Year, 80.0, false),
+                        field("Hour", &self.hour, Field::Hour, 56.0, false),
+                        field("Minute", &self.minute, Field::Minute, 64.0, false),
+                    ]
+                    .spacing(space::S)
+                    .align_y(Alignment::End),
+                    preview,
+                ]
+                .spacing(space::M)
+                .into()
+            }
+            Mode::Shift => {
+                let preview = match (self.shift(), self.current) {
+                    (None, _) => widgets::danger("Use whole numbers, such as 2 or -3"),
+                    (Some(shift), Some(from)) if shift != 0 => {
+                        let to = from.saturating_add(shift);
+                        widgets::muted(format!(
+                            "{}, {} → {}, {}",
+                            format::short_date(from),
+                            format::time(from),
+                            format::short_date(to),
+                            format::time(to)
+                        ))
+                    }
+                    (Some(_), _) => widgets::muted(
+                        "Every item moves by the same amount. Use a minus sign to go back.",
+                    ),
+                };
+                column![
+                    row![
+                        field("Days", &self.days, Field::ShiftDays, 80.0, true),
+                        field("Hours", &self.hours, Field::ShiftHours, 80.0, false),
+                        field("Minutes", &self.minutes, Field::ShiftMinutes, 80.0, false),
+                    ]
+                    .spacing(space::S),
+                    preview,
+                ]
+                .spacing(space::M)
+                .into()
+            }
+            Mode::Reset => widgets::muted(
+                "Each item goes back to the date read from its file, and dates set or shifted \
+                 here are forgotten.",
+            )
+            .into(),
+        };
+        let title = if self.ids.len() == 1 {
+            "Change Date".to_owned()
+        } else {
+            format!(
+                "Change Date of {}",
+                format::count(self.ids.len() as u64, "Item", "Items")
+            )
+        };
+        widgets::dialog(
+            title,
+            column![modes, body].spacing(space::L),
+            vec![
+                widgets::text_button(None, "Cancel", Some(Message::Close), Kind::Secondary).into(),
+                widgets::text_button(
+                    None,
+                    "Change",
+                    self.change().map(|_| Message::Apply),
+                    Kind::Primary,
+                )
+                .into(),
+            ],
+            WIDTH,
+        )
+    }
+}
+
+/// A short field with its name above it.
+fn field<'a>(
+    label: &'a str,
+    value: &'a str,
+    which: Field,
+    width: f32,
+    first: bool,
+) -> Element<'a, Message> {
+    let mut input = text_input("", value)
+        .on_input(move |value| Message::Edit(which, value))
+        .on_submit(Message::Apply)
+        .padding(8)
+        .size(size::BODY)
+        .width(Length::Fixed(width))
+        .style(theme::field);
+    if first {
+        input = input.id(FIRST_FIELD);
+    }
+    column![widgets::muted(label).size(size::CAPTION), input]
+        .spacing(4)
+        .into()
 }

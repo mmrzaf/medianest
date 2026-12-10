@@ -1,321 +1,291 @@
-//! Similar photos: bursts and near-duplicates, best first, with the
-//! others suggested for the trash.
+//! Similar photos: bursts and near-duplicates, best first, with the others
+//! suggested for the trash.
 
-use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
-use std::rc::Rc;
 
-use adw::prelude::*;
+use iced::widget::{Space, column, container, row};
+use iced::{Element, Length, Task};
+use medianest_service::Library;
 use medianest_service::catalog::Asset;
 use medianest_service::core::AssetId;
 
-use crate::actions;
-use crate::context::Ctx;
-use crate::i18n::{tr, trn};
-use crate::textures;
-use crate::thumb::Thumb;
-use crate::util;
+use super::{Action, Context};
+use crate::card::Card;
+use crate::format;
+use crate::icons;
+use crate::shot::Shot;
+use crate::theme::{self, space};
+use crate::widgets::{self, Kind as ButtonKind};
 
-const THUMB: i32 = 132;
-/// Groups shown at once; the rest come after these are handled.
-const PAGE: usize = 60;
+const MAX_WIDTH: f32 = 980.0;
+const CARD_WIDTH: f32 = 168.0;
+/// From this window width the trash button has room for its words.
+const LABELLED_FROM: f32 = 640.0;
+/// Groups shown at once; the rest come once these are handled.
+const SHOWN: usize = 60;
 
-pub struct SimilarPage {
-    this: std::rc::Weak<Self>,
-    ctx: Rc<Ctx>,
-    root: adw::ToolbarView,
-    list: gtk::Box,
-    stack: gtk::Stack,
-    status: adw::StatusPage,
-    /// Assets chosen for the trash.
-    chosen: RefCell<HashSet<AssetId>>,
-    trash_all: gtk::Button,
+/// One photo of a group.
+#[derive(Clone, Debug)]
+pub struct Member {
+    shot: Shot,
+    /// Its size, in pixels and bytes.
+    detail: String,
 }
 
-impl SimilarPage {
-    pub fn new(ctx: Rc<Ctx>) -> Rc<Self> {
-        let trash_all = gtk::Button::builder()
-            .label(tr("_Trash Selected"))
-            .use_underline(true)
-            .css_classes(["destructive-action"])
-            .sensitive(false)
-            .build();
-        let header = adw::HeaderBar::new();
-        header.pack_end(&trash_all);
-        let list = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .spacing(24)
-            .margin_top(24)
-            .margin_bottom(24)
-            .margin_start(12)
-            .margin_end(12)
-            .build();
-        let clamp = adw::Clamp::builder().maximum_size(900).child(&list).build();
-        let scroller = gtk::ScrolledWindow::builder()
-            .hscrollbar_policy(gtk::PolicyType::Never)
-            .child(&clamp)
-            .build();
-        let status = adw::StatusPage::builder()
-            .paintable(&adw::SpinnerPaintable::new(None::<&gtk::Widget>))
-            .title(tr("Comparing Photos…"))
-            .build();
-        let stack = gtk::Stack::new();
-        stack.add_named(&status, Some("status"));
-        stack.add_named(&scroller, Some("groups"));
-        let root = adw::ToolbarView::new();
-        root.add_top_bar(&header);
-        root.set_content(Some(&stack));
-        let this = Rc::new_cyclic(|weak| Self {
-            this: weak.clone(),
-            ctx,
-            root,
-            list,
-            stack,
-            status,
-            chosen: RefCell::default(),
-            trash_all,
-        });
-        let weak = this.this.clone();
-        this.trash_all.connect_clicked(move |_| {
-            if let Some(this) = weak.upgrade() {
-                this.trash_chosen();
-            }
-        });
-        this.reload();
-        this
-    }
+#[derive(Clone, Debug)]
+pub struct Loaded {
+    groups: Vec<Vec<Member>>,
+    /// All groups found, of which the first [`SHOWN`] are listed.
+    total: usize,
+}
 
-    pub fn navigation_page(self: &Rc<Self>) -> adw::NavigationPage {
-        let page = adw::NavigationPage::builder()
-            .title(tr("Similar Photos"))
-            .child(&self.root)
-            .build();
-        let keep = Rc::clone(self);
-        page.connect_hidden(move |_| {
-            let _ = &keep;
-        });
-        page
-    }
+#[derive(Debug, Default)]
+pub struct Similar {
+    loaded: Option<Result<Loaded, String>>,
+    /// Photos chosen for the trash.
+    chosen: HashSet<AssetId>,
+    generation: u64,
+}
 
-    fn reload(&self) {
-        self.stack.set_visible_child_name("status");
-        let ctx = Rc::clone(&self.ctx);
-        let weak = self.this.clone();
-        util::spawn(async move {
-            let groups = ctx
-                .call(|library| {
-                    let groups = library.similar_groups()?;
-                    let ids: Vec<AssetId> = groups
-                        .iter()
-                        .take(PAGE)
-                        .flat_map(|g| g.assets.clone())
-                        .collect();
-                    let assets: HashMap<AssetId, Asset> = library
-                        .read(|db| db.assets(&ids))?
-                        .into_iter()
-                        .map(|a| (a.id, a))
-                        .collect();
-                    let total = groups.len();
-                    let groups: Vec<Vec<(Asset, Option<textures::Pixels>)>> = groups
-                        .into_iter()
-                        .take(PAGE)
-                        .map(|group| {
-                            group
-                                .assets
-                                .iter()
-                                .filter_map(|id| assets.get(id).cloned())
-                                .map(|asset| {
-                                    let pixels =
-                                        textures::decode_jpeg(&library.thumbnail_path(asset.uuid))
-                                            .ok();
-                                    (asset, pixels)
-                                })
-                                .collect()
-                        })
-                        .collect();
-                    Ok((groups, total))
-                })
-                .await;
-            let Some(this) = weak.upgrade() else { return };
-            match groups {
-                Ok((groups, total)) => this.show(groups, total),
-                Err(error) => this.ctx.error(&tr("Could not compare photos"), &error),
-            }
-        });
-    }
+#[derive(Clone, Debug)]
+pub enum Message {
+    Loaded(u64, Result<Loaded, String>),
+    Toggle(AssetId),
+    NotSimilar(usize),
+    Dismissed(Result<(), String>),
+    Trash,
+    Back,
+}
 
-    fn show(&self, groups: Vec<Vec<(Asset, Option<textures::Pixels>)>>, total: usize) {
-        while let Some(child) = self.list.first_child() {
-            self.list.remove(&child);
-        }
-        self.chosen.borrow_mut().clear();
-        if groups.is_empty() {
-            self.status.set_paintable(None::<&gtk::gdk::Paintable>);
-            self.status.set_icon_name(Some("mn-check-badge-symbolic"));
-            self.status.set_title(&tr("No Similar Photos"));
-            self.status.set_description(Some(&tr(
-                "Nothing in your library looks like a near-duplicate.",
-            )));
-            self.stack.set_visible_child_name("status");
-            self.update_button();
-            return;
-        }
-        let intro = gtk::Label::builder()
-            .label(if total > PAGE {
-                trn(
-                    "{} group of similar photos. The best of each is kept; the others are selected for the trash. Showing the first 60.",
-                    "{} groups of similar photos. The best of each is kept; the others are selected for the trash. Showing the first 60.",
-                    total as u64,
+impl Similar {
+    pub fn reload(&mut self, library: &Library) -> Task<Message> {
+        self.generation += 1;
+        let generation = self.generation;
+        Task::perform(
+            library.run(|library| load(library).map_err(|error| error.to_string())),
+            move |result| {
+                Message::Loaded(
+                    generation,
+                    result.unwrap_or_else(|| Err("the library closed".to_owned())),
                 )
-            } else {
-                trn(
-                    "{} group of similar photos. The best of each is kept; the others are selected for the trash.",
-                    "{} groups of similar photos. The best of each is kept; the others are selected for the trash.",
-                    total as u64,
-                )
-            })
-            .wrap(true)
-            .xalign(0.0)
-            .css_classes(["dim-label"])
-            .build();
-        self.list.append(&intro);
-        for group in groups {
-            self.list.append(&self.group_widget(group));
-        }
-        self.stack.set_visible_child_name("groups");
-        self.update_button();
+            },
+        )
     }
 
-    fn group_widget(&self, group: Vec<(Asset, Option<textures::Pixels>)>) -> gtk::Widget {
-        let flow = gtk::Box::builder().spacing(12).build();
-        let ids: Vec<AssetId> = group.iter().map(|(asset, _)| asset.id).collect();
-        for (index, (asset, pixels)) in group.into_iter().enumerate() {
-            let picture = Thumb::new(THUMB, 10.0);
-            picture.set_texture(pixels.map(textures::Pixels::texture).as_ref());
-            picture.set_quarter_turns(u8::try_from((asset.rotation % 360) / 90).unwrap_or(0));
-            let best = index == 0;
-            let check = gtk::CheckButton::builder()
-                .label(tr("Move to Trash"))
-                .active(!best)
-                .build();
-            if !best {
-                self.chosen.borrow_mut().insert(asset.id);
-            }
-            let mut details = Vec::new();
-            if let Some((w, h)) = asset.display_size() {
-                details.push(format!("{w}×{h}"));
-            }
-            details.push(util::bytes(asset.size));
-            let detail = gtk::Label::builder()
-                .label(details.join(" · "))
-                .css_classes(["caption", "dim-label", "numeric"])
-                .build();
-            let column = gtk::Box::builder()
-                .orientation(gtk::Orientation::Vertical)
-                .spacing(6)
-                .build();
-            let frame = gtk::Overlay::builder().child(&picture).build();
-            if best {
-                let badge = gtk::Label::builder()
-                    .label(tr("Best"))
-                    .halign(gtk::Align::Start)
-                    .valign(gtk::Align::Start)
-                    .margin_start(6)
-                    .margin_top(6)
-                    .css_classes(["osd", "live-badge"])
-                    .build();
-                frame.add_overlay(&badge);
-            }
-            column.append(&frame);
-            column.append(&detail);
-            column.append(&check);
-            let (weak, id) = (self.this.clone(), asset.id);
-            check.connect_toggled(move |check| {
-                if let Some(this) = weak.upgrade() {
-                    if check.is_active() {
-                        this.chosen.borrow_mut().insert(id);
-                    } else {
-                        this.chosen.borrow_mut().remove(&id);
-                    }
-                    this.update_button();
+    pub fn update(&mut self, library: &Library, message: Message) -> Action<Message> {
+        match message {
+            Message::Loaded(generation, result) => {
+                if generation == self.generation {
+                    // The best of each group is kept; the others are offered
+                    // for the trash.
+                    self.chosen = match &result {
+                        Ok(loaded) => loaded
+                            .groups
+                            .iter()
+                            .flat_map(|group| group.iter().skip(1))
+                            .map(|member| member.shot.id)
+                            .collect(),
+                        Err(_) => HashSet::new(),
+                    };
+                    self.loaded = Some(result);
                 }
-            });
-            flow.append(&column);
-        }
-        let scroller = gtk::ScrolledWindow::builder()
-            .vscrollbar_policy(gtk::PolicyType::Never)
-            .child(&flow)
-            .build();
-        let not_similar = gtk::Button::builder()
-            .label(tr("_Not Similar"))
-            .use_underline(true)
-            .halign(gtk::Align::Start)
-            .css_classes(["flat"])
-            .build();
-        let card = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .spacing(12)
-            .css_classes(["card"])
-            .build();
-        let inner = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .spacing(12)
-            .margin_top(12)
-            .margin_bottom(12)
-            .margin_start(12)
-            .margin_end(12)
-            .build();
-        inner.append(&scroller);
-        inner.append(&not_similar);
-        card.append(&inner);
-        let (weak, card_ref) = (self.this.clone(), card.clone());
-        not_similar.connect_clicked(move |_| {
-            let Some(this) = weak.upgrade() else { return };
-            for id in &ids {
-                this.chosen.borrow_mut().remove(id);
+                Action::None
             }
-            this.update_button();
-            this.list.remove(&card_ref);
-            let ctx = Rc::clone(&this.ctx);
-            let ids = ids.clone();
-            util::spawn(async move {
-                let _ = ctx
-                    .call(move |library| {
-                        for (i, a) in ids.iter().enumerate() {
-                            for b in &ids[i + 1..] {
-                                library.dismiss_similar(*a, *b)?;
+            Message::Toggle(id) => {
+                if !self.chosen.remove(&id) {
+                    self.chosen.insert(id);
+                }
+                Action::None
+            }
+            Message::NotSimilar(index) => {
+                let Some(Ok(loaded)) = &mut self.loaded else {
+                    return Action::None;
+                };
+                if index >= loaded.groups.len() {
+                    return Action::None;
+                }
+                let group = loaded.groups.remove(index);
+                loaded.total = loaded.total.saturating_sub(1);
+                let ids: Vec<AssetId> = group.iter().map(|member| member.shot.id).collect();
+                for id in &ids {
+                    self.chosen.remove(id);
+                }
+                Action::Run(Task::perform(
+                    library.run(move |library| {
+                        for (index, a) in ids.iter().enumerate() {
+                            for b in &ids[index + 1..] {
+                                library
+                                    .dismiss_similar(*a, *b)
+                                    .map_err(|error| error.to_string())?;
                             }
                         }
                         Ok(())
-                    })
-                    .await;
-            });
-        });
-        card.upcast()
-    }
-
-    fn update_button(&self) {
-        let count = self.chosen.borrow().len() as u64;
-        self.trash_all.set_sensitive(count > 0);
-        self.trash_all.set_label(&if count > 0 {
-            trn("_Trash {} Photo", "_Trash {} Photos", count)
-        } else {
-            tr("_Trash Selected")
-        });
-    }
-
-    fn trash_chosen(&self) {
-        let ids: Vec<AssetId> = self.chosen.borrow().iter().copied().collect();
-        if ids.is_empty() {
-            return;
-        }
-        actions::trash(&self.ctx, ids);
-        // Look again once the trash has been updated.
-        let weak = self.this.clone();
-        gtk::glib::timeout_add_local_once(std::time::Duration::from_millis(800), move || {
-            if let Some(this) = weak.upgrade() {
-                this.reload();
+                    }),
+                    |result| {
+                        Message::Dismissed(
+                            result.unwrap_or_else(|| Err("the library closed".into())),
+                        )
+                    },
+                ))
             }
-        });
+            Message::Dismissed(Ok(())) => Action::None,
+            Message::Dismissed(Err(error)) => {
+                Action::Error(format!("Could not remember that: {error}"))
+            }
+            Message::Trash => {
+                let ids: Vec<AssetId> = self.chosen.drain().collect();
+                if ids.is_empty() {
+                    Action::None
+                } else {
+                    Action::Trash(ids)
+                }
+            }
+            Message::Back => Action::Back,
+        }
     }
+
+    pub fn view<'a>(&'a self, context: Context<'a>) -> Element<'a, Message> {
+        let chosen = self.chosen.len() as u64;
+        let trash = (chosen > 0).then_some(Message::Trash);
+        let end: Element<'a, Message> = if context.window.width < LABELLED_FROM {
+            widgets::icon_button(icons::TRASH, "Trash the Chosen Photos", trash)
+        } else {
+            widgets::text_button(
+                Some(icons::TRASH),
+                if chosen > 0 {
+                    format!("Trash {}", format::count(chosen, "Photo", "Photos"))
+                } else {
+                    "Trash".to_owned()
+                },
+                trash,
+                ButtonKind::Destructive,
+            )
+            .into()
+        };
+        let header = widgets::back_header("Similar Photos".to_owned(), None, Message::Back, end);
+        let body: Element<'a, Message> = match &self.loaded {
+            None => widgets::empty(
+                icons::COPY,
+                "Comparing Photos…",
+                "This takes a moment in a large library.",
+                Vec::new(),
+            ),
+            Some(Err(error)) => widgets::empty(
+                icons::WARNING,
+                "Could Not Compare Photos",
+                error.as_str(),
+                Vec::new(),
+            ),
+            Some(Ok(loaded)) if loaded.groups.is_empty() => widgets::empty(
+                icons::CHECK,
+                "No Similar Photos",
+                "Nothing in your library looks like a near-duplicate.",
+                Vec::new(),
+            ),
+            Some(Ok(loaded)) => {
+                context.thumbnails.want(
+                    CARD_WIDTH * crate::thumbnails::WIDEST,
+                    loaded
+                        .groups
+                        .iter()
+                        .flatten()
+                        .map(|member| member.shot.key()),
+                );
+                let intro = format!(
+                    "{}. The best of each is kept; the others are chosen for the trash. Click a \
+                     photo to change that.{}",
+                    format::count(loaded.total as u64, "group", "groups"),
+                    if loaded.total > SHOWN {
+                        format!(" Showing the first {SHOWN}.")
+                    } else {
+                        String::new()
+                    }
+                );
+                let mut content = column![widgets::muted(intro)].spacing(space::L);
+                for (index, group) in loaded.groups.iter().enumerate() {
+                    content = content.push(self.group_view(context, index, group));
+                }
+                widgets::page_scroll(content, MAX_WIDTH)
+            }
+        };
+        column![header, body].into()
+    }
+
+    fn group_view<'a>(
+        &'a self,
+        context: Context<'a>,
+        index: usize,
+        group: &'a [Member],
+    ) -> Element<'a, Message> {
+        let mut photos = row![].spacing(space::M);
+        for (position, member) in group.iter().enumerate() {
+            let mut card = Card::new(&member.detail)
+                .subtitle(if position == 0 { "Best" } else { "" })
+                .picture(member.shot.picture(context.thumbnails))
+                .placeholder(icons::PHOTO)
+                .on_press(Message::Toggle(member.shot.id));
+            if self.chosen.contains(&member.shot.id) {
+                card = card.badge(icons::TRASH);
+            }
+            photos = photos.push(container(card).width(CARD_WIDTH));
+        }
+        container(
+            column![
+                photos.wrap().vertical_spacing(space::M),
+                row![
+                    Space::new().width(Length::Fill),
+                    widgets::text_button(
+                        None,
+                        "Not Similar",
+                        Some(Message::NotSimilar(index)),
+                        ButtonKind::Flat,
+                    ),
+                ]
+            ]
+            .spacing(space::M),
+        )
+        .padding(space::M)
+        .width(Length::Fill)
+        .style(theme::surface)
+        .into()
+    }
+}
+
+fn load(library: &Library) -> medianest_service::Result<Loaded> {
+    let groups = library.similar_groups()?;
+    let total = groups.len();
+    let ids: Vec<AssetId> = groups
+        .iter()
+        .take(SHOWN)
+        .flat_map(|group| group.assets.iter().copied())
+        .collect();
+    let assets: HashMap<AssetId, Asset> = library
+        .read(|db| db.assets(&ids))?
+        .into_iter()
+        .map(|asset| (asset.id, asset))
+        .collect();
+    let groups = groups
+        .iter()
+        .take(SHOWN)
+        .map(|group| {
+            group
+                .assets
+                .iter()
+                .filter_map(|id| assets.get(id))
+                .map(|asset| {
+                    let mut detail = Vec::new();
+                    if let Some((width, height)) = asset.display_size() {
+                        detail.push(format!("{width}×{height}"));
+                    }
+                    detail.push(format::bytes(asset.size));
+                    Member {
+                        shot: Shot::of(asset),
+                        detail: detail.join(" · "),
+                    }
+                })
+                .collect::<Vec<_>>()
+        })
+        .filter(|group| group.len() > 1)
+        .collect();
+    Ok(Loaded { groups, total })
 }

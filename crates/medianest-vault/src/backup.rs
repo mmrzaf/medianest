@@ -1,6 +1,6 @@
 //! Catalog backups.
 //!
-//! Backups hold the catalog only: tags, albums, dates and everything else
+//! Backups hold the catalog only: tags, dates and everything else
 //! people add. They do not replace backing up the photos themselves.
 
 use std::fs;
@@ -8,8 +8,9 @@ use std::path::{Path, PathBuf};
 
 use medianest_catalog::Db;
 
-use crate::fsops::sync_dir;
+use crate::fsops::{sync_dir, sync_file};
 use crate::layout::Layout;
+use crate::platform;
 use crate::{Result, VaultError};
 
 /// A catalog backup on disk.
@@ -28,10 +29,9 @@ pub fn create_backup(db: &Db, layout: &Layout) -> Result<PathBuf> {
     let target = folder.join(format!("catalog-{stamp}.sqlite3"));
     let partial = folder.join(format!(".catalog-{stamp}.partial"));
     db.backup_to(&partial)?;
-    fs::File::open(&partial)
-        .and_then(|file| file.sync_all())
-        .map_err(VaultError::io("could not flush", &partial))?;
-    fs::rename(&partial, &target).map_err(VaultError::io("could not finish", &target))?;
+    sync_file(&partial)?;
+    platform::replace_file(&partial, &target)
+        .map_err(VaultError::io("could not finish", &target))?;
     sync_dir(&folder)?;
     Ok(target)
 }
@@ -78,8 +78,11 @@ pub fn list_backups(layout: &Layout) -> Result<Vec<BackupInfo>> {
 pub fn prune_backups(layout: &Layout, keep: usize) -> Result<usize> {
     let mut removed = 0;
     for backup in list_backups(layout)?.into_iter().skip(keep) {
-        if fs::remove_file(&backup.path).is_ok() {
-            removed += 1;
+        match platform::remove_file(&backup.path) {
+            Ok(()) => removed += 1,
+            Err(error) => {
+                tracing::warn!(path = %backup.path.display(), %error, "could not remove an old backup");
+            }
         }
     }
     Ok(removed)
@@ -109,14 +112,21 @@ pub fn restore_backup(layout: &Layout, backup: &Path) -> Result<PathBuf> {
     }
     let incoming = layout.internal().join(".catalog.restoring");
     fs::copy(backup, &incoming).map_err(VaultError::io("could not copy", backup))?;
-    fs::File::open(&incoming)
-        .and_then(|file| file.sync_all())
-        .map_err(VaultError::io("could not flush", &incoming))?;
+    sync_file(&incoming)?;
+    // A write-ahead log left beside the restored catalog would be replayed
+    // into it, so the old one must be gone first.
     for suffix in ["-wal", "-shm"] {
-        let side = PathBuf::from(format!("{}{suffix}", catalog.display()));
-        let _ = fs::remove_file(side);
+        let mut side = catalog.clone().into_os_string();
+        side.push(suffix);
+        let side = PathBuf::from(side);
+        match platform::remove_file(&side) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(VaultError::io("could not remove", &side)(error)),
+        }
     }
-    fs::rename(&incoming, &catalog).map_err(VaultError::io("could not replace", &catalog))?;
+    platform::replace_file(&incoming, &catalog)
+        .map_err(VaultError::io("could not replace", &catalog))?;
     sync_dir(&layout.internal())?;
     Ok(saved)
 }

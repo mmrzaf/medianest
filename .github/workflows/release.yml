@@ -1,0 +1,153 @@
+name: release
+
+# A version tag builds both archives and drafts the release; publishing it
+# is a person's decision. A change to the packaging on develop, or a start
+# by hand, only builds and checks the archives.
+on:
+  push:
+    tags: ["v*"]
+    branches: [develop]
+    paths:
+      - .github/workflows/release.yml
+      - .github/actions/windows-deps/**
+      - about.hbs
+      - about.toml
+      - scripts/build-libav.sh
+      - scripts/check-archive.py
+      - scripts/package-linux.sh
+      - scripts/package-windows.ps1
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  linux:
+    # Built on Debian 12: the archive runs on systems with its C library
+    # (2.36) or newer, and carries its GStreamer (1.22).
+    runs-on: ubuntu-latest
+    container: debian:12
+    steps:
+      - name: Install build tools and libraries
+        run: |
+          apt-get update
+          apt-get install --yes --no-install-recommends build-essential ca-certificates curl git \
+            pkg-config cmake patchelf nasm meson ninja-build libde265-dev libdav1d-dev \
+            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev gstreamer1.0-plugins-base \
+            gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-pulseaudio
+
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-about
+
+      - name: Reuse the FFmpeg and libav plugin built for this script
+        uses: actions/cache@v4
+        with:
+          path: build/libav/prefix
+          key: libav-debian12-${{ hashFiles('scripts/build-libav.sh') }}
+
+      - name: Package
+        run: scripts/package-linux.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: dist/medianest-*-linux-x86_64.tar.gz
+          if-no-files-found: error
+
+  linux-check:
+    # A system with neither GStreamer nor libheif: only what any desktop
+    # has, the graphics, sound and font libraries the archive leaves to the
+    # system because they must match its drivers.
+    needs: linux
+    runs-on: ubuntu-latest
+    container: debian:12-slim
+    steps:
+      - name: Install Python and a desktop's base libraries
+        run: |
+          apt-get update
+          apt-get install --yes --no-install-recommends python3 libasound2 libdbus-1-3 \
+            libdrm2 libfontconfig1 libfreetype6 libva2 libva-drm2 libva-x11-2 libvulkan1 \
+            libx11-6 libx11-xcb1 libxcb1 libxcb-render0 libxcb-shm0 libxext6 libxrender1
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux
+          path: dist
+
+      - name: Decode a photo and a video with what the archive carries
+        run: |
+          tar -C /tmp -xzf dist/medianest-*-linux-x86_64.tar.gz
+          python3 scripts/check-archive.py /tmp/medianest/medianest crates/medianest-media/tests/fixtures
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/windows-deps
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-about
+
+      - name: Package
+        shell: pwsh
+        run: scripts/package-windows.ps1
+
+      - name: Decode a photo and a video with only what the archive carries
+        shell: pwsh
+        run: |
+          $python = (Get-Command python).Source
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          & $python scripts/check-archive.py dist\medianest\medianest.exe crates/medianest-media/tests/fixtures
+          if ($LASTEXITCODE -ne 0) { throw 'the archive check failed' }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist/medianest-*-windows-x86_64.zip
+          if-no-files-found: error
+
+  draft:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux-check, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Draft the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          version="${TAG#v}"
+          awk -v heading="## $version" '
+            index($0, heading) == 1 { found = 1; next }
+            found && /^## / { exit }
+            found { print }
+          ' CHANGELOG.md > notes.md
+          test -s notes.md
+          gh release create "$TAG" dist/* --draft --title "MediaNest $version" --notes-file notes.md

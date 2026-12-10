@@ -19,8 +19,19 @@ pub struct CacheUsage {
 pub struct Issue {
     pub title: String,
     pub detail: String,
-    /// The review category that resolves it, if any.
-    pub review: Option<ReviewKind>,
+    pub fix: Fix,
+}
+
+/// Where an issue is dealt with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Fix {
+    /// Decided item by item in this review category.
+    Review(ReviewKind),
+    /// A linked folder must be connected or found again.
+    Folders,
+    /// A catalog backup is due.
+    Backup,
 }
 
 /// The health page in one structure.
@@ -32,7 +43,8 @@ pub struct HealthReport {
     pub database_message: String,
     pub backups: Vec<BackupInfo>,
     pub cache: CacheUsage,
-    pub video_tools: bool,
+    /// Common video formats without a decoder on this computer.
+    pub missing_video_decoders: Vec<String>,
     pub last_verified_ms: Option<i64>,
     pub reviews: Vec<(ReviewKind, u64)>,
     pub issues: Vec<Issue>,
@@ -67,7 +79,7 @@ pub fn group_digits(value: u64) -> String {
     let digits = value.to_string();
     let mut out = String::with_capacity(digits.len() + digits.len() / 3);
     for (index, ch) in digits.chars().enumerate() {
-        if index > 0 && (digits.len() - index) % 3 == 0 {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
             out.push(',');
         }
         out.push(ch);
@@ -93,14 +105,14 @@ impl Library {
             issues.push(Issue {
                 title: format!("{} files are missing", group_digits(stats.missing_files)),
                 detail: "They were moved or deleted outside MediaNest.".into(),
-                review: Some(ReviewKind::MissingFile),
+                fix: Fix::Review(ReviewKind::MissingFile),
             });
         }
         if stats.changed_files > 0 {
             issues.push(Issue {
                 title: format!("{} files changed", group_digits(stats.changed_files)),
                 detail: "Their content differs from when they were checked.".into(),
-                review: Some(ReviewKind::ChangedFile),
+                fix: Fix::Review(ReviewKind::ChangedFile),
             });
         }
         for source in sources
@@ -113,7 +125,7 @@ impl Library {
                     "{} is unavailable. Connect the drive or tell MediaNest where it moved.",
                     source.path.display()
                 ),
-                review: None,
+                fix: Fix::Folders,
             });
         }
         let pending = reviews
@@ -124,7 +136,7 @@ impl Library {
             issues.push(Issue {
                 title: format!("{pending} originals wait for removal"),
                 detail: "Moves are copied and verified; approve removing the originals.".into(),
-                review: Some(ReviewKind::PendingRemoval),
+                fix: Fix::Review(ReviewKind::PendingRemoval),
             });
         }
         if backups
@@ -134,8 +146,8 @@ impl Library {
         {
             issues.push(Issue {
                 title: "No recent catalog backup".into(),
-                detail: "Back up the catalog to keep your tags, albums and dates safe.".into(),
-                review: None,
+                detail: "Back up the catalog to keep your tags and dates safe.".into(),
+                fix: Fix::Backup,
             });
         }
         Ok(HealthReport {
@@ -149,7 +161,10 @@ impl Library {
                 thumbnails,
                 previews,
             },
-            video_tools: self.inner.toolkit.video.available(),
+            missing_video_decoders: medianest_media::video::missing_decoders()
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
             reviews,
             issues,
         })

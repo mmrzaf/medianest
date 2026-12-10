@@ -33,6 +33,7 @@ fn options(dir: &Path) -> OpenOptions {
         settings: quiet_settings(),
         toolkit: Some(MediaToolkit::in_process()),
         cache_root: Some(dir.join("cache")),
+        models_root: Some(dir.join("models")),
     }
 }
 
@@ -105,11 +106,11 @@ fn linking_a_folder_indexes_it_and_makes_thumbnails() {
             .iter()
             .all(|item| session.library.thumbnail_path(item.uuid).is_file())
     });
-    let mut saw_ready = false;
-    while let Ok(event) = events.try_recv() {
-        saw_ready |= matches!(event, Event::ThumbnailReady(..));
-    }
-    assert!(saw_ready);
+    // The file is written before its event is sent, so wait for the event too.
+    wait_until("thumbnail events", || {
+        std::iter::from_fn(|| events.try_recv().ok())
+            .any(|event| matches!(event, Event::ThumbnailReady(..)))
+    });
     // Hashing the new linked files happens in the background.
     wait_until("background hashing", || {
         session
@@ -128,10 +129,37 @@ fn linking_a_folder_indexes_it_and_makes_thumbnails() {
 }
 
 #[test]
-fn videos_get_a_hover_filmstrip() {
-    if !MediaToolkit::in_process().video.available() {
-        return;
+fn every_requested_thumbnail_is_made_again() {
+    let session = Session::new();
+    let pictures = session.folder("Pictures");
+    for seed in 0..12 {
+        photo(&pictures.join(format!("IMG_{seed:02}.png")), seed);
     }
+    let (_, job) = session.library.add_folder(&pictures).expect("add folder");
+    session.library.wait_for_job(job);
+    let items = session.timeline("");
+    let made = || {
+        items
+            .iter()
+            .all(|item| session.library.thumbnail_path(item.uuid).is_file())
+    };
+    session
+        .library
+        .request_thumbnails(&items.iter().map(|item| item.id).collect::<Vec<_>>());
+    wait_until("thumbnails", made);
+
+    // A cleared cache: the interface asks for each missing one on its own.
+    for item in &items {
+        fs::remove_file(session.library.thumbnail_path(item.uuid)).expect("remove");
+    }
+    for item in &items {
+        session.library.request_thumbnails(&[item.id]);
+    }
+    wait_until("thumbnails made again", made);
+}
+
+#[test]
+fn videos_get_a_hover_filmstrip() {
     let session = Session::new();
     let videos = session.folder("Videos");
     let clip =
@@ -252,7 +280,7 @@ fn moves_are_approved_through_the_review_inbox() {
 }
 
 #[test]
-fn edits_search_and_albums_work_end_to_end() {
+fn edits_and_search_work_end_to_end() {
     let session = Session::new();
     let pictures = session.folder("Pictures");
     photo(&pictures.join("beach/IMG_20230701_101500.png"), 30);
@@ -271,20 +299,15 @@ fn edits_search_and_albums_work_end_to_end() {
         beach,
         "folder names are searchable"
     );
-    let album = session.library.create_album("Best", None).expect("album");
-    session
+    let cover = session
         .library
-        .add_to_album(album, &[city, beach])
-        .expect("add");
-    assert_eq!(session.timeline("album:best").len(), 2);
-    let smart = session
-        .library
-        .create_album("Five stars", Some("rating:5"))
-        .expect("smart");
-    let albums = session.library.read(|db| db.albums()).expect("albums");
-    let smart_album = albums.iter().find(|a| a.id == smart).expect("smart album");
+        .read(|db| db.tags())
+        .expect("tags")
+        .into_iter()
+        .find(|tag| tag.name == "Summer")
+        .expect("tag");
     assert_eq!(
-        session.library.album_cover(smart_album).expect("cover"),
+        session.library.tag_cover(&cover).expect("cover"),
         Some(beach)
     );
     session.library.set_hidden(&[city], true).expect("hide");

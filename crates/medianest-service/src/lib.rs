@@ -16,19 +16,22 @@ mod health;
 mod import;
 mod jobs;
 mod maintenance;
+pub mod moments;
 mod pool;
 mod readers;
+mod recognition;
 mod review;
 mod similar;
 mod sources;
 mod thumbnailer;
+mod understanding;
 mod watcher;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use medianest_catalog::{Db, Writer};
+use medianest_catalog::{Db, VectorStore, Writer};
 use medianest_core::{AssetId, AssetUuid, MediaKind, PathBytes};
 use medianest_media::{MediaToolkit, ThumbnailCache, ThumbnailSource};
 use medianest_vault::{Layout, LibraryLock, Manifest, OpenedLibrary, Vault};
@@ -37,19 +40,22 @@ pub use edits::AssetDetail;
 pub use error::{Error, Result};
 pub use events::{Event, EventBus};
 pub use export::{ExportOptions, MetadataImportReport};
-pub use health::{CacheUsage, HealthReport, Issue, group_digits};
+pub use health::{CacheUsage, Fix, HealthReport, Issue, group_digits};
 pub use import::{ImportItem, ImportItemState, ImportOptions, ImportPlan, SpaceCheck};
 pub use jobs::{JobContext, JobId, JobSnapshot, JobState, Lane};
 pub use maintenance::Settings;
 pub use pool::Task;
+pub use recognition::{VisionStatus, models_home};
 pub use review::ReviewAction;
 pub use similar::SimilarGroup;
 pub use sources::FolderNode;
+pub use understanding::{HomeStatus, MOMENTS_VERSION, Memory, OnThisDay, affected_ranges};
 
 pub use medianest_catalog as catalog;
 pub use medianest_core as core;
 pub use medianest_media as media;
 pub use medianest_vault as vault;
+pub use medianest_vision as vision;
 
 pub(crate) struct Inner {
     layout: Layout,
@@ -59,6 +65,10 @@ pub(crate) struct Inner {
     lock: Mutex<Option<LibraryLock>>,
     toolkit: MediaToolkit,
     cache: ThumbnailCache,
+    /// Where recognition models are installed.
+    models: PathBuf,
+    /// Picture and phrase vectors, opened when first needed.
+    vectors: Mutex<Option<VectorStore>>,
     events: Arc<EventBus>,
     jobs: jobs::JobManager,
     thumbnailer: thumbnailer::Thumbnailer,
@@ -77,6 +87,8 @@ pub struct OpenOptions {
     pub toolkit: Option<MediaToolkit>,
     /// Where thumbnails are cached; by default under the user's cache folder.
     pub cache_root: Option<PathBuf>,
+    /// Where recognition models are installed; by default [`models_home`].
+    pub models_root: Option<PathBuf>,
 }
 
 /// An open library. Cheap to clone; all clones share one session.
@@ -138,6 +150,7 @@ impl Library {
             settings,
             toolkit,
             cache_root,
+            models_root,
         } = options;
         let OpenedLibrary {
             layout,
@@ -184,6 +197,8 @@ impl Library {
                 lock: Mutex::new(Some(library_lock)),
                 toolkit,
                 cache,
+                models: models_root.unwrap_or_else(models_home),
+                vectors: Mutex::new(None),
                 events,
                 jobs,
                 thumbnailer,
@@ -265,18 +280,40 @@ impl Library {
     }
 
     /// Applies new settings and saves them in the library. Folder watching
-    /// starts or stops accordingly.
+    /// starts or stops accordingly, and moments are rebuilt when home or
+    /// grouping into moments changes.
     pub fn set_settings(&self, settings: Settings) {
-        let watch_changed = lock(&self.inner.settings).watch_folders != settings.watch_folders;
-        if let Ok(json) = serde_json::to_string(&settings) {
-            if let Err(error) = self.write(|writer| writer.set_meta(SETTINGS_KEY, &json)) {
-                tracing::warn!(%error, "could not save the library settings");
-            }
+        let _job = self.apply_settings(settings);
+    }
+
+    /// [`Self::set_settings`], returning the moments job it started, if any.
+    pub(crate) fn apply_settings(&self, settings: Settings) -> Option<JobId> {
+        let before = self.settings();
+        if let Ok(json) = serde_json::to_string(&settings)
+            && let Err(error) = self.write(|writer| writer.set_meta(SETTINGS_KEY, &json))
+        {
+            tracing::warn!(%error, "could not save the library settings");
         }
-        *lock(&self.inner.settings) = settings;
-        if watch_changed {
+        *lock(&self.inner.settings) = settings.clone();
+        if before.watch_folders != settings.watch_folders {
             self.start_watching();
         }
+        if before.understand_library != settings.understand_library {
+            self.emit(Event::MomentsChanged);
+        }
+        if !settings.understand_library {
+            if before.understand_library {
+                self.stop_understanding();
+            }
+            return None;
+        }
+        if before.home != settings.home {
+            return self.rebuild_moments().ok();
+        }
+        if !before.understand_library {
+            return self.schedule_understanding();
+        }
+        None
     }
 
     /// A stream of change notifications.
@@ -408,12 +445,10 @@ impl Library {
             motion_video_length: work.motion_video_offset,
             duration_ms: duration,
         };
-        Ok(self.inner.cache.preview(
-            work.uuid,
-            &source,
-            &self.inner.toolkit.decoder,
-            &self.inner.toolkit.video,
-        )?)
+        Ok(self
+            .inner
+            .cache
+            .preview(work.uuid, &source, &self.inner.toolkit)?)
     }
 
     /// The hover filmstrip of a video: [`medianest_media::FILMSTRIP_FRAMES`]
@@ -436,7 +471,7 @@ impl Library {
         Ok(self
             .inner
             .cache
-            .filmstrip(work.uuid, &source, &self.inner.toolkit.video)?)
+            .filmstrip(work.uuid, &source, &self.inner.toolkit)?)
     }
 
     /// A photo at full resolution with its orientation applied, as RGBA
@@ -484,7 +519,7 @@ impl Library {
             if let Some(parent) = target.parent() {
                 std::fs::create_dir_all(parent).map_err(Error::io(parent))?;
             }
-            medianest_media::VideoTools::extract_tail(&source, length, &target)
+            medianest_media::video::extract_tail(&source, length, &target)
                 .map_err(Error::io(&target))?;
         }
         Ok(Some(target))

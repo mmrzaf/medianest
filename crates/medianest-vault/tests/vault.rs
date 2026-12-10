@@ -104,6 +104,12 @@ fn walk(dir: &Path) -> Vec<PathBuf> {
     out
 }
 
+/// Which file a path names, as the volume and file number the system gives it.
+fn identity(path: &Path) -> (u64, u64) {
+    let stamp = medianest_vault::stamp(path).expect("stat");
+    (stamp.device, stamp.inode)
+}
+
 #[test]
 fn copy_import_installs_a_verified_copy_and_keeps_the_original() {
     let lib = Library::new();
@@ -210,10 +216,9 @@ fn assert_original_kept_for_review(lib: &Library, original: &Path) -> OperationU
 
 #[test]
 fn moves_rename_the_original_into_the_library() {
-    use std::os::unix::fs::MetadataExt;
     let lib = Library::new();
     let original = lib.photo("rename.png", 6);
-    let inode = fs::metadata(&original).expect("stat").ino();
+    let inode = identity(&original);
     let bytes = fs::read(&original).expect("read");
     let outcome = lib.import(&original, ImportMode::Move).expect("import");
     let ImportOutcome::Imported {
@@ -226,7 +231,7 @@ fn moves_rename_the_original_into_the_library() {
     assert!(!original.exists());
     let files = lib.managed_files();
     assert_eq!(files.len(), 1);
-    assert_eq!(fs::metadata(&files[0]).expect("stat").ino(), inode);
+    assert_eq!(identity(&files[0]), inode);
     assert_eq!(fs::read(&files[0]).expect("read"), bytes);
     let writer = lib.writer.lock().unwrap();
     assert_eq!(writer.stats().expect("stats").managed_files, 1);
@@ -238,17 +243,16 @@ fn moves_rename_the_original_into_the_library() {
 
 #[test]
 fn moves_copy_originals_that_have_other_links() {
-    use std::os::unix::fs::MetadataExt;
     let lib = Library::new();
     let original = lib.linked_photo("linked.png", 16);
-    let inode = fs::metadata(&original).expect("stat").ino();
+    let inode = identity(&original);
     let bytes = fs::read(&original).expect("read");
     lib.import(&original, ImportMode::Move).expect("import");
     assert!(!original.exists());
     let files = lib.managed_files();
     assert_eq!(files.len(), 1);
     assert_ne!(
-        fs::metadata(&files[0]).expect("stat").ino(),
+        identity(&files[0]),
         inode,
         "the library file must not share its content with a file outside"
     );
@@ -269,10 +273,9 @@ fn moves_copy_originals_that_have_other_links() {
 
 #[test]
 fn moves_fall_back_to_copying_when_the_rename_crosses_filesystems() {
-    use std::os::unix::fs::MetadataExt;
     let lib = Library::new();
     let original = lib.photo("far.png", 17);
-    let inode = fs::metadata(&original).expect("stat").ino();
+    let inode = identity(&original);
     let bytes = fs::read(&original).expect("read");
     let metadata = lib.toolkit.probe(&original).expect("probe");
     let vault = Vault {
@@ -299,17 +302,64 @@ fn moves_fall_back_to_copying_when_the_rename_crosses_filesystems() {
     assert!(!original.exists());
     let files = lib.managed_files();
     assert_eq!(files.len(), 1);
-    assert_ne!(fs::metadata(&files[0]).expect("stat").ino(), inode);
+    assert_ne!(identity(&files[0]), inode);
     assert_eq!(fs::read(&files[0]).expect("read"), bytes);
     let writer = lib.writer.lock().unwrap();
     assert!(writer.unfinished_operations().expect("ops").is_empty());
     assert!(writer.reviews(None, 10).expect("reviews").is_empty());
 }
 
+/// The empty file a no-replace rename reserves its new name with, left by an
+/// interruption before the rename itself.
+fn leave_reservation(path: &Path) {
+    fs::write(path, b"").expect("reserve");
+}
+
 #[test]
-fn recovery_finishes_a_rename_that_stopped_between_link_and_unlink() {
+fn recovery_removes_a_reservation_left_before_moving_in() {
     let lib = Library::new();
-    let original = lib.photo("both.png", 18);
+    let original = lib.photo("reserved.png", 18);
+    let bytes = fs::read(&original).expect("read");
+    let metadata = lib.toolkit.probe(&original).expect("probe");
+    let crashing = Vault {
+        layout: &lib.layout,
+        catalog: &lib.writer,
+        faults: &CrashAt(Checkpoint::AfterVerified),
+    };
+    crashing
+        .import_file(
+            &original,
+            &metadata,
+            ImportMode::Move,
+            None,
+            &Control::new(),
+        )
+        .expect_err("crash");
+    let operation = lib
+        .writer
+        .lock()
+        .unwrap()
+        .unfinished_operations()
+        .expect("ops")
+        .remove(0);
+    let destination = lib
+        .layout
+        .media()
+        .join(operation.dest_relpath.expect("planned").as_path());
+    fs::create_dir_all(destination.parent().unwrap()).expect("dir");
+    leave_reservation(&destination);
+
+    let report = lib.vault().recover(&lib.probe_fn()).expect("recover");
+    assert_eq!(report.rolled_back, 1, "{report:?}");
+    assert!(!destination.exists(), "the reservation is gone");
+    assert_eq!(fs::read(&original).expect("untouched"), bytes);
+    assert!(lib.managed_files().is_empty());
+}
+
+#[test]
+fn recovery_removes_a_reservation_left_while_putting_an_original_back() {
+    let lib = Library::new();
+    let original = lib.photo("back.png", 19);
     let bytes = fs::read(&original).expect("read");
     let metadata = lib.toolkit.probe(&original).expect("probe");
     let crashing = Vault {
@@ -326,25 +376,97 @@ fn recovery_finishes_a_rename_that_stopped_between_link_and_unlink() {
             &Control::new(),
         )
         .expect_err("crash");
-    // Rebuild what a link-then-unlink rename leaves when it stops in between:
-    // the destination exists and the original has its old name back.
-    let placed = lib.managed_files().remove(0);
-    fs::hard_link(&placed, &original).expect("second name");
+    // Undoing the rename reserved the original's name, then stopped.
+    leave_reservation(&original);
+
     let report = lib.vault().recover(&lib.probe_fn()).expect("recover");
-    assert_eq!(report.completed, 1);
-    assert!(!original.exists(), "the leftover name is removed");
+    assert_eq!(report.completed, 1, "{report:?}");
+    assert!(!original.exists(), "the reservation is gone");
     let files = lib.managed_files();
     assert_eq!(files.len(), 1);
     assert_eq!(fs::read(&files[0]).expect("read"), bytes);
+}
+
+#[test]
+fn recovery_installs_a_copy_under_its_reserved_name() {
+    let lib = Library::new();
+    let original = lib.photo("copied.png", 20);
+    let metadata = lib.toolkit.probe(&original).expect("probe");
+    let crashing = Vault {
+        layout: &lib.layout,
+        catalog: &lib.writer,
+        faults: &CrashAt(Checkpoint::AfterVerified),
+    };
+    crashing
+        .import_file(
+            &original,
+            &metadata,
+            ImportMode::Copy,
+            None,
+            &Control::new(),
+        )
+        .expect_err("crash");
+    let operation = lib
+        .writer
+        .lock()
+        .unwrap()
+        .unfinished_operations()
+        .expect("ops")
+        .remove(0);
+    let relpath = operation.dest_relpath.expect("planned");
+    let destination = lib.layout.media().join(relpath.as_path());
+    leave_reservation(&destination);
+
+    let report = lib.vault().recover(&lib.probe_fn()).expect("recover");
+    assert_eq!(report.completed, 1, "{report:?}");
     assert_eq!(
-        lib.writer
-            .lock()
-            .unwrap()
-            .stats()
-            .expect("stats")
-            .managed_files,
-        1
+        lib.managed_files(),
+        vec![destination.clone()],
+        "the copy takes its planned name, not a suffixed one"
     );
+    assert_eq!(
+        fs::read(&destination).expect("read"),
+        fs::read(&original).expect("read")
+    );
+}
+
+#[test]
+fn recovery_asks_again_when_setting_aside_stopped_at_the_reservation() {
+    let lib = Library::new();
+    let original = lib.linked_photo("kept.png", 21);
+    let bytes = fs::read(&original).expect("read");
+    let metadata = lib.toolkit.probe(&original).expect("probe");
+    let crashing = Vault {
+        layout: &lib.layout,
+        catalog: &lib.writer,
+        faults: &CrashAt(Checkpoint::AfterAside),
+    };
+    crashing
+        .import_file(
+            &original,
+            &metadata,
+            ImportMode::Move,
+            None,
+            &Control::new(),
+        )
+        .expect_err("crash");
+    // Rebuild the moment before that rename: the original in its place and
+    // only the reservation under the set-aside name.
+    let operation = lib
+        .writer
+        .lock()
+        .unwrap()
+        .unfinished_operations()
+        .expect("ops")
+        .remove(0);
+    let aside = operation.aside_path.expect("aside").to_path_buf();
+    fs::rename(&aside, &original).expect("undo the rename");
+    leave_reservation(&aside);
+
+    let report = lib.vault().recover(&lib.probe_fn()).expect("recover");
+    assert_eq!(report.awaiting_removal, 1, "{report:?}");
+    assert!(!aside.exists(), "the reservation is gone");
+    assert_eq!(fs::read(&original).expect("kept"), bytes);
 }
 
 #[test]
@@ -407,8 +529,9 @@ fn an_edited_original_is_kept_until_the_user_decides() {
     );
 }
 
+#[cfg(unix)]
 #[test]
-fn imports_refuse_symlinks_and_files_inside_the_library() {
+fn imports_refuse_symlinks() {
     let lib = Library::new();
     let real = lib.photo("real.png", 10);
     let link = lib.outside.join("link.png");
@@ -418,8 +541,14 @@ fn imports_refuse_symlinks_and_files_inside_the_library() {
         .vault()
         .import_file(&link, &metadata, ImportMode::Copy, None, &Control::new());
     assert!(matches!(result, Err(VaultError::Symlink(_))));
+}
+
+#[test]
+fn imports_refuse_files_inside_the_library() {
+    let lib = Library::new();
     let inside = lib.root.join("inside.png");
     write_photo(&inside, 11);
+    let metadata = lib.toolkit.probe(&inside).expect("probe");
     let result =
         lib.vault()
             .import_file(&inside, &metadata, ImportMode::Copy, None, &Control::new());
@@ -533,103 +662,6 @@ fn recovery_after_a_crash_at_any_checkpoint_keeps_the_invariant() {
         reached.len(),
         Checkpoint::ALL.len(),
         "every checkpoint is exercised by some kind of import"
-    );
-}
-
-/// Crashes a copy at `checkpoint` and rewrites its journal row the way
-/// version 1.0.0 would have left it, in `state`.
-fn crash_with_legacy_state(
-    lib: &Library,
-    original: &Path,
-    checkpoint: Checkpoint,
-    state: OperationState,
-) {
-    let metadata = lib.toolkit.probe(original).expect("probe");
-    let crashing = Vault {
-        layout: &lib.layout,
-        catalog: &lib.writer,
-        faults: &CrashAt(checkpoint),
-    };
-    crashing
-        .import_file(original, &metadata, ImportMode::Copy, None, &Control::new())
-        .expect_err("crash");
-    let mut writer = lib.writer.lock().unwrap();
-    // A copy that reached the catalog is already completed in the new journal.
-    let mut operation = [
-        OperationState::Planned,
-        OperationState::Verified,
-        OperationState::Completed,
-    ]
-    .into_iter()
-    .find_map(|state| {
-        writer
-            .operations_in_state(state)
-            .expect("ops")
-            .into_iter()
-            .next()
-    })
-    .expect("the interrupted operation");
-    operation.state = state;
-    writer.save_operation(&operation).expect("save");
-}
-
-#[test]
-fn journals_written_by_1_0_0_still_recover() {
-    // Interrupted while writing the temporary copy: rolled back, original intact.
-    let lib = Library::new();
-    let original = lib.photo("legacy-a.png", 21);
-    crash_with_legacy_state(
-        &lib,
-        &original,
-        Checkpoint::AfterTempCreated,
-        OperationState::Copying,
-    );
-    let report = lib.vault().recover(&lib.probe_fn()).expect("recover");
-    assert_eq!(report.rolled_back, 1);
-    assert!(original.exists());
-    assert!(lib.managed_files().is_empty(), "the temporary copy is gone");
-
-    // Renamed into place but not yet catalogued.
-    let lib = Library::new();
-    let original = lib.photo("legacy-b.png", 22);
-    crash_with_legacy_state(
-        &lib,
-        &original,
-        Checkpoint::AfterInstall,
-        OperationState::Installed,
-    );
-    let report = lib.vault().recover(&lib.probe_fn()).expect("recover");
-    assert_eq!(report.completed, 1);
-    assert_eq!(lib.managed_files().len(), 1);
-    assert_eq!(
-        lib.writer
-            .lock()
-            .unwrap()
-            .stats()
-            .expect("stats")
-            .managed_files,
-        1
-    );
-
-    // Catalogued but never marked completed.
-    let lib = Library::new();
-    let original = lib.photo("legacy-c.png", 23);
-    crash_with_legacy_state(
-        &lib,
-        &original,
-        Checkpoint::AfterCatalogued,
-        OperationState::Catalogued,
-    );
-    let report = lib.vault().recover(&lib.probe_fn()).expect("recover");
-    assert_eq!(report.completed, 1);
-    assert!(original.exists(), "a copy never touches its original");
-    assert!(
-        lib.writer
-            .lock()
-            .unwrap()
-            .unfinished_operations()
-            .expect("ops")
-            .is_empty()
     );
 }
 
@@ -907,7 +939,9 @@ fn trash_and_restore_round_trip() {
 #[test]
 #[ignore = "run by trash_and_restore_round_trip with a private data folder"]
 fn trash_round_trip_in_private_home() {
-    assert!(std::env::var_os("XDG_DATA_HOME").is_some());
+    if cfg!(unix) {
+        assert!(std::env::var_os("XDG_DATA_HOME").is_some());
+    }
     let lib = Library::new();
     let original = lib.photo("trash-me.png", 60);
     let ImportOutcome::Imported { asset, relpath, .. } =
@@ -930,6 +964,11 @@ fn trash_round_trip_in_private_home() {
             .expect("asset")
             .trashed_ms
             .is_some()
+    );
+    let forgotten = lib.vault().purge_emptied_trash().expect("purge");
+    assert!(
+        forgotten.is_empty(),
+        "a file still in the trash was forgotten"
     );
     let report = lib.vault().restore_assets(&[asset]).expect("restore");
     assert_eq!(report.restored, 1, "{report:?}");

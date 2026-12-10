@@ -12,8 +12,10 @@ use image::imageops::FilterType;
 use image::{DynamicImage, GrayImage, RgbImage, RgbaImage};
 use medianest_core::{AssetUuid, Format, LibraryUuid, MediaKind};
 
-use crate::decode::{DecodeError, Decoder, Size, decode_jpeg, shrink_long_side, shrink_short_side};
-use crate::ffmpeg::{ToolError, VideoTools};
+use crate::decode::{DecodeError, Size, shrink_long_side, shrink_short_side};
+use crate::folders;
+use crate::probe::MediaToolkit;
+use crate::video::VideoError;
 
 /// Shorter side of grid thumbnails, in pixels.
 pub const THUMB_SHORT_SIDE: u32 = 360;
@@ -23,16 +25,15 @@ pub const PREVIEW_LONG_SIDE: u32 = 2048;
 pub const FILMSTRIP_FRAMES: u32 = 8;
 /// Longer side of each filmstrip frame, in pixels.
 const FILMSTRIP_EDGE: u32 = 640;
-/// Time allowed for a whole filmstrip, so that an unreadable video cannot
-/// occupy a worker for the sum of every frame's own timeout.
-const FILMSTRIP_BUDGET: std::time::Duration = std::time::Duration::from_secs(45);
 
 #[derive(Debug, thiserror::Error)]
 pub enum ThumbnailError {
     #[error(transparent)]
     Decode(#[from] DecodeError),
     #[error(transparent)]
-    Video(#[from] ToolError),
+    Video(#[from] VideoError),
+    #[error("the video's length is unknown")]
+    UnknownDuration,
     #[error("could not write to the cache: {0}")]
     Io(#[from] std::io::Error),
     #[error("could not encode the thumbnail: {0}")]
@@ -65,21 +66,10 @@ pub struct ThumbnailCache {
     root: PathBuf,
 }
 
-/// Base directory for MediaNest caches, following the XDG specification.
-#[must_use]
-pub fn cache_home() -> PathBuf {
-    std::env::var_os("XDG_CACHE_HOME")
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute())
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache")))
-        .unwrap_or_else(std::env::temp_dir)
-        .join("medianest")
-}
-
 impl ThumbnailCache {
     #[must_use]
     pub fn for_library(library: LibraryUuid) -> Self {
-        Self::with_root(cache_home().join(library.simple()))
+        Self::with_root(folders::cache().join(library.simple()))
     }
 
     #[must_use]
@@ -121,10 +111,9 @@ impl ThumbnailCache {
         &self,
         uuid: AssetUuid,
         source: &ThumbnailSource<'_>,
-        decoder: &Decoder,
-        tools: &VideoTools,
+        toolkit: &MediaToolkit,
     ) -> Result<ThumbnailFacts, ThumbnailError> {
-        let image = render(source, decoder, tools, Size::ShortSide(THUMB_SHORT_SIDE))?;
+        let image = render(source, toolkit, Size::ShortSide(THUMB_SHORT_SIDE))?;
         let thumbnail = shrink_short_side(&image, THUMB_SHORT_SIDE);
         let flat = flatten(&thumbnail);
         write_jpeg(&self.thumbnail_path(uuid), &flat, 82)?;
@@ -139,15 +128,14 @@ impl ThumbnailCache {
         &self,
         uuid: AssetUuid,
         source: &ThumbnailSource<'_>,
-        decoder: &Decoder,
-        tools: &VideoTools,
+        toolkit: &MediaToolkit,
     ) -> Result<PathBuf, ThumbnailError> {
         let path = self.preview_path(uuid);
         if path.is_file() {
             mark_used(&path);
             return Ok(path);
         }
-        let image = render(source, decoder, tools, Size::LongSide(PREVIEW_LONG_SIDE))?;
+        let image = render(source, toolkit, Size::LongSide(PREVIEW_LONG_SIDE))?;
         let preview = shrink_long_side(&image, PREVIEW_LONG_SIDE);
         write_jpeg(&path, &flatten(&preview), 86)?;
         Ok(path)
@@ -160,7 +148,7 @@ impl ThumbnailCache {
         &self,
         uuid: AssetUuid,
         source: &ThumbnailSource<'_>,
-        tools: &VideoTools,
+        toolkit: &MediaToolkit,
     ) -> Result<PathBuf, ThumbnailError> {
         let path = self.filmstrip_path(uuid);
         if path.is_file() {
@@ -169,52 +157,29 @@ impl ThumbnailCache {
         }
         let duration_ms = match source.duration_ms.filter(|&ms| ms > 0) {
             Some(ms) => ms,
-            None => tools
+            None => toolkit
+                .video
                 .probe(source.path)?
                 .duration_ms
                 .filter(|&ms| ms > 0)
-                .ok_or(ToolError::Failed("ffprobe", "unknown duration".into()))?,
+                .ok_or(ThumbnailError::UnknownDuration)?,
         };
-        let deadline = std::time::Instant::now() + FILMSTRIP_BUDGET;
-        let mut cells: Vec<RgbImage> = Vec::new();
-        for index in 0..FILMSTRIP_FRAMES {
-            if std::time::Instant::now() > deadline {
-                return Err(ToolError::Timeout("ffmpeg").into());
-            }
-            #[allow(clippy::cast_precision_loss)]
-            let at = duration_ms as f64 / 1000.0 * (f64::from(index) + 0.5)
-                / f64::from(FILMSTRIP_FRAMES);
-            let frame = tools
-                .frame(source.path, at, FILMSTRIP_EDGE)
-                .and_then(|bytes| {
-                    decode_jpeg(bytes.as_slice(), Size::Full)
-                        .map(DynamicImage::into_rgb8)
-                        .map_err(|error| ToolError::Failed("ffmpeg", error.to_string()))
-                });
-            match (frame, cells.last()) {
-                (Ok(frame), _) => cells.push(frame),
-                // A duration that overstates the video leaves its last frames
-                // unreachable: show the nearest one that exists. A failure
-                // anywhere else means the video is not readable, and a strip
-                // with holes in it would be cached as if it were fine.
-                (Err(_), Some(previous)) if index + 2 >= FILMSTRIP_FRAMES => {
-                    cells.push(previous.clone());
-                }
-                (Err(error), _) => return Err(error.into()),
-            }
-        }
+        let times: Vec<u64> = (0..u64::from(FILMSTRIP_FRAMES))
+            .map(|index| duration_ms * (2 * index + 1) / (2 * u64::from(FILMSTRIP_FRAMES)))
+            .collect();
+        let cells: Vec<RgbImage> = toolkit
+            .video
+            .frames(source.path, &times, FILMSTRIP_EDGE)?
+            .into_iter()
+            .map(|frame| DynamicImage::ImageRgba8(frame).into_rgb8())
+            .collect();
         let (width, height) = cells[0].dimensions();
         let mut strip = RgbImage::new(width * FILMSTRIP_FRAMES, height);
         for (index, cell) in (0..FILMSTRIP_FRAMES).zip(&cells) {
             let cell = if cell.dimensions() == (width, height) {
                 std::borrow::Cow::Borrowed(cell)
             } else {
-                std::borrow::Cow::Owned(image::imageops::resize(
-                    cell,
-                    width,
-                    height,
-                    FilterType::Triangle,
-                ))
+                std::borrow::Cow::Owned(image::imageops::thumbnail(cell, width, height))
             };
             image::imageops::replace(&mut strip, cell.as_ref(), i64::from(index * width), 0);
         }
@@ -306,8 +271,7 @@ fn dir_size(dir: &Path) -> u64 {
 /// Produces pixels for any supported asset, oriented, at least `size` large where possible.
 pub fn render(
     source: &ThumbnailSource<'_>,
-    decoder: &Decoder,
-    tools: &VideoTools,
+    toolkit: &MediaToolkit,
     size: Size,
 ) -> Result<RgbaImage, ThumbnailError> {
     if source.format.kind() == MediaKind::Video {
@@ -316,19 +280,18 @@ pub fn render(
             Size::ShortSide(value) => value.saturating_mul(2).max(720),
             Size::LongSide(value) => value,
         };
+        // A moment into the video, past fades from black, but early.
         let duration = source.duration_ms.unwrap_or(0);
-        #[allow(clippy::cast_precision_loss)]
-        let at = if duration > 3_000 {
-            (duration as f64 / 1000.0 / 3.0).min(3.0)
+        let at_ms = if duration > 3_000 {
+            (duration / 3).min(3_000)
         } else {
-            0.0
+            0
         };
-        let bytes = tools
-            .frame(source.path, at, edge)
-            .or_else(|_| tools.frame(source.path, 0.0, edge))?;
-        return Ok(decode_jpeg(bytes.as_slice(), Size::Full)?.into_rgba8());
+        return Ok(toolkit.video.frame(source.path, at_ms, edge)?);
     }
-    Ok(decoder.decode(source.path, source.format, source.orientation, size)?)
+    Ok(toolkit
+        .decoder
+        .decode(source.path, source.format, source.orientation, size)?)
 }
 
 /// Drops transparency by compositing over white.
@@ -446,24 +409,14 @@ mod tests {
             duration_ms: None,
         };
         let facts = cache
-            .generate(
-                uuid,
-                &source,
-                &Decoder::in_process(),
-                &VideoTools::default(),
-            )
+            .generate(uuid, &source, &MediaToolkit::in_process())
             .expect("thumbnail");
         let thumb = image::open(cache.thumbnail_path(uuid)).expect("open");
         assert_eq!(thumb.width(), THUMB_SHORT_SIDE);
         assert!(thumb.height() > thumb.width(), "rotated to portrait");
         assert_ne!(facts.color, 0);
         let preview = cache
-            .preview(
-                uuid,
-                &source,
-                &Decoder::in_process(),
-                &VideoTools::default(),
-            )
+            .preview(uuid, &source, &MediaToolkit::in_process())
             .expect("preview");
         assert!(preview.is_file());
         assert!(cache.usage().0 > 0);

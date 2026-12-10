@@ -1,10 +1,10 @@
 //! Conversions between catalog rows and domain types.
 
 use medianest_core::{
-    AlbumSort, AssetId, AssetUuid, CaptureTime, Confidence, DateSource, FileId, FileStamp,
-    FileStatus, Format, GeoPoint, MediaKind, OperationKind, OperationState, OperationUuid,
-    PathBytes, Place, ReviewKind, ReviewState, SourceId, SourceKind, SourceStatus, ThumbState,
-    UnknownValue,
+    AssetId, AssetSource, AssetUuid, CaptureTime, Confidence, DateSource, FileId, FileStamp,
+    FileStatus, Format, GeoPoint, MediaKind, MomentId, OperationKind, OperationState,
+    OperationUuid, PathBytes, Place, ReviewKind, ReviewState, SourceId, SourceKind, SourceStatus,
+    ThumbState, UnknownValue,
 };
 use rusqlite::Row;
 use rusqlite::types::Type;
@@ -72,7 +72,8 @@ pub(crate) const ASSET_COLUMNS: &str = "a.id, a.uuid, a.kind, a.format, a.name, 
     a.camera_make, a.camera_model, a.lens, a.focal_mm, a.focal35_mm, a.aperture, a.exposure_s, a.iso, \
     a.latitude, a.longitude, a.altitude, a.place_city, a.place_region, a.place_country, a.place_cc, \
     a.favorite, a.rating, a.hidden, a.caption, a.trashed_ms, a.screenshot, a.content_id, a.motion_offset, \
-    a.live_video_id, a.live_component, a.color, a.phash, a.thumb_state, a.file_state, a.added_ms, a.updated_ms";
+    a.live_video_id, a.live_component, a.color, a.phash, a.thumb_state, a.file_state, a.added_ms, a.updated_ms, \
+    a.source, a.moment_id";
 
 fn opt_u32(value: Option<i64>) -> Option<u32> {
     value.and_then(|value| u32::try_from(value).ok())
@@ -142,6 +143,8 @@ pub(crate) fn asset_from_row(row: &Row<'_>) -> rusqlite::Result<Asset> {
         file_state: code(48, FileStatus::from_code(row.get(48)?))?,
         added_ms: row.get(49)?,
         updated_ms: row.get(50)?,
+        source: AssetSource::from_code(row.get(51)?).unwrap_or_default(),
+        moment: row.get::<_, Option<i64>>(52)?.map(MomentId),
     })
 }
 
@@ -189,22 +192,19 @@ pub(crate) fn operation_from_row(row: &Row<'_>) -> rusqlite::Result<Operation> {
     let stamp = match (
         size,
         row.get::<_, Option<i64>>(8)?,
-        row.get::<_, Option<i64>>(9)?,
         row.get::<_, Option<i64>>(11)?,
         row.get::<_, Option<i64>>(12)?,
     ) {
-        (Some(size), Some(mtime_ns), Some(ctime_ns), Some(device), Some(inode)) => {
-            Some(FileStamp {
-                size: u64_of(size),
-                mtime_ns,
-                ctime_ns,
-                btime_ns: row.get(10)?,
-                #[allow(clippy::cast_sign_loss)]
-                device: device as u64,
-                #[allow(clippy::cast_sign_loss)]
-                inode: inode as u64,
-            })
-        }
+        (Some(size), Some(mtime_ns), Some(device), Some(inode)) => Some(FileStamp {
+            size: u64_of(size),
+            mtime_ns,
+            ctime_ns: row.get(9)?,
+            btime_ns: row.get(10)?,
+            #[allow(clippy::cast_sign_loss)]
+            device: device as u64,
+            #[allow(clippy::cast_sign_loss)]
+            inode: inode as u64,
+        }),
         _ => None,
     };
     let path = |index: usize| -> rusqlite::Result<Option<PathBytes>> {
@@ -245,8 +245,4 @@ pub(crate) fn review_kind(index: usize, value: i64) -> rusqlite::Result<ReviewKi
 
 pub(crate) fn review_state(index: usize, value: i64) -> rusqlite::Result<ReviewState> {
     code(index, ReviewState::from_code(value))
-}
-
-pub(crate) fn album_sort(index: usize, value: i64) -> rusqlite::Result<AlbumSort> {
-    code(index, AlbumSort::from_code(value))
 }

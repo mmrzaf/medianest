@@ -3,10 +3,11 @@
 use std::fs;
 
 use medianest_catalog::FileLocation;
-use medianest_core::{AssetId, FileStamp, FileStatus, SourceStatus};
+use medianest_core::{AssetId, FileStatus, SourceStatus};
 
 use crate::control::{Control, Progress};
 use crate::fsops::hash_file;
+use crate::platform;
 use crate::{Result, Vault, VaultError};
 
 /// Result of verifying one file.
@@ -34,8 +35,10 @@ impl Vault<'_> {
         control.report(Progress::Item {
             label: location.file.relpath.file_name_lossy(),
         });
-        let metadata = match fs::symlink_metadata(&path) {
-            Ok(metadata) if metadata.is_file() => metadata,
+        let stamp = match fs::symlink_metadata(&path) {
+            Ok(metadata) if metadata.is_file() => {
+                platform::stamp(&path).map_err(VaultError::io("could not inspect", &path))?
+            }
             Ok(_) | Err(_) => {
                 if !location.source_path.as_path().is_dir() {
                     // The whole source vanished, e.g. a drive was unplugged.
@@ -49,7 +52,6 @@ impl Vault<'_> {
                 return Ok(VerifyOutcome::Missing);
             }
         };
-        let stamp = FileStamp::from_metadata(&metadata);
         let (hash, _) = match hash_file(&path, control) {
             Ok(result) => result,
             Err(VaultError::Cancelled) => return Err(VaultError::Cancelled),

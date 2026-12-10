@@ -16,6 +16,26 @@ pub fn latest_version() -> i32 {
     i32::try_from(MIGRATIONS.len()).unwrap_or(i32::MAX)
 }
 
+/// The catalog.
+///
+/// Sources are the managed folder and linked folders; an asset is one
+/// distinct photo or video, and each place it is stored is a file. `ctime_ns`
+/// is `NULL` where the system does not record a change time (Windows).
+///
+/// A tag is a name on a picture. Some are chosen by the user and some are
+/// found by the recognition model: a tag with `phrases` (one per line,
+/// describing what it looks like) is recognized, and `asset_tags.score` is the
+/// probability of a recognized tag, `NULL` for one the user chose.
+/// `tag_examples` holds the user's corrections: pictures that show a tag
+/// (`shows = 1`) or do not (`shows = 0`).
+///
+/// Every asset has a `source` (an [`medianest_core::AssetSource`] code) and
+/// the moment it belongs to. Moments and trips store structured fields only;
+/// titles are made from them when shown. `month_day` is `month * 100 + day` of
+/// `start_local`, for finding what happened on a day in earlier years.
+/// Inserting, re-dating, hiding, trashing or deleting an asset records its old
+/// and new capture times in `moments_pending`, so the moments around them can
+/// be brought up to date without rereading the whole library.
 const V1: &str = r#"
 CREATE TABLE meta (
     key   TEXT PRIMARY KEY NOT NULL,
@@ -83,6 +103,8 @@ CREATE TABLE assets (
     phash              INTEGER,
     thumb_state        INTEGER NOT NULL DEFAULT 0 CHECK (thumb_state IN (0, 1, 2)),
     file_state         INTEGER NOT NULL DEFAULT 1 CHECK (file_state BETWEEN 1 AND 4),
+    source             INTEGER NOT NULL DEFAULT 0,
+    moment_id          INTEGER REFERENCES moments (id) ON DELETE SET NULL,
     added_ms           INTEGER NOT NULL,
     updated_ms         INTEGER NOT NULL
 ) STRICT;
@@ -93,6 +115,7 @@ CREATE INDEX assets_added ON assets (added_ms DESC, id DESC);
 CREATE INDEX assets_thumb_pending ON assets (thumb_state) WHERE thumb_state = 0;
 CREATE INDEX assets_content_id ON assets (content_id) WHERE content_id IS NOT NULL;
 CREATE INDEX assets_trashed ON assets (trashed_ms) WHERE trashed_ms IS NOT NULL;
+CREATE INDEX assets_moment ON assets (moment_id) WHERE moment_id IS NOT NULL;
 
 CREATE TABLE files (
     id          INTEGER PRIMARY KEY,
@@ -101,7 +124,7 @@ CREATE TABLE files (
     relpath     BLOB NOT NULL,
     size        INTEGER NOT NULL CHECK (size >= 0),
     mtime_ns    INTEGER NOT NULL,
-    ctime_ns    INTEGER NOT NULL,
+    ctime_ns    INTEGER,
     btime_ns    INTEGER,
     device      INTEGER NOT NULL,
     inode       INTEGER NOT NULL,
@@ -129,36 +152,28 @@ CREATE TABLE tags (
     id         INTEGER PRIMARY KEY,
     name       TEXT NOT NULL,
     norm       TEXT NOT NULL UNIQUE,
+    phrases    TEXT,
     created_ms INTEGER NOT NULL
 ) STRICT;
 
 CREATE TABLE asset_tags (
     asset_id INTEGER NOT NULL REFERENCES assets (id) ON DELETE CASCADE,
     tag_id   INTEGER NOT NULL REFERENCES tags (id) ON DELETE CASCADE,
+    score    REAL,
     PRIMARY KEY (asset_id, tag_id)
 ) STRICT, WITHOUT ROWID;
 
 CREATE INDEX asset_tags_tag ON asset_tags (tag_id, asset_id);
 
-CREATE TABLE albums (
-    id         INTEGER PRIMARY KEY,
-    name       TEXT NOT NULL,
-    query      TEXT,
-    cover_id   INTEGER REFERENCES assets (id) ON DELETE SET NULL,
-    sort       INTEGER NOT NULL DEFAULT 0 CHECK (sort IN (0, 1, 2)),
-    created_ms INTEGER NOT NULL,
-    updated_ms INTEGER NOT NULL
-) STRICT;
-
-CREATE TABLE album_assets (
-    album_id INTEGER NOT NULL REFERENCES albums (id) ON DELETE CASCADE,
+CREATE TABLE tag_examples (
+    tag_id   INTEGER NOT NULL REFERENCES tags (id) ON DELETE CASCADE,
     asset_id INTEGER NOT NULL REFERENCES assets (id) ON DELETE CASCADE,
-    position REAL NOT NULL,
+    shows    INTEGER NOT NULL CHECK (shows IN (0, 1)),
     added_ms INTEGER NOT NULL,
-    PRIMARY KEY (album_id, asset_id)
+    PRIMARY KEY (tag_id, asset_id)
 ) STRICT, WITHOUT ROWID;
 
-CREATE INDEX album_assets_asset ON album_assets (asset_id);
+CREATE INDEX tag_examples_asset ON tag_examples (asset_id);
 
 CREATE TABLE review_items (
     id           INTEGER PRIMARY KEY,
@@ -225,16 +240,120 @@ CREATE TABLE similar_dismissed (
 ) STRICT, WITHOUT ROWID;
 
 CREATE VIRTUAL TABLE assets_fts USING fts5 (
-    name, tags, albums, camera, place, caption,
+    name, tags, camera, place, caption,
     content = '',
     contentless_delete = 1,
     tokenize = 'unicode61 remove_diacritics 2',
     prefix = '2 3'
 );
+
+CREATE TABLE trips (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    start_local   INTEGER NOT NULL,
+    end_local     INTEGER NOT NULL CHECK (end_local >= start_local),
+    month_day     INTEGER NOT NULL,
+    cover_id      INTEGER REFERENCES assets (id) ON DELETE SET NULL,
+    item_count    INTEGER NOT NULL CHECK (item_count >= 0),
+    place_city    TEXT,
+    place_region  TEXT,
+    place_country TEXT,
+    place_cc      TEXT,
+    distance_km   REAL,
+    user_title    TEXT,
+    updated_ms    INTEGER NOT NULL
+) STRICT;
+
+CREATE INDEX trips_start ON trips (start_local DESC);
+CREATE INDEX trips_month_day ON trips (month_day, start_local);
+
+CREATE TABLE moments (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    start_local   INTEGER NOT NULL,
+    end_local     INTEGER NOT NULL CHECK (end_local >= start_local),
+    month_day     INTEGER NOT NULL,
+    kind          INTEGER NOT NULL,
+    trip_id       INTEGER REFERENCES trips (id) ON DELETE SET NULL,
+    cover_id      INTEGER REFERENCES assets (id) ON DELETE SET NULL,
+    item_count    INTEGER NOT NULL CHECK (item_count >= 0),
+    place_city    TEXT,
+    place_region  TEXT,
+    place_country TEXT,
+    place_cc      TEXT,
+    distance_km   REAL,
+    user_title    TEXT,
+    updated_ms    INTEGER NOT NULL
+) STRICT;
+
+CREATE INDEX moments_start ON moments (start_local DESC);
+CREATE INDEX moments_month_day ON moments (month_day, start_local);
+CREATE INDEX moments_trip ON moments (trip_id) WHERE trip_id IS NOT NULL;
+CREATE INDEX moments_kind ON moments (kind, start_local);
+
+CREATE TABLE moments_pending (
+    id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    local_ms INTEGER NOT NULL
+) STRICT;
+
+CREATE TRIGGER assets_moments_insert AFTER INSERT ON assets
+WHEN NEW.taken_local IS NOT NULL
+BEGIN
+    INSERT INTO moments_pending (local_ms) VALUES (NEW.taken_local);
+END;
+
+CREATE TRIGGER assets_moments_update
+AFTER UPDATE OF taken_local, taken_confidence, source, hidden, trashed_ms, live_component ON assets
+WHEN OLD.taken_local IS NOT NEW.taken_local
+    OR OLD.taken_confidence IS NOT NEW.taken_confidence
+    OR OLD.source IS NOT NEW.source
+    OR OLD.hidden IS NOT NEW.hidden
+    OR OLD.trashed_ms IS NOT NEW.trashed_ms
+    OR OLD.live_component IS NOT NEW.live_component
+BEGIN
+    INSERT INTO moments_pending (local_ms) SELECT OLD.taken_local WHERE OLD.taken_local IS NOT NULL;
+    INSERT INTO moments_pending (local_ms) SELECT NEW.taken_local
+        WHERE NEW.taken_local IS NOT NULL AND NEW.taken_local IS NOT OLD.taken_local;
+END;
+
+CREATE TRIGGER assets_moments_delete AFTER DELETE ON assets
+WHEN OLD.taken_local IS NOT NULL
+BEGIN
+    INSERT INTO moments_pending (local_ms) VALUES (OLD.taken_local);
+END;
 "#;
+
+/// What the search index holds for an asset: its row id, then the columns of
+/// `assets_fts`, selected `FROM assets a`.
+macro_rules! search_document {
+    () => {
+        "a.id, \
+         a.name || ' ' || coalesce((SELECT group_concat(CAST(f.relpath AS TEXT), ' ') FROM files f WHERE f.asset_id = a.id), ''), \
+         coalesce((SELECT group_concat(t.name, ' ') FROM asset_tags at JOIN tags t ON t.id = at.tag_id WHERE at.asset_id = a.id), ''), \
+         trim(coalesce(a.camera_make, '') || ' ' || coalesce(a.camera_model, '') || ' ' || coalesce(a.lens, '')), \
+         trim(coalesce(a.place_city, '') || ' ' || coalesce(a.place_region, '') || ' ' || coalesce(a.place_country, '')), \
+         coalesce(a.caption, '')"
+    };
+}
+
+/// Inserts search index rows, to be followed by `FROM assets a` and a condition.
+macro_rules! search_insert {
+    () => {
+        concat!(
+            "INSERT INTO assets_fts (rowid, name, tags, camera, place, caption) SELECT ",
+            search_document!()
+        )
+    };
+}
+
+/// Inserts the search index row of the one asset whose id is the parameter.
+pub(crate) const SEARCH_INSERT_ONE: &str =
+    concat!(search_insert!(), " FROM assets a WHERE a.id = ?");
 
 /// Applies pending migrations. Fails for catalogs written by a newer build.
 pub fn migrate(connection: &mut Connection) -> Result<()> {
+    migrate_to(connection, latest_version())
+}
+
+fn migrate_to(connection: &mut Connection, target: i32) -> Result<()> {
     let application_id: i32 =
         connection.query_row("PRAGMA application_id", [], |row| row.get(0))?;
     let version: i32 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
@@ -259,6 +378,7 @@ pub fn migrate(connection: &mut Connection) -> Result<()> {
     for (index, sql) in MIGRATIONS
         .iter()
         .enumerate()
+        .take(usize::try_from(target).unwrap_or(0))
         .skip(usize::try_from(version).unwrap_or(0))
     {
         let target = i32::try_from(index + 1).unwrap_or(i32::MAX);
@@ -275,4 +395,104 @@ pub fn migrate(connection: &mut Connection) -> Result<()> {
 /// Reads the schema version without changing anything.
 pub fn version(connection: &Connection) -> Result<i32> {
     Ok(connection.query_row("PRAGMA user_version", params![], |row| row.get(0))?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A new catalog with one source and two assets, one of them undated.
+    fn catalog() -> Connection {
+        let mut connection = Connection::open_in_memory().expect("open");
+        connection
+            .pragma_update(None, "foreign_keys", true)
+            .expect("foreign keys");
+        migrate(&mut connection).expect("migrate");
+        connection
+            .execute_batch(
+                "INSERT INTO sources (kind, path, name, added_ms) VALUES (1, x'2f6d', 'Library', 1);
+                 INSERT INTO assets (uuid, kind, format, name, size, taken_local, taken_confidence, added_ms, updated_ms)
+                 VALUES (zeroblob(16), 1, 'jpeg', 'IMG_1.jpg', 10, 1688205300000, 2, 1, 1),
+                        (x'01000000000000000000000000000000', 1, 'jpeg', 'IMG_2.jpg', 10, NULL, 0, 1, 1);
+                 DELETE FROM moments_pending;",
+            )
+            .expect("data");
+        connection
+    }
+
+    #[test]
+    fn migrating_twice_changes_nothing() {
+        let mut connection = catalog();
+        assert_eq!(version(&connection).expect("version"), latest_version());
+        migrate(&mut connection).expect("migrate again");
+        assert_eq!(version(&connection).expect("version"), latest_version());
+        let assets: i64 = connection
+            .query_row("SELECT count(*) FROM assets", [], |row| row.get(0))
+            .expect("count");
+        assert_eq!(assets, 2);
+    }
+
+    #[test]
+    fn newer_catalogs_are_refused() {
+        let mut connection = catalog();
+        connection
+            .pragma_update(None, "user_version", latest_version() + 1)
+            .expect("version");
+        assert!(matches!(
+            migrate(&mut connection),
+            Err(CatalogError::TooNew { .. })
+        ));
+    }
+
+    #[test]
+    fn changes_that_move_moments_are_recorded() {
+        let connection = catalog();
+        let pending = |connection: &Connection| -> Vec<i64> {
+            let mut statement = connection
+                .prepare("SELECT local_ms FROM moments_pending ORDER BY id")
+                .expect("prepare");
+            statement
+                .query_map([], |row| row.get(0))
+                .expect("query")
+                .collect::<rusqlite::Result<_>>()
+                .expect("rows")
+        };
+        // Favorites and ratings do not change moments.
+        connection
+            .execute(
+                "UPDATE assets SET favorite = 1, rating = 4 WHERE id = 1",
+                [],
+            )
+            .expect("favorite");
+        assert!(pending(&connection).is_empty());
+        // Re-dating records both the old and the new time.
+        connection
+            .execute(
+                "UPDATE assets SET taken_local = 1688291700000 WHERE id = 1",
+                [],
+            )
+            .expect("re-date");
+        assert_eq!(
+            pending(&connection),
+            vec![1_688_205_300_000, 1_688_291_700_000]
+        );
+        connection
+            .execute("DELETE FROM moments_pending", [])
+            .expect("clear");
+        connection
+            .execute("UPDATE assets SET hidden = 1 WHERE id = 1", [])
+            .expect("hide");
+        connection
+            .execute("UPDATE assets SET source = 2 WHERE id = 1", [])
+            .expect("source");
+        connection
+            .execute("DELETE FROM assets WHERE id = 1", [])
+            .expect("delete");
+        assert_eq!(pending(&connection), vec![1_688_291_700_000; 3]);
+        // Assets without a date are never pending.
+        connection
+            .execute("UPDATE assets SET hidden = 1 WHERE id = 2", [])
+            .expect("hide undated");
+        assert_eq!(pending(&connection).len(), 3);
+    }
 }

@@ -31,9 +31,10 @@ pub struct TrashReport {
     pub failed: Vec<(String, String)>,
 }
 
+/// The newest trashed file that was at `original`.
 fn find_trashed(original: &Path) -> Option<trash::TrashItem> {
-    let items = trash::os_limited::list().ok()?;
-    items
+    trash::os_limited::list()
+        .ok()?
         .into_iter()
         .filter(|item| item.original_path() == original)
         .max_by_key(|item| item.time_deleted)
@@ -155,15 +156,13 @@ impl Vault<'_> {
         }
         let items =
             trash::os_limited::list().map_err(|error| VaultError::Trash(error.to_string()))?;
-        let in_trash: std::collections::HashSet<PathBuf> =
-            items.iter().map(trash::TrashItem::original_path).collect();
         let mut forgotten = Vec::new();
         for asset in trashed {
             let paths = self.writer().trash_paths(asset)?;
             let gone = !paths.is_empty()
                 && paths.iter().all(|(_, original)| {
                     let path = original.to_path_buf();
-                    !in_trash.contains(&path) && !path.exists()
+                    !path.exists() && !items.iter().any(|item| item.original_path() == path)
                 });
             if gone {
                 forgotten.push(self.write(|writer| writer.forget_asset(asset))?);

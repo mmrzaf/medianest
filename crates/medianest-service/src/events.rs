@@ -20,8 +20,9 @@ pub enum Event {
     ThumbnailFailed(AssetId),
     SourcesChanged,
     TagsChanged,
-    AlbumsChanged,
     ReviewChanged,
+    /// Moments, trips or home were recomputed.
+    MomentsChanged,
     /// A job started, progressed, paused or finished.
     Job(JobSnapshot),
 }

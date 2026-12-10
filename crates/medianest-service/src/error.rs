@@ -17,6 +17,8 @@ pub enum Error {
     Thumbnail(#[from] medianest_media::ThumbnailError),
     #[error(transparent)]
     Decode(#[from] medianest_media::DecodeError),
+    #[error(transparent)]
+    Vision(#[from] medianest_vision::VisionError),
     #[error("could not read or write {path}: {source}")]
     Io {
         path: String,

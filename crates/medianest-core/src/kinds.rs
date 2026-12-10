@@ -97,27 +97,22 @@ int_enum!(
     OperationState {
         /// Recorded before any file is touched.
         Planned = 1,
-        /// A temporary copy is being written next to the destination.
-        /// Only journals written by 1.0.0 contain it.
-        Copying = 2,
         /// The temporary copy matches the source byte for byte.
-        Verified = 3,
-        /// The copy is at its final path. Only journals written by 1.0.0 contain it.
-        Installed = 4,
-        /// The catalog references the installed copy.
-        Catalogued = 5,
+        Verified = 2,
+        /// The catalog references the new file.
+        Catalogued = 3,
         /// A move waits for the user to approve removing the original.
-        AwaitingRemoval = 6,
+        AwaitingRemoval = 4,
         /// The original was renamed aside and is about to be removed.
-        Removing = 7,
+        Removing = 5,
         /// Finished successfully.
-        Completed = 8,
+        Completed = 6,
         /// Stopped safely; the original is untouched.
-        Failed = 9,
+        Failed = 7,
         /// Recovery could not decide; a person has to look.
-        NeedsReview = 10,
+        NeedsReview = 8,
         /// Stopped at the user's request before installation.
-        Cancelled = 11,
+        Cancelled = 9,
     }
 );
 
@@ -139,13 +134,92 @@ int_enum!(
 );
 
 int_enum!(
-    /// How an album orders its contents.
-    AlbumSort {
-        OldestFirst = 0,
-        NewestFirst = 1,
-        Manual = 2,
+    /// Whose photo or video an asset is, judged from its name and metadata.
+    #[derive(Default)]
+    AssetSource {
+        /// Nothing points anywhere in particular.
+        #[default]
+        Unknown = 0,
+        /// Taken with a camera or phone that recorded its make or model.
+        Camera = 1,
+        /// Received through a messaging app such as WhatsApp, Telegram or Signal.
+        Chats = 2,
+        Screenshot = 3,
+        /// Saved from the web.
+        Download = 4,
+        /// A scanned print or document.
+        Scan = 5,
     }
 );
+
+impl AssetSource {
+    /// Stable lowercase name used by the search language: `from:chats`.
+    #[must_use]
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Unknown => "unknown",
+            Self::Camera => "camera",
+            Self::Chats => "chats",
+            Self::Screenshot => "screenshot",
+            Self::Download => "download",
+            Self::Scan => "scan",
+        }
+    }
+
+    /// The source named by a search word, singular or plural, in any case.
+    #[must_use]
+    pub fn from_key(key: &str) -> Option<Self> {
+        let lower = key.trim().to_lowercase();
+        let singular = lower.strip_suffix('s').unwrap_or(&lower);
+        Self::ALL.iter().copied().find(|source| {
+            let name = source.key();
+            name == lower || name.strip_suffix('s').unwrap_or(name) == singular
+        })
+    }
+
+    /// Human-readable name for the info panel.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Unknown => "Unknown",
+            Self::Camera => "Camera",
+            Self::Chats => "Chats",
+            Self::Screenshot => "Screenshot",
+            Self::Download => "Download",
+            Self::Scan => "Scan",
+        }
+    }
+
+    /// Photos of one's own life: these are grouped into moments.
+    #[must_use]
+    pub const fn takes_part_in_moments(self) -> bool {
+        matches!(self, Self::Unknown | Self::Camera)
+    }
+}
+
+int_enum!(
+    /// What kind of time a moment was.
+    MomentKind {
+        /// Close to home, or anywhere when no home is known.
+        Everyday = 1,
+        /// Some way from home, but not part of a trip.
+        DayOut = 2,
+        /// Part of several days far from home.
+        Trip = 3,
+    }
+);
+
+impl MomentKind {
+    /// Stable lowercase name used by the search language and the command line.
+    #[must_use]
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Everyday => "everyday",
+            Self::DayOut => "dayout",
+            Self::Trip => "trip",
+        }
+    }
+}
 
 impl ReviewKind {
     /// Short plural heading used by the review inbox.
@@ -278,6 +352,14 @@ impl Format {
                 value: code.to_owned(),
             })
     }
+
+    /// Every file extension [`Self::from_extension`] knows, in lower case,
+    /// for file choosers.
+    pub const EXTENSIONS: &[&str] = &[
+        "jpg", "jpeg", "jpe", "jfif", "png", "webp", "gif", "tif", "tiff", "heic", "heif", "hif",
+        "avif", "jxl", "dng", "cr2", "cr3", "nef", "nrw", "arw", "srf", "sr2", "orf", "rw2", "raf",
+        "pef", "srw", "mp4", "m4v", "mov", "qt", "mkv", "webm", "avi", "mts", "m2ts", "3gp", "3g2",
+    ];
 
     /// Format implied by a file extension, case-insensitively.
     #[must_use]
@@ -436,11 +518,48 @@ mod tests {
     use super::*;
 
     #[test]
+    fn every_listed_extension_is_known() {
+        for extension in Format::EXTENSIONS {
+            assert!(Format::from_extension(extension).is_some(), "{extension}");
+        }
+    }
+
+    #[test]
     fn integer_enums_round_trip() {
         for kind in ReviewKind::ALL {
             assert_eq!(ReviewKind::from_code(kind.code()), Ok(*kind));
         }
         assert!(FileStatus::from_code(99).is_err());
+        for source in AssetSource::ALL {
+            assert_eq!(AssetSource::from_code(source.code()), Ok(*source));
+            assert_eq!(AssetSource::from_key(source.key()), Some(*source));
+        }
+        for kind in MomentKind::ALL {
+            assert_eq!(MomentKind::from_code(kind.code()), Ok(*kind));
+        }
+    }
+
+    #[test]
+    fn stored_codes_never_change() {
+        let sources: Vec<i64> = AssetSource::ALL.iter().map(|s| s.code()).collect();
+        assert_eq!(sources, vec![0, 1, 2, 3, 4, 5]);
+        assert_eq!(AssetSource::default(), AssetSource::Unknown);
+        let kinds: Vec<i64> = MomentKind::ALL.iter().map(|k| k.code()).collect();
+        assert_eq!(kinds, vec![1, 2, 3]);
+    }
+
+    #[test]
+    fn source_keys_accept_plurals() {
+        assert_eq!(AssetSource::from_key("Chats"), Some(AssetSource::Chats));
+        assert_eq!(AssetSource::from_key("chat"), Some(AssetSource::Chats));
+        assert_eq!(
+            AssetSource::from_key("screenshots"),
+            Some(AssetSource::Screenshot)
+        );
+        assert_eq!(AssetSource::from_key("scans"), Some(AssetSource::Scan));
+        assert_eq!(AssetSource::from_key("phone"), None);
+        assert!(AssetSource::Camera.takes_part_in_moments());
+        assert!(!AssetSource::Chats.takes_part_in_moments());
     }
 
     #[test]

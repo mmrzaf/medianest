@@ -10,21 +10,26 @@
 //!     lock                 held while the library is open
 //! ```
 
+use std::fs::TryLockError;
 use std::fs::{self, File};
 use std::io::Write;
-use std::os::fd::AsFd;
 use std::path::{Path, PathBuf};
 
 use medianest_catalog::Writer;
 use medianest_core::{LibraryUuid, PathBytes, now_ms};
-use rustix::fs::FlockOperation;
 use serde::{Deserialize, Serialize};
 
-use crate::fsops::{network_filesystem, sync_dir};
+use crate::fsops::sync_dir;
+use crate::platform::{self, network_filesystem};
 use crate::{Result, VaultError};
 
 pub const LIBRARY_FORMAT: &str = "medianest-library";
 pub const LIBRARY_VERSION: u32 = 1;
+
+/// The operating system this build runs on, as recorded in a library's
+/// manifest. Paths are stored in each system's own form, so a library opens
+/// only on the system that created it.
+pub const SYSTEM: &str = std::env::consts::OS;
 
 /// Paths inside a library folder.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -85,6 +90,8 @@ impl Layout {
 pub struct Manifest {
     pub format: String,
     pub version: u32,
+    /// The operating system the library belongs to, such as `linux` or `windows`.
+    pub system: String,
     pub uuid: LibraryUuid,
     pub created_ms: i64,
 }
@@ -104,9 +111,11 @@ impl LibraryLock {
             .truncate(false)
             .open(path)
             .map_err(VaultError::io("could not open the lock file", path))?;
-        rustix::fs::flock(file.as_fd(), FlockOperation::NonBlockingLockExclusive)
-            .map_err(|_| VaultError::Locked)?;
-        Ok(Self { _file: file })
+        match file.try_lock() {
+            Ok(()) => Ok(Self { _file: file }),
+            Err(TryLockError::WouldBlock) => Err(VaultError::Locked),
+            Err(TryLockError::Error(error)) => Err(VaultError::io("could not lock", path)(error)),
+        }
     }
 }
 
@@ -138,7 +147,7 @@ fn write_manifest(path: &Path, manifest: &Manifest) -> Result<()> {
         .and_then(|()| file.write_all(b"\n"))
         .and_then(|()| file.sync_all())
         .map_err(VaultError::io("could not write", &temporary))?;
-    fs::rename(&temporary, path).map_err(VaultError::io("could not write", path))?;
+    platform::replace_file(&temporary, path).map_err(VaultError::io("could not write", path))?;
     if let Some(parent) = path.parent() {
         sync_dir(parent)?;
     }
@@ -147,9 +156,7 @@ fn write_manifest(path: &Path, manifest: &Manifest) -> Result<()> {
 
 fn absolute(path: &Path) -> Result<PathBuf> {
     if path.exists() {
-        return path
-            .canonicalize()
-            .map_err(VaultError::io("could not resolve", path));
+        return dunce::canonicalize(path).map_err(VaultError::io("could not resolve", path));
     }
     let parent = path
         .parent()
@@ -158,8 +165,7 @@ fn absolute(path: &Path) -> Result<PathBuf> {
     let name = path
         .file_name()
         .ok_or_else(|| VaultError::NotAFolder(path.to_path_buf()))?;
-    Ok(parent
-        .canonicalize()
+    Ok(dunce::canonicalize(parent)
         .map_err(VaultError::io("could not resolve", parent))?
         .join(name))
 }
@@ -182,13 +188,16 @@ pub fn create(root: &Path) -> Result<OpenedLibrary> {
     let manifest = Manifest {
         format: LIBRARY_FORMAT.to_owned(),
         version: LIBRARY_VERSION,
+        system: SYSTEM.to_owned(),
         uuid: LibraryUuid::new(),
         created_ms: now_ms(),
     };
     let writer = match Writer::create(&layout.catalog(), manifest.uuid, &layout.media()) {
         Ok(writer) => writer,
         Err(error) => {
-            let _ = fs::remove_file(layout.catalog());
+            if let Err(cleanup) = platform::remove_file(&layout.catalog()) {
+                tracing::warn!(%cleanup, "could not remove the unfinished catalog");
+            }
             return Err(error.into());
         }
     };
@@ -205,9 +214,8 @@ pub fn create(root: &Path) -> Result<OpenedLibrary> {
 
 /// Opens an existing library, taking its lock.
 pub fn open(root: &Path) -> Result<OpenedLibrary> {
-    let root = root
-        .canonicalize()
-        .map_err(|_| VaultError::NotALibrary(root.to_path_buf()))?;
+    let root =
+        dunce::canonicalize(root).map_err(|_| VaultError::NotALibrary(root.to_path_buf()))?;
     let layout = Layout::new(root.clone());
     let manifest_bytes =
         fs::read(layout.manifest()).map_err(|_| VaultError::NotALibrary(root.clone()))?;
@@ -218,6 +226,9 @@ pub fn open(root: &Path) -> Result<OpenedLibrary> {
     }
     if manifest.version > LIBRARY_VERSION {
         return Err(VaultError::LibraryTooNew);
+    }
+    if manifest.system != SYSTEM {
+        return Err(VaultError::OtherSystem(manifest.system));
     }
     if let Some(kind) = network_filesystem(&root) {
         return Err(VaultError::NetworkFilesystem(kind));
@@ -273,6 +284,21 @@ mod tests {
         let opened = open(&second).expect("open");
         let managed = opened.writer.managed_source().expect("managed");
         assert_eq!(managed.path.to_path_buf(), opened.layout.media());
+    }
+
+    #[test]
+    fn libraries_open_only_on_their_own_system() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path().join("Library");
+        let created = create(&root).expect("create");
+        assert_eq!(created.manifest.system, SYSTEM);
+        let mut manifest = created.manifest.clone();
+        drop(created);
+        manifest.system = "elsewhere".to_owned();
+        write_manifest(&Layout::new(root.clone()).manifest(), &manifest).expect("write");
+        assert!(
+            matches!(open(&root), Err(VaultError::OtherSystem(system)) if system == "elsewhere")
+        );
     }
 
     #[test]

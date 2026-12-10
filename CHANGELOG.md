@@ -1,43 +1,44 @@
 # Changelog
 
-## Unreleased
+## 1.0.0 — 2026-12-10
 
-- Fix crashes with "Too many open files" after browsing many videos. Videos
-  now play through MediaNest's own GStreamer player; GTK's built-in media
-  backend leaked about 20 file descriptors and 12 threads for every video
-  opened, even when it was only paused. Opening 40 videos now leaves the
-  descriptor count unchanged and closing the viewer returns it to its start.
-  Rotated phone videos play upright, very large frames are scaled down, and
-  the GPU decodes, scales and converts them when VA-API is available (4K
-  10-bit HEVC plays several times faster than on the CPU).
-- MediaNest watches its own open-file count. Near the limit it says so, stops
-  opening videos and offers to quit cleanly, instead of being aborted.
-- Rest the pointer on a video in the grid and move it across the tile to scrub
-  through frames of the video, with a bar showing the position. The frames are
-  made once by `ffmpeg` and cached with the previews; nothing is played.
-- Move removes each original as soon as its copy is verified, instead of
-  keeping every original until you approve removal. Originals that changed
-  or cannot be removed safely are kept and shown in Review.
-- Move on the library's own disk is a rename: nothing is copied and no extra
-  space is needed. It is verified by file identity and undone if the catalog
-  cannot be updated; files with other hard links are copied instead.
-- Imports check free space before starting (keeping 512 MB in reserve), show
-  the shortfall in the import dialog and the CLI, and stop with one message
-  when a disk fills up instead of failing every remaining file.
-- Faster imports: fewer journal commits and folder flushes per photo, about
-  30% quicker for many small files on an SSD, and the verification re-read
-  asks the kernel to skip its page cache.
+The first release of MediaNest: a photo and video library for Linux and
+Windows.
 
-## 1.0.0 — 2026-10-11
-
-First release of the rewritten MediaNest.
-
-- A GTK 4 and libadwaita application with a fast photo timeline, viewer,
-  albums and smart albums, tags, places, folders, a review inbox, library
-  health, import, export and preferences.
-- Journaled, verified imports that never modify or overwrite files, with
-  crash recovery at every step.
-- Linked folders that are watched instead of copied.
-- HEIC, AVIF, JPEG XL, RAW previews, videos, Live Photos and motion photos.
-- Offline place names, periodic verification and catalog backups.
-- `medianest-cli` for the command line.
+- **Libraries.** A library is an ordinary folder. Photos and videos are
+  copied or moved into it from cameras, phones, cards and folders, filed by
+  the date they were taken, and checked byte for byte before anything else
+  happens. Folders can also be linked and watched instead of copied.
+- **Safety.** Originals are never modified and nothing is ever overwritten.
+  Every multi-step operation is journaled and completed or rolled back after
+  a crash, a pulled cable or a power cut. Deleting moves files to the system
+  trash or recycle bin, and can be undone. Every file is re-read
+  periodically, and the catalog is backed up automatically.
+- **Home.** A cover from this day in an earlier year, or a trip or moment
+  picked at random, then trips and moments by year. Moments are found from
+  pauses in when photos were taken and named by place or by what they show;
+  days far from home become trips.
+- **Gallery.** Every photo by day or month, with days of only a few photos
+  side by side; five zoom levels, square or natural tiles, a date beside the
+  scrollbar while dragging it, and hover previews of videos.
+- **Viewer.** Photos with zoom and pan; videos decoded with the graphics
+  card where it can; Live Photos and motion photos; an information panel
+  with the date and its source, camera, place, tags and files.
+- **Tags.** Tags you give, and tags a recognition model on your computer
+  finds after one download you are asked about. Search by words, places,
+  cameras, tags, dates, ratings and kinds (`tag:family -tag:work`,
+  `place:Lisbon`, `rating>=4`, `is:video`).
+- **Places.** A map of where photos were taken, with offline place names and
+  the outline of land; OpenStreetMap images only once turned on.
+- **Looking after the library.** A review inbox for photos without dates,
+  missing or changed files and interrupted work; near-duplicate detection;
+  library health; trash; export; copying files to paste into other apps.
+- **Formats.** JPEG, PNG, WebP, GIF, TIFF, HEIC/HEIF, AVIF, JPEG XL, RAW
+  previews and common video formats.
+- **Appearance.** Light and dark, following the system, with the system's
+  accent color.
+- **Archives.** A zip for Windows 10 and 11 and a tar.gz for Linux with
+  glibc 2.36 or newer, each carrying everything MediaNest needs. A library
+  belongs to the system it was made on.
+- `medianest-cli`, built from source, works on the same libraries for
+  scripting and recovery.

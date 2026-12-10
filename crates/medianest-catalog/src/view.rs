@@ -1,7 +1,7 @@
 //! Translates search queries and browsing scopes into SQL.
 
 use medianest_core::query::{Filter, Query, Term};
-use medianest_core::{AlbumId, FileStatus, Format, PathBytes, SourceId, normalize_tag};
+use medianest_core::{FileStatus, Format, MomentKind, PathBytes, SourceId, normalize_tag};
 use rusqlite::types::Value;
 use serde::{Deserialize, Serialize};
 
@@ -12,8 +12,6 @@ pub enum Scope {
     Library,
     /// Recently deleted items.
     Trash,
-    /// The contents of a manual album.
-    Album(AlbumId),
     /// Assets with a file inside this folder of a source (recursively).
     Directory {
         source: SourceId,
@@ -21,6 +19,40 @@ pub enum Scope {
     },
     /// Assets added since this time.
     AddedSince(i64),
+    /// Assets taken inside this area of the map.
+    Area(Area),
+}
+
+/// A part of the map, in millionths of a degree, so views compare exactly.
+/// An area across the antimeridian has `west > east`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Area {
+    pub south: i32,
+    pub west: i32,
+    pub north: i32,
+    pub east: i32,
+}
+
+impl Area {
+    const UNIT: f64 = 1_000_000.0;
+
+    /// The area between these edges, in degrees.
+    #[must_use]
+    pub fn from_degrees(south: f64, west: f64, north: f64, east: f64) -> Self {
+        #[allow(clippy::cast_possible_truncation)]
+        let micro =
+            |degrees: f64, limit: f64| (degrees.clamp(-limit, limit) * Self::UNIT).round() as i32;
+        Self {
+            south: micro(south, 90.0),
+            west: micro(west, 180.0),
+            north: micro(north, 90.0),
+            east: micro(east, 180.0),
+        }
+    }
+
+    fn degrees(value: i32) -> f64 {
+        f64::from(value) / Self::UNIT
+    }
 }
 
 /// Ordering of a view.
@@ -29,8 +61,6 @@ pub enum Sort {
     NewestFirst,
     OldestFirst,
     RecentlyAdded,
-    /// The album's own order. Only meaningful with [`Scope::Album`].
-    AlbumOrder,
 }
 
 /// A scope narrowed by a query, in a given order.
@@ -127,13 +157,6 @@ fn term_sql(term: &Term, params: &mut Vec<Value>) -> Option<String> {
                  WHERE at.asset_id = a.id AND t.norm = {placeholder})"
             )
         }
-        Filter::Album(name) => {
-            let placeholder = push(Value::Text(name.trim().to_owned()));
-            format!(
-                "EXISTS (SELECT 1 FROM album_assets aa JOIN albums al ON al.id = aa.album_id \
-                 WHERE aa.asset_id = a.id AND al.name = {placeholder} COLLATE NOCASE)"
-            )
-        }
         Filter::Folder(fragment) => {
             let placeholder = push(Value::Text(fragment.to_lowercase()));
             format!(
@@ -198,6 +221,23 @@ fn term_sql(term: &Term, params: &mut Vec<Value>) -> Option<String> {
             FileStatus::Missing.code(),
             FileStatus::Changed.code()
         ),
+        Filter::Source(source) => format!("a.source = {}", source.code()),
+        Filter::Trip => format!(
+            "a.moment_id IN (SELECT id FROM moments WHERE kind = {})",
+            MomentKind::Trip.code()
+        ),
+        Filter::DayOut => format!(
+            "a.moment_id IN (SELECT id FROM moments WHERE kind = {})",
+            MomentKind::DayOut.code()
+        ),
+        Filter::InMoment(moment) => {
+            let placeholder = push(Value::Integer(moment.get()));
+            format!("a.moment_id = {placeholder}")
+        }
+        Filter::InTrip(trip) => {
+            let placeholder = push(Value::Integer(trip.get()));
+            format!("a.moment_id IN (SELECT id FROM moments WHERE trip_id = {placeholder})")
+        }
     };
     Some(if term.negated {
         format!("NOT coalesce(({sql}), 0)")
@@ -216,10 +256,10 @@ fn like_escape(value: &str) -> String {
 
 pub(crate) fn compile(view: &View) -> CompiledView {
     let mut params = Vec::new();
-    let mut from = String::from("FROM assets a");
+    let from = String::from("FROM assets a");
     let mut conditions: Vec<String> = Vec::new();
     match &view.scope {
-        Scope::Library | Scope::AddedSince(_) => {
+        Scope::Library | Scope::AddedSince(_) | Scope::Area(_) => {
             conditions.push("a.trashed_ms IS NULL".into());
             conditions.push("a.live_component = 0".into());
             if !view.query.wants_hidden() {
@@ -229,13 +269,20 @@ pub(crate) fn compile(view: &View) -> CompiledView {
                 params.push(Value::Integer(since));
                 conditions.push("a.added_ms >= ?".into());
             }
+            if let Scope::Area(area) = view.scope {
+                params.push(Value::Real(Area::degrees(area.south)));
+                params.push(Value::Real(Area::degrees(area.north)));
+                conditions.push("a.latitude BETWEEN ? AND ?".into());
+                params.push(Value::Real(Area::degrees(area.west)));
+                params.push(Value::Real(Area::degrees(area.east)));
+                conditions.push(if area.west <= area.east {
+                    "a.longitude BETWEEN ? AND ?".into()
+                } else {
+                    "(a.longitude >= ? OR a.longitude <= ?)".into()
+                });
+            }
         }
         Scope::Trash => conditions.push("a.trashed_ms IS NOT NULL".into()),
-        Scope::Album(album) => {
-            params.push(Value::Integer(album.get()));
-            from.push_str(" JOIN album_assets aa ON aa.asset_id = a.id AND aa.album_id = ?");
-            conditions.push("a.trashed_ms IS NULL".into());
-        }
         Scope::Directory { source, relpath } => {
             let (lower, upper) = directory_bounds(relpath);
             params.push(Value::Integer(source.get()));
@@ -256,12 +303,9 @@ pub(crate) fn compile(view: &View) -> CompiledView {
         }
     }
     let order_by = match (view.sort, &view.scope) {
-        (Sort::AlbumOrder, Scope::Album(_)) => "ORDER BY aa.position, a.id",
         (Sort::OldestFirst, _) => "ORDER BY a.taken_local IS NULL, a.taken_local ASC, a.id ASC",
         (Sort::RecentlyAdded, _) => "ORDER BY a.added_ms DESC, a.id DESC",
-        (Sort::NewestFirst | Sort::AlbumOrder, _) => {
-            "ORDER BY a.taken_local IS NULL, a.taken_local DESC, a.id DESC"
-        }
+        (Sort::NewestFirst, _) => "ORDER BY a.taken_local IS NULL, a.taken_local DESC, a.id DESC",
     };
     let from_where = if conditions.is_empty() {
         from
@@ -287,6 +331,30 @@ mod tests {
         );
         assert_eq!(fts_match("say \"hi\"").as_deref(), Some("\"say\"* \"hi\"*"));
         assert_eq!(fts_match(" - "), None);
+    }
+
+    #[test]
+    fn sources_moments_and_trips_compile_to_sql() {
+        let view = View::library().with_query(Query::parse_with_today(
+            "from:chats -from:camera is:trip -is:dayout moment:12 trip:3",
+            chrono::NaiveDate::from_ymd_opt(2026, 10, 12).expect("date"),
+        ));
+        let compiled = compile(&view);
+        for fragment in [
+            "a.source = 2",
+            "NOT coalesce((a.source = 1), 0)",
+            "a.moment_id IN (SELECT id FROM moments WHERE kind = 3)",
+            "NOT coalesce((a.moment_id IN (SELECT id FROM moments WHERE kind = 2)), 0)",
+            "a.moment_id = ?",
+            "a.moment_id IN (SELECT id FROM moments WHERE trip_id = ?)",
+        ] {
+            assert!(
+                compiled.from_where.contains(fragment),
+                "{fragment} in {}",
+                compiled.from_where
+            );
+        }
+        assert_eq!(compiled.params, vec![Value::Integer(12), Value::Integer(3)]);
     }
 
     #[test]

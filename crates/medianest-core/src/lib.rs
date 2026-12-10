@@ -16,12 +16,12 @@ mod time;
 mod metadata;
 
 pub use ids::{
-    AlbumId, AssetId, AssetUuid, FileId, JobId, LibraryUuid, OperationUuid, ReviewId, SourceId,
-    TagId,
+    AssetId, AssetUuid, FileId, JobId, LibraryUuid, MomentId, OperationUuid, ReviewId, SourceId,
+    TagId, TripId,
 };
 pub use kinds::{
-    AlbumSort, FileStatus, Format, MediaKind, OperationKind, OperationState, ReviewKind,
-    ReviewState, SourceKind, SourceStatus, ThumbState, UnknownValue,
+    AssetSource, FileStatus, Format, MediaKind, MomentKind, OperationKind, OperationState,
+    ReviewKind, ReviewState, SourceKind, SourceStatus, ThumbState, UnknownValue,
 };
 pub use metadata::{
     AssetMetadata, FileStamp, GeoPoint, Place, camera_name, normalize_tag, orientation_swaps_axes,

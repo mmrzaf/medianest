@@ -162,10 +162,9 @@ pub fn motion_video_length(xmp: Option<&str>, file: &[u8]) -> Option<u64> {
     if let Some(xmp) = xmp {
         if let Some(offset) =
             xmp_attribute(xmp, "GCamera:MicroVideoOffset").and_then(|v| v.parse().ok())
+            && tail_starts_video(offset)
         {
-            if tail_starts_video(offset) {
-                return Some(offset);
-            }
+            return Some(offset);
         }
         // Container directory: the MotionPhoto item's Length is the video size.
         let mut search = xmp;
@@ -177,10 +176,9 @@ pub fn motion_video_length(xmp: Option<&str>, file: &[u8]) -> Option<u64> {
             let item = &search[item_start..item_end];
             if let Some(length) =
                 xmp_attribute(item, "Item:Length").and_then(|v| v.parse::<u64>().ok())
+                && tail_starts_video(length)
             {
-                if tail_starts_video(length) {
-                    return Some(length);
-                }
+                return Some(length);
             }
             search = &search[index + 1..];
         }

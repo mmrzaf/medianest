@@ -1,0 +1,208 @@
+//! Titles and subtitles of moments and trips, made from their structured
+//! fields when shown, and the names of sources.
+
+use chrono::{DateTime, NaiveDateTime};
+use medianest_service::catalog::{Moment, MomentName, Trip};
+use medianest_service::core::{AssetSource, Day, MomentKind};
+
+use crate::format::{count, items};
+
+/// Local wall-clock milliseconds as a date, without time zone shifts.
+fn wall(local_ms: i64) -> Option<NaiveDateTime> {
+    DateTime::from_timestamp_millis(local_ms).map(|date| date.naive_utc())
+}
+
+fn format(local_ms: i64, pattern: &str) -> String {
+    wall(local_ms)
+        .map(|date| date.format(pattern).to_string())
+        .unwrap_or_default()
+}
+
+/// Calendar days from the first to the last, both counted.
+fn days(start_local: i64, end_local: i64) -> u64 {
+    let span = Day::from_local_ms(end_local).0 - Day::from_local_ms(start_local).0;
+    u64::try_from(span).unwrap_or(0) + 1
+}
+
+fn trip_text(place: Option<&str>, start_local: i64, end_local: i64) -> String {
+    let place = place.unwrap_or("Trip");
+    let days = count(days(start_local, end_local), "day", "days");
+    format!("{place} · {days}")
+}
+
+/// "Rome · 3 days", or "Trip · 3 days" without a place.
+pub fn trip_title(trip: &Trip) -> String {
+    trip_text(trip.place.name(), trip.start_local, trip.end_local)
+}
+
+/// "Rome · 1 day" for part of a trip; for any other moment where it
+/// happened ("Tivoli"), else what its pictures show ("Beach"), else the day
+/// ("14 Aug"). `tags` are the moment's tags, the most distinctive first.
+pub fn moment_title(moment: &Moment, tags: &[String]) -> String {
+    match moment.kind {
+        MomentKind::Trip => trip_text(moment.place.name(), moment.start_local, moment.end_local),
+        MomentKind::DayOut | MomentKind::Everyday => match moment.name(tags) {
+            MomentName::Place(name) | MomentName::Tag(name) => name,
+            MomentName::Day => format(moment.start_local, "%-e %b"),
+        },
+    }
+}
+
+/// "14 Aug", "14–15 Aug" or "30 Aug – 2 Sep": the days a card covers,
+/// its year being the heading above it.
+fn days_text(start_local: i64, end_local: i64) -> String {
+    let date = format(start_local, "%-e %b");
+    if Day::from_local_ms(start_local) == Day::from_local_ms(end_local) {
+        return date;
+    }
+    let end = format(end_local, "%-e %b");
+    if format(start_local, "%b") == format(end_local, "%b") {
+        format!("{}–{end}", format(start_local, "%-e"))
+    } else {
+        format!("{date} – {end}")
+    }
+}
+
+/// The line under a card's `title`: when, and how many items. The day is
+/// left out when the title already is the day.
+/// "13 Nov · 19:31 · 5 items", "19:31 · 5 items", "9–10 Oct · 40 items".
+pub fn card_line(title: &str, start_local: i64, end_local: i64, item_count: u64) -> String {
+    let one_day = Day::from_local_ms(start_local) == Day::from_local_ms(end_local);
+    let mut parts = Vec::with_capacity(3);
+    if !(one_day && title == format(start_local, "%-e %b")) {
+        parts.push(days_text(start_local, end_local));
+    }
+    if one_day && start_local != end_local {
+        parts.push(format(start_local, "%H:%M"));
+    }
+    parts.push(items(item_count));
+    parts.join(" · ")
+}
+
+/// "2 years ago".
+pub fn years_ago(years: i32) -> String {
+    let years = u64::try_from(years.max(1)).unwrap_or(1);
+    format!("{} ago", count(years, "year", "years"))
+}
+
+/// The name of a source, for the info panel.
+pub fn source_name(source: AssetSource) -> &'static str {
+    match source {
+        AssetSource::Unknown => "Unknown",
+        AssetSource::Camera => "Camera",
+        AssetSource::Chats => "Chats",
+        AssetSource::Screenshot => "Screenshot",
+        AssetSource::Download => "Download",
+        AssetSource::Scan => "Scan",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use medianest_service::catalog::PlaceName;
+    use medianest_service::core::{MomentId, TripId};
+
+    use super::*;
+
+    /// 2024-08-14 00:00 as wall-clock milliseconds.
+    const AUGUST_14: i64 = 1_723_593_600_000;
+    const HOUR: i64 = 3_600_000;
+
+    fn moment(kind: MomentKind, start: i64, place: Option<&str>) -> Moment {
+        Moment {
+            id: MomentId(1),
+            start_local: start,
+            end_local: start + HOUR,
+            kind,
+            trip: None,
+            cover: None,
+            item_count: 3,
+            place: PlaceName {
+                city: place.map(str::to_owned),
+                ..PlaceName::default()
+            },
+            distance_km: None,
+            user_title: None,
+            updated_ms: 0,
+        }
+    }
+
+    #[test]
+    fn titles_follow_the_kind() {
+        let nowhere = moment(MomentKind::Everyday, AUGUST_14 + 18 * HOUR, None);
+        assert_eq!(moment_title(&nowhere, &[]), "14 Aug");
+        let home = moment(MomentKind::Everyday, AUGUST_14 + 2 * HOUR, Some("Sintra"));
+        assert_eq!(moment_title(&home, &[]), "Sintra");
+        let day_out = moment(MomentKind::DayOut, AUGUST_14 + 10 * HOUR, Some("Tivoli"));
+        assert_eq!(moment_title(&day_out, &[]), "Tivoli");
+        let somewhere = moment(MomentKind::DayOut, AUGUST_14 + 10 * HOUR, None);
+        assert_eq!(moment_title(&somewhere, &[]), "14 Aug");
+        assert_eq!(
+            moment_title(&nowhere, &["beach".to_owned(), "sea".to_owned()]),
+            "Beach"
+        );
+        assert_eq!(
+            moment_title(&nowhere, &["night".to_owned(), "beach".to_owned()]),
+            "Beach",
+            "the light does not name a moment"
+        );
+        assert_eq!(moment_title(&nowhere, &["Sky".to_owned()]), "14 Aug");
+        assert_eq!(
+            moment_title(&home, &["beach".to_owned()]),
+            "Sintra",
+            "a place wins over a tag"
+        );
+        let trip = Trip {
+            id: TripId(1),
+            start_local: AUGUST_14 + 9 * HOUR,
+            end_local: AUGUST_14 + 2 * 24 * HOUR + 21 * HOUR,
+            cover: None,
+            item_count: 213,
+            place: PlaceName::default(),
+            distance_km: None,
+            user_title: None,
+            updated_ms: 0,
+        };
+        assert_eq!(trip_title(&trip), "Trip · 3 days");
+        assert_eq!(
+            card_line(
+                &trip_title(&trip),
+                trip.start_local,
+                trip.end_local,
+                trip.item_count
+            ),
+            "14–16 Aug · 213 items"
+        );
+    }
+
+    #[test]
+    fn card_lines_and_years() {
+        let evening = AUGUST_14 + 14 * HOUR;
+        assert_eq!(
+            card_line("Beach", evening, evening + 2 * HOUR, 12),
+            "14 Aug · 14:00 · 12 items"
+        );
+        assert_eq!(
+            card_line("14 Aug", evening, evening + 2 * HOUR, 12),
+            "14:00 · 12 items",
+            "the title already is the day"
+        );
+        assert_eq!(card_line("14 Aug", evening, evening, 1), "1 item");
+        assert_eq!(
+            card_line("Rome · 2 days", AUGUST_14, AUGUST_14 + 30 * HOUR, 40),
+            "14–15 Aug · 40 items"
+        );
+        assert_eq!(
+            card_line(
+                "Rome · 4 days",
+                AUGUST_14 + 16 * 24 * HOUR,
+                AUGUST_14 + 19 * 24 * HOUR,
+                9
+            ),
+            "30 Aug – 2 Sep · 9 items"
+        );
+        assert_eq!(years_ago(1), "1 year ago");
+        assert_eq!(years_ago(3), "3 years ago");
+        assert_eq!(source_name(AssetSource::Chats), "Chats");
+    }
+}

@@ -1,7 +1,6 @@
 //! Where managed copies go.
 
 use std::ffi::OsStr;
-use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
 use medianest_core::{AssetMetadata, PathBytes};
@@ -28,7 +27,7 @@ fn clean_name(name: &[u8]) -> Vec<u8> {
 /// when the capture date is trustworthy, otherwise `Unsorted/name`.
 #[must_use]
 pub fn managed_relpath(metadata: &AssetMetadata, file_name: &OsStr) -> PathBytes {
-    let name = clean_name(file_name.as_bytes());
+    let name = clean_name(PathBytes::from_path(Path::new(file_name)).as_bytes());
     let folder = match metadata
         .taken
         .local()
@@ -47,21 +46,21 @@ pub fn managed_relpath(metadata: &AssetMetadata, file_name: &OsStr) -> PathBytes
 /// different file already has the plain name: `IMG_1.jpg` → `IMG_1~a1b2c3d4.jpg`.
 #[must_use]
 pub fn with_hash_suffix(relpath: &PathBytes, hash: &[u8; 32]) -> PathBytes {
-    let path = relpath.as_path();
-    let parent = path.parent().unwrap_or_else(|| Path::new(""));
-    let stem = path.file_stem().map_or(&[][..], OsStr::as_bytes);
+    let bytes = relpath.as_bytes();
+    let (folder, name) = match bytes.iter().rposition(|byte| *byte == b'/') {
+        Some(slash) => bytes.split_at(slash + 1),
+        None => (&[][..], bytes),
+    };
+    // Like `Path::file_stem`: a leading dot starts the name, not an extension.
+    let (stem, extension) = match name.iter().rposition(|byte| *byte == b'.') {
+        Some(dot) if dot > 0 => name.split_at(dot),
+        _ => (name, &[][..]),
+    };
     let suffix = format!(
-        "{:02x}{:02x}{:02x}{:02x}",
+        "~{:02x}{:02x}{:02x}{:02x}",
         hash[0], hash[1], hash[2], hash[3]
     );
-    let mut name = stem.to_vec();
-    name.push(b'~');
-    name.extend_from_slice(suffix.as_bytes());
-    if let Some(extension) = path.extension() {
-        name.push(b'.');
-        name.extend_from_slice(extension.as_bytes());
-    }
-    PathBytes::from_path(&parent.join(OsStr::from_bytes(&name)))
+    PathBytes::from_vec([folder, stem, suffix.as_bytes(), extension].concat())
 }
 
 #[cfg(test)]
@@ -102,5 +101,9 @@ mod tests {
         let path = PathBytes::from_vec(b"2024/05/10/IMG_1.jpg".to_vec());
         let renamed = with_hash_suffix(&path, &[0xab; 32]);
         assert_eq!(renamed.display(), "2024/05/10/IMG_1~abababab.jpg");
+        let hidden = with_hash_suffix(&PathBytes::from_vec(b"Unsorted/.scan".to_vec()), &[1; 32]);
+        assert_eq!(hidden.display(), "Unsorted/.scan~01010101");
+        let plain = with_hash_suffix(&PathBytes::from_vec(b"scan.tar.gz".to_vec()), &[2; 32]);
+        assert_eq!(plain.display(), "scan.tar~02020202.gz");
     }
 }

@@ -1,116 +1,170 @@
-//! Copying originals out of the library.
+//! Exporting copies of the original files to a folder. The library itself
+//! is not changed.
 
-use std::cell::RefCell;
 use std::path::PathBuf;
-use std::rc::Rc;
 
-use adw::prelude::*;
-use gtk::{gio, glib};
-use medianest_service::ExportOptions;
+use iced::widget::{column, container, row, toggler};
+use iced::{Alignment, Element, Length, Padding, Task};
 use medianest_service::core::AssetId;
+use medianest_service::{ExportOptions, Library};
 
-use crate::context::Ctx;
-use crate::i18n::{tr, trn};
+use super::Action;
+use crate::format;
+use crate::theme::{self, space};
+use crate::widgets::{self, Kind};
 
-pub fn show(ctx: &Rc<Ctx>, ids: Vec<AssetId>) {
-    let count = ids.len() as u64;
-    let destination = Rc::new(RefCell::new(
-        glib::user_special_dir(glib::UserDirectory::Pictures).unwrap_or_else(glib::home_dir),
-    ));
+const WIDTH: f32 = 520.0;
 
-    let folder_row = adw::ActionRow::builder()
-        .title(tr("Destination"))
-        .subtitle(glib::markup_escape_text(
-            &destination.borrow().display().to_string(),
-        ))
-        .activatable(true)
-        .build();
-    folder_row.add_suffix(&gtk::Image::from_icon_name("folder-open-symbolic"));
-    let by_date = adw::SwitchRow::builder()
-        .title(tr("Organize by Date"))
-        .subtitle(tr("Put files into Year/Month folders"))
-        .build();
-    let motion = adw::SwitchRow::builder()
-        .title(tr("Include Live Photo Videos"))
-        .active(true)
-        .build();
-    let group = adw::PreferencesGroup::builder()
-        .description(tr(
-            "Originals are copied unchanged, with their metadata. Files with the same name are \
-             never overwritten.",
-        ))
-        .build();
-    group.add(&folder_row);
-    group.add(&by_date);
-    group.add(&motion);
+#[derive(Debug)]
+pub struct Export {
+    ids: Vec<AssetId>,
+    destination: Option<PathBuf>,
+    folders_by_date: bool,
+    include_motion: bool,
+}
 
-    let export = gtk::Button::builder()
-        .label(tr("_Export"))
-        .use_underline(true)
-        .css_classes(["suggested-action"])
-        .build();
-    let cancel = gtk::Button::builder()
-        .label(tr("_Cancel"))
-        .use_underline(true)
-        .build();
-    let header = adw::HeaderBar::builder()
-        .show_end_title_buttons(false)
-        .show_start_title_buttons(false)
-        .build();
-    header.pack_start(&cancel);
-    header.pack_end(&export);
-    let content = gtk::Box::builder()
-        .orientation(gtk::Orientation::Vertical)
-        .margin_top(12)
-        .margin_bottom(24)
-        .margin_start(18)
-        .margin_end(18)
-        .build();
-    content.append(&group);
-    let toolbar = adw::ToolbarView::new();
-    toolbar.add_top_bar(&header);
-    toolbar.set_content(Some(&content));
-    let dialog = adw::Dialog::builder()
-        .title(trn("Export {} Item", "Export {} Items", count))
-        .content_width(440)
-        .child(&toolbar)
-        .build();
+#[derive(Clone, Debug)]
+pub enum Message {
+    Choose,
+    Chosen(Option<PathBuf>),
+    FoldersByDate(bool),
+    IncludeMotion(bool),
+    Export,
+    Close,
+}
 
-    {
-        let destination = Rc::clone(&destination);
-        let window = ctx.window.clone();
-        folder_row.connect_activated(move |row| {
-            let chooser = gtk::FileDialog::builder()
-                .title(tr("Export To"))
-                .initial_folder(&gio::File::for_path(&*destination.borrow()))
-                .build();
-            let destination = Rc::clone(&destination);
-            let row = row.clone();
-            chooser.select_folder(Some(&window), gio::Cancellable::NONE, move |chosen| {
-                if let Some(path) = chosen.ok().and_then(|file| file.path()) {
-                    row.set_subtitle(&glib::markup_escape_text(&path.display().to_string()));
-                    *destination.borrow_mut() = path;
-                }
-            });
-        });
-    }
-    cancel.connect_clicked({
-        let dialog = dialog.clone();
-        move |_| {
-            dialog.close();
+impl Export {
+    #[must_use]
+    pub fn new(ids: Vec<AssetId>) -> Self {
+        Self {
+            ids,
+            destination: dirs::picture_dir().or_else(dirs::home_dir),
+            folders_by_date: false,
+            include_motion: true,
         }
-    });
-    let ctx_ref = Rc::clone(ctx);
-    let dialog_ref = dialog.clone();
-    export.connect_clicked(move |_| {
-        dialog_ref.close();
-        let options = ExportOptions {
-            destination: PathBuf::from(&*destination.borrow()),
-            folders_by_date: by_date.is_active(),
-            include_motion: motion.is_active(),
-        };
-        // Progress shows in the activity area; a toast reports the result.
-        ctx_ref.library.export_files(ids.clone(), options);
-    });
-    dialog.present(Some(&ctx.window));
+    }
+
+    pub fn update(&mut self, library: &Library, message: Message) -> Action<Message> {
+        match message {
+            Message::Choose => {
+                let mut dialog = rfd::AsyncFileDialog::new().set_title("Export To");
+                if let Some(folder) = &self.destination {
+                    dialog = dialog.set_directory(folder);
+                }
+                Action::Run(Task::perform(dialog.pick_folder(), |folder| {
+                    Message::Chosen(folder.map(|handle| handle.path().to_path_buf()))
+                }))
+            }
+            Message::Chosen(folder) => {
+                if folder.is_some() {
+                    self.destination = folder;
+                }
+                Action::Stay
+            }
+            Message::FoldersByDate(on) => {
+                self.folders_by_date = on;
+                Action::Stay
+            }
+            Message::IncludeMotion(on) => {
+                self.include_motion = on;
+                Action::Stay
+            }
+            Message::Export => {
+                let Some(destination) = self.destination.clone() else {
+                    return Action::Stay;
+                };
+                let note = format!(
+                    "Exporting {} to {}",
+                    format::count(self.ids.len() as u64, "item", "items"),
+                    destination.display()
+                );
+                // The export reports its progress in the activity card.
+                library.export_files(
+                    std::mem::take(&mut self.ids),
+                    ExportOptions {
+                        destination,
+                        folders_by_date: self.folders_by_date,
+                        include_motion: self.include_motion,
+                    },
+                );
+                Action::Done(note)
+            }
+            Message::Close => Action::Close,
+        }
+    }
+
+    pub fn view(&self) -> Element<'_, Message> {
+        let folder = self.destination.as_ref().map_or_else(
+            || "No folder chosen".to_owned(),
+            |folder| folder.display().to_string(),
+        );
+        let switch =
+            |title: &'static str, detail: &'static str, on: bool, message: fn(bool) -> Message| {
+                widgets::setting(
+                    title,
+                    Some(detail),
+                    toggler(on).on_toggle(message).size(22).style(theme::switch),
+                )
+            };
+        let title = format!(
+            "Export {}",
+            format::count(self.ids.len() as u64, "Item", "Items")
+        );
+        widgets::dialog(
+            title,
+            column![
+                widgets::muted(
+                    "Copies of the original files go to a folder you choose. The library is not \
+                     changed."
+                ),
+                widgets::group(
+                    None,
+                    None,
+                    vec![
+                        container(
+                            row![
+                                column![widgets::label("Folder"), widgets::muted(folder)]
+                                    .spacing(2)
+                                    .width(Length::Fill),
+                                widgets::text_button(
+                                    None,
+                                    "Choose…",
+                                    Some(Message::Choose),
+                                    Kind::Secondary
+                                ),
+                            ]
+                            .spacing(space::L)
+                            .align_y(Alignment::Center),
+                        )
+                        .padding(Padding::from([10, 12]))
+                        .into(),
+                        switch(
+                            "Folders by Date",
+                            "Put files in year and month folders",
+                            self.folders_by_date,
+                            Message::FoldersByDate,
+                        ),
+                        switch(
+                            "Live Photo Videos",
+                            "Include the short video of each Live Photo",
+                            self.include_motion,
+                            Message::IncludeMotion,
+                        ),
+                    ],
+                ),
+            ]
+            .spacing(space::L),
+            vec![
+                widgets::text_button(None, "Cancel", Some(Message::Close), Kind::Secondary).into(),
+                widgets::text_button(
+                    None,
+                    "Export",
+                    self.destination.is_some().then_some(Message::Export),
+                    Kind::Primary,
+                )
+                .into(),
+            ],
+            WIDTH,
+        )
+    }
 }

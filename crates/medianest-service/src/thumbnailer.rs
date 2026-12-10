@@ -90,14 +90,15 @@ impl Thumbnailer {
         }
     }
 
-    /// Makes these assets the most urgent, replacing the previous request.
+    /// Makes these assets the most urgent, in their order. Earlier requests
+    /// still waiting stay queued behind them: each is answered with a
+    /// ready or failed event.
     pub fn request(&self, ids: &[AssetId]) {
         let mut queue = lock(&self.shared.queue);
-        queue.visible = ids
-            .iter()
-            .copied()
-            .filter(|id| !queue.in_flight.contains(id))
-            .collect();
+        queue.visible.retain(|id| !ids.contains(id));
+        for &id in ids.iter().rev() {
+            queue.visible.push_front(id);
+        }
         drop(queue);
         self.shared.ready.notify_all();
     }
@@ -130,10 +131,15 @@ fn next_work(shared: &Shared) -> Option<Work> {
         if shared.stopping.load(Ordering::SeqCst) {
             return None;
         }
-        while let Some(id) = queue.visible.pop_front() {
-            if queue.in_flight.insert(id) {
-                return Some(Work::Visible(id));
-            }
+        // One being made now waits its turn: it was asked for again after
+        // that work began, perhaps because its file went away.
+        let free = queue
+            .visible
+            .iter()
+            .position(|id| !queue.in_flight.contains(id));
+        if let Some(id) = free.and_then(|position| queue.visible.remove(position)) {
+            queue.in_flight.insert(id);
+            return Some(Work::Visible(id));
         }
         {
             while let Some(work) = queue.background.pop_front() {
@@ -186,10 +192,14 @@ fn worker(shared: &Shared) {
                     .flatten(),
             ),
         };
-        if let Some(work) = work {
-            generate(shared, &work);
+        match work {
+            Some(work) => generate(shared, &work),
+            // Its file is not reachable: say so, or the request waits forever.
+            None => shared.events.emit(Event::ThumbnailFailed(id)),
         }
         lock(&shared.queue).in_flight.remove(&id);
+        // A request for it may be waiting.
+        shared.ready.notify_all();
     }
 }
 
@@ -207,12 +217,7 @@ fn generate(shared: &Shared, work: &ThumbnailWork) {
         duration_ms: duration,
     };
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        shared.cache.generate(
-            work.uuid,
-            &source,
-            &shared.toolkit.decoder,
-            &shared.toolkit.video,
-        )
+        shared.cache.generate(work.uuid, &source, &shared.toolkit)
     }));
     match result {
         Ok(Ok(facts)) => {

@@ -1,12 +1,13 @@
 [package]
 name = "medianest-app"
-description = "MediaNest, a photo and video library for GNOME"
+description = "MediaNest, a photo and video library"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
-build = "build.rs"
+repository.workspace = true
+homepage.workspace = true
 
 [[bin]]
 name = "medianest"
@@ -14,26 +15,61 @@ path = "src/main.rs"
 
 [dependencies]
 medianest-service.workspace = true
-adw = { package = "libadwaita", version = "0.8", features = ["v1_7"] }
-gtk = { package = "gtk4", version = "0.10", features = ["v4_18"] }
-shumate = { package = "libshumate", version = "0.7" }
+# Files on the clipboard: a URI list on Linux, a file drop list on Windows.
+# Linux goes through X11, which Wayland desktops bridge; the Wayland path
+# would fork a helper process to keep serving the clipboard.
+arboard = { version = "3.7", default-features = false }
 async-channel.workspace = true
 chrono.workspace = true
-gettext-rs = { version = "0.7", features = ["gettext-system"] }
-gstreamer.workspace = true
-gstreamer-app.workspace = true
-gstreamer-video.workspace = true
+dirs.workspace = true
+# The wgpu renderer only: Vulkan, DirectX 12 or OpenGL, whichever the
+# computer has. Video is drawn with a shader, which needs it.
+iced = { version = "0.14", default-features = false, features = [
+    "advanced",
+    "canvas",
+    "crisp",
+    "image-without-codecs",
+    "linux-theme-detection",
+    "smol",
+    "svg",
+    "thread-pool",
+    "wayland",
+    "web-colors",
+    "wgpu",
+    "x11",
+] }
+# Uploading pictures before they are shown; iced re-exports this only with
+# its own image decoders, which MediaNest does not use.
+iced_runtime = "0.14"
+mundy = { version = "0.2", default-features = false, features = ["accent-color", "async-io"] }
 jpeg-decoder.workspace = true
+png = "0.18"
+resvg = { version = "0.45", default-features = false }
+rfd = "0.18"
+smol = "2"
 serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+ureq = "3"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = { version = "5", default-features = false, features = ["async-io"] }
+
+[build-dependencies]
+ico = "0.6"
+resvg = { version = "0.45", default-features = false }
+winresource = "0.1"
 
 [dev-dependencies]
 tempfile.workspace = true
 
-[build-dependencies]
-glib-build-tools = "0.21"
+[features]
+# Links libheif in, so the release archives carry no copy of it.
+embedded-libheif = ["medianest-service/embedded-libheif"]
+# On Windows, loads the program's DLLs from the `lib` folder beside it, as
+# the release archive lays them out.
+lib-folder = []
 
 [lints]
 workspace = true

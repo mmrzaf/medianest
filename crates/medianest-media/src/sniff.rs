@@ -71,7 +71,14 @@ pub fn sniff(header: &[u8]) -> Option<Format> {
 fn ftyp_format(rest: &[u8]) -> Option<Format> {
     let major = rest.get(..4)?;
     let brands: Vec<&[u8]> = std::iter::once(major)
-        .chain(rest.get(8..).unwrap_or(&[]).chunks_exact(4))
+        .chain(
+            rest.get(8..)
+                .unwrap_or(&[])
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(<[u8; 4]>::as_slice),
+        )
         .collect();
     let has = |brand: &[u8]| brands.contains(&brand);
     if has(b"crx ") {

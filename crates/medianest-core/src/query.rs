@@ -1,10 +1,11 @@
-//! The search language used by the search bar and smart albums.
+//! The search language used by the search bar.
 //!
 //! A query is a list of terms that must all match. Terms are plain words or
 //! `key:value` filters, optionally negated with a leading `-`:
 //!
 //! ```text
 //! beach tag:family -tag:work is:fav rating>=4 date:2023-07 place:"New York"
+//! from:camera -from:chats is:trip is:dayout moment:12 trip:3
 //! ```
 //!
 //! Bare years (`2023`) and month names (`july`, `july 2023`) are understood as
@@ -16,7 +17,7 @@ use std::fmt;
 use chrono::{Datelike, Months, NaiveDate};
 use serde::{Deserialize, Serialize};
 
-use crate::{Format, MediaKind};
+use crate::{AssetSource, Format, MediaKind, MomentId, TripId};
 
 /// A parsed query. All terms must match.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -34,10 +35,9 @@ pub struct Term {
 /// A single condition on an asset.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Filter {
-    /// Words matched against names, tags, albums, cameras, places and captions.
+    /// Words matched against names, tags, cameras, places and captions.
     Text(String),
     Tag(String),
-    Album(String),
     /// A folder path fragment, matched against file locations.
     Folder(String),
     Camera(String),
@@ -61,6 +61,16 @@ pub enum Filter {
     Hidden,
     /// At least one file is missing or changed.
     Problem,
+    /// Whose photo it is: a camera's, a chat's, a screenshot and so on.
+    Source(AssetSource),
+    /// Part of a trip.
+    Trip,
+    /// Part of a day out.
+    DayOut,
+    /// In this moment.
+    InMoment(MomentId),
+    /// In one of this trip's moments.
+    InTrip(TripId),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -258,28 +268,27 @@ impl Query {
         while index < tokens.len() {
             let token = &tokens[index];
             // "july 2023" and "2023 july" read as one month.
-            if !token.negated && token.key.is_none() && !token.quoted {
-                if let Some(next) = tokens
+            if !token.negated
+                && token.key.is_none()
+                && !token.quoted
+                && let Some(next) = tokens
                     .get(index + 1)
                     .filter(|next| !next.negated && next.key.is_none() && !next.quoted)
-                {
-                    let pair = month_from_name(&token.value)
-                        .zip(plausible_year(&next.value))
-                        .or_else(|| {
-                            plausible_year(&token.value)
-                                .zip(month_from_name(&next.value))
-                                .map(|(y, m)| (m, y))
-                        });
-                    if let Some(range) =
-                        pair.and_then(|(month, year)| DateRange::month(year, month))
-                    {
-                        terms.push(Term {
-                            negated: false,
-                            filter: Filter::Date(range),
-                        });
-                        index += 2;
-                        continue;
-                    }
+            {
+                let pair = month_from_name(&token.value)
+                    .zip(plausible_year(&next.value))
+                    .or_else(|| {
+                        plausible_year(&token.value)
+                            .zip(month_from_name(&next.value))
+                            .map(|(y, m)| (m, y))
+                    });
+                if let Some(range) = pair.and_then(|(month, year)| DateRange::month(year, month)) {
+                    terms.push(Term {
+                        negated: false,
+                        filter: Filter::Date(range),
+                    });
+                    index += 2;
+                    continue;
                 }
             }
             if let Some(term) = token_to_term(token, today) {
@@ -375,7 +384,6 @@ impl fmt::Display for Term {
                 }
             }
             Filter::Tag(value) => write!(f, "tag:{}", quote_if_needed(value)),
-            Filter::Album(value) => write!(f, "album:{}", quote_if_needed(value)),
             Filter::Folder(value) => write!(f, "in:{}", quote_if_needed(value)),
             Filter::Camera(value) => write!(f, "camera:{}", quote_if_needed(value)),
             Filter::Place(value) => write!(f, "place:{}", quote_if_needed(value)),
@@ -406,6 +414,11 @@ impl fmt::Display for Term {
             Filter::Screenshot => f.write_str("is:screenshot"),
             Filter::Hidden => f.write_str("is:hidden"),
             Filter::Problem => f.write_str("is:problem"),
+            Filter::Source(source) => write!(f, "from:{}", source.key()),
+            Filter::Trip => f.write_str("is:trip"),
+            Filter::DayOut => f.write_str("is:dayout"),
+            Filter::InMoment(id) => write!(f, "moment:{id}"),
+            Filter::InTrip(id) => write!(f, "trip:{id}"),
         }
     }
 }
@@ -417,7 +430,6 @@ impl Term {
         let base = match &self.filter {
             Filter::Text(text) => format!("“{text}”"),
             Filter::Tag(value) => format!("Tag: {value}"),
-            Filter::Album(value) => format!("Album: {value}"),
             Filter::Folder(value) => format!("Folder: {value}"),
             Filter::Camera(value) => format!("Camera: {value}"),
             Filter::Place(value) => format!("Place: {value}"),
@@ -443,6 +455,11 @@ impl Term {
             Filter::Screenshot => "Screenshots".to_owned(),
             Filter::Hidden => "Hidden".to_owned(),
             Filter::Problem => "Has problems".to_owned(),
+            Filter::Source(source) => format!("From: {}", source.label()),
+            Filter::Trip => "Trips".to_owned(),
+            Filter::DayOut => "Day outs".to_owned(),
+            Filter::InMoment(_) => "Moment".to_owned(),
+            Filter::InTrip(_) => "Trip".to_owned(),
         };
         if self.negated {
             format!("Not {base}")
@@ -604,7 +621,6 @@ fn token_to_term(token: &Token, today: NaiveDate) -> Option<Term> {
     }
     let filter = match key {
         "tag" | "tags" | "#" => Filter::Tag(value.to_owned()),
-        "album" => Filter::Album(value.to_owned()),
         "in" | "folder" | "path" => Filter::Folder(value.to_owned()),
         "camera" | "device" => Filter::Camera(value.to_owned()),
         "place" | "location" | "near" => Filter::Place(value.to_owned()),
@@ -635,7 +651,21 @@ fn token_to_term(token: &Token, today: NaiveDate) -> Option<Term> {
             "screenshot" | "screenshots" => Filter::Screenshot,
             "hidden" => Filter::Hidden,
             "problem" | "problems" | "missing" | "broken" => Filter::Problem,
+            "trip" | "trips" => Filter::Trip,
+            "dayout" | "dayouts" | "day-out" | "day-outs" => Filter::DayOut,
             _ => return as_text(),
+        },
+        "from" | "source" => match AssetSource::from_key(&lower) {
+            Some(source) => Filter::Source(source),
+            None => return as_text(),
+        },
+        "moment" => match lower.parse() {
+            Ok(id) => Filter::InMoment(MomentId(id)),
+            Err(_) => return as_text(),
+        },
+        "trip" => match lower.parse() {
+            Ok(id) => Filter::InTrip(TripId(id)),
+            Err(_) => return as_text(),
         },
         "has" => match lower.as_str() {
             "location" | "gps" | "place" | "geo" => Filter::HasLocation,
@@ -745,7 +775,10 @@ mod tests {
             "date:2023 date:2021-07 date:2020-01-02 date:2019-01-01..2019-03-04",
             "is:video -is:live has:location -has:tags in:Pictures/Trips camera:Pixel",
             "month:july date:unknown date:uncertain is:raw format:heic is:hidden is:problem",
-            "\"2023\" \"tag:literal\" album:\"Summer 2024\"",
+            "\"2023\" \"tag:literal\"",
+            "from:camera -from:chats from:screenshot from:download from:scan from:unknown",
+            "is:trip -is:dayout moment:12 -trip:3 from:camera 2024 place:Rome",
+            "tag:dog -tag:\"night sky\"",
         ];
         for sample in samples {
             let first = parse(sample);
@@ -760,6 +793,51 @@ mod tests {
     }
 
     #[test]
+    fn understands_sources_moments_and_trips() {
+        assert_eq!(
+            filters("from:camera -from:Chats from:screenshots is:trip is:dayout moment:12 trip:3"),
+            vec![
+                (false, Filter::Source(AssetSource::Camera)),
+                (true, Filter::Source(AssetSource::Chats)),
+                (false, Filter::Source(AssetSource::Screenshot)),
+                (false, Filter::Trip),
+                (false, Filter::DayOut),
+                (false, Filter::InMoment(MomentId(12))),
+                (false, Filter::InTrip(TripId(3))),
+            ]
+        );
+        for source in AssetSource::ALL {
+            assert_eq!(
+                filters(&format!("from:{}", source.key())),
+                vec![(false, Filter::Source(*source))]
+            );
+        }
+        assert_eq!(
+            filters("from:phone"),
+            vec![(false, Filter::Text("from:phone".into()))]
+        );
+        assert_eq!(
+            filters("tag:Dog -tag:\"night sky\""),
+            vec![
+                (false, Filter::Tag("Dog".into())),
+                (true, Filter::Tag("night sky".into())),
+            ]
+        );
+        assert_eq!(
+            filters("moment:latest"),
+            vec![(false, Filter::Text("moment:latest".into()))]
+        );
+        assert_eq!(
+            filters("is:trip 2024 tag:family"),
+            vec![
+                (false, Filter::Trip),
+                (false, Filter::Date(DateRange::year(2024).expect("year"))),
+                (false, Filter::Tag("family".into())),
+            ]
+        );
+    }
+
+    #[test]
     fn labels_are_human_readable() {
         let query = parse("-tag:work date:2021-07 rating:5+ is:video");
         let labels: Vec<String> = query.terms.iter().map(Term::label).collect();
@@ -767,6 +845,9 @@ mod tests {
             labels,
             vec!["Not Tag: work", "July 2021", "5+ stars", "Videos"]
         );
+        let query = parse("-from:chats is:trip is:dayout");
+        let labels: Vec<String> = query.terms.iter().map(Term::label).collect();
+        assert_eq!(labels, vec!["Not From: Chats", "Trips", "Day outs"]);
     }
 
     #[test]

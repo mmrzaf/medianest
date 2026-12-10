@@ -1,0 +1,53 @@
+name: Windows build dependencies
+description: GStreamer (MSVC runtime and development files), pkg-config, and libheif from vcpkg.
+inputs:
+  gstreamer:
+    description: GStreamer version
+    default: "1.26.10"
+runs:
+  using: composite
+  steps:
+    - name: Cache the GStreamer installers
+      uses: actions/cache@v4
+      with:
+        path: ${{ runner.temp }}\gstreamer
+        key: gstreamer-msvc-${{ inputs.gstreamer }}
+
+    - name: Install GStreamer
+      shell: pwsh
+      run: |
+        $version = '${{ inputs.gstreamer }}'
+        $base = "https://gstreamer.freedesktop.org/data/pkg/windows/$version/msvc"
+        $folder = Join-Path $env:RUNNER_TEMP 'gstreamer'
+        New-Item -ItemType Directory -Force $folder | Out-Null
+        foreach ($package in 'gstreamer-1.0-msvc-x86_64', 'gstreamer-1.0-devel-msvc-x86_64') {
+          $msi = Join-Path $folder "$package-$version.msi"
+          if (-not (Test-Path $msi)) { Invoke-WebRequest "$base/$package-$version.msi" -OutFile $msi }
+          $install = Start-Process msiexec -Wait -PassThru -ArgumentList '/i', "`"$msi`"", '/qn', '/norestart', 'ADDLOCAL=ALL'
+          if ($install.ExitCode -ne 0) { throw "$package failed to install: $($install.ExitCode)" }
+        }
+        $root = [Environment]::GetEnvironmentVariable('GSTREAMER_1_0_ROOT_MSVC_X86_64', 'Machine').TrimEnd('\')
+        if (-not (Test-Path "$root\lib\pkgconfig\gstreamer-1.0.pc")) { throw "GStreamer is not in '$root'" }
+        "GSTREAMER_ROOT=$root" >> $env:GITHUB_ENV
+        "PKG_CONFIG_PATH=$root\lib\pkgconfig" >> $env:GITHUB_ENV
+        "$root\bin" >> $env:GITHUB_PATH
+
+    - name: Install pkg-config
+      shell: pwsh
+      run: choco install pkgconfiglite --yes --no-progress
+
+    - name: Cache vcpkg builds
+      uses: actions/cache@v4
+      with:
+        path: ~\AppData\Local\vcpkg\archives
+        key: vcpkg-libheif-${{ github.run_id }}
+        restore-keys: vcpkg-libheif-
+
+    - name: Build libheif
+      shell: pwsh
+      run: |
+        # Decoders only: the default features add x265, which is GPL.
+        & "$env:VCPKG_INSTALLATION_ROOT\vcpkg.exe" install 'libheif[core,libde265,dav1d]:x64-windows-static-md'
+        if ($LASTEXITCODE -ne 0) { throw 'vcpkg failed' }
+        "VCPKG_ROOT=$env:VCPKG_INSTALLATION_ROOT" >> $env:GITHUB_ENV
+        "VCPKGRS_TRIPLET=x64-windows-static-md" >> $env:GITHUB_ENV

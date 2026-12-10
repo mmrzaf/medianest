@@ -1,0 +1,14 @@
+Rust crates built into MediaNest
+================================
+
+MediaNest's program is built from the Rust crates below, each under the
+licence shown with it. Their source code is on crates.io.
+{{#each licenses}}
+
+--------------------------------------------------------------------------------
+{{{name}}}
+
+Used by: {{#each used_by}}{{crate.name}} {{crate.version}}{{#unless @last}}, {{/unless}}{{/each}}
+
+{{{text}}}
+{{/each}}
