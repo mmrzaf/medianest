@@ -3,8 +3,8 @@
 
 use std::path::PathBuf;
 
-use iced::widget::{column, row, toggler};
-use iced::{Alignment, Element, Length, Task};
+use iced::widget::{column, container, row, toggler};
+use iced::{Alignment, Element, Length, Padding, Task};
 use medianest_service::core::AssetId;
 use medianest_service::{ExportOptions, Library};
 
@@ -117,31 +117,41 @@ impl Export {
                     "Copies of the original files go to a folder you choose. The library is not \
                      changed."
                 ),
-                row![
-                    column![
-                        widgets::muted("Folder").size(theme::size::CAPTION),
-                        widgets::label(folder),
-                    ]
-                    .spacing(2)
-                    .width(Length::Fill),
-                    widgets::text_button(None, "Choose…", Some(Message::Choose), Kind::Secondary),
-                ]
-                .spacing(space::M)
-                .align_y(Alignment::Center),
-                column![
-                    switch(
-                        "Folders by Date",
-                        "Put files in year and month folders",
-                        self.folders_by_date,
-                        Message::FoldersByDate,
-                    ),
-                    switch(
-                        "Live Photo Videos",
-                        "Include the short video of each Live Photo",
-                        self.include_motion,
-                        Message::IncludeMotion,
-                    ),
-                ],
+                widgets::group(
+                    None,
+                    None,
+                    vec![
+                        container(
+                            row![
+                                column![widgets::label("Folder"), widgets::muted(folder)]
+                                    .spacing(2)
+                                    .width(Length::Fill),
+                                widgets::text_button(
+                                    None,
+                                    "Choose…",
+                                    Some(Message::Choose),
+                                    Kind::Secondary
+                                ),
+                            ]
+                            .spacing(space::L)
+                            .align_y(Alignment::Center),
+                        )
+                        .padding(Padding::from([10, 12]))
+                        .into(),
+                        switch(
+                            "Folders by Date",
+                            "Put files in year and month folders",
+                            self.folders_by_date,
+                            Message::FoldersByDate,
+                        ),
+                        switch(
+                            "Live Photo Videos",
+                            "Include the short video of each Live Photo",
+                            self.include_motion,
+                            Message::IncludeMotion,
+                        ),
+                    ],
+                ),
             ]
             .spacing(space::L),
             vec![
