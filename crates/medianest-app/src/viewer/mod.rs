@@ -986,7 +986,11 @@ impl Viewer {
                 .interaction(mouse::Interaction::Hidden)
                 .into();
         }
-        let mut layers = stack![stage, self.top_bar(item, window_width < info::BESIDE_FROM)];
+        let beside = window_width >= info::BESIDE_FROM;
+        // With the details below it, the picture has half the height: the
+        // controls hug its edges.
+        let short = self.info && !beside;
+        let mut layers = stack![stage, self.top_bar(item, !beside)];
         if item.has(flags::LIVE) && !item.has(flags::VIDEO) {
             layers = layers.push(
                 container(
@@ -1045,13 +1049,12 @@ impl Viewer {
                 .height(Length::Fill)
                 .align_bottom(Length::Fill)
                 .center_x(Length::Fill)
-                .padding(space::XL),
+                .padding(if short { space::S } else { space::XL }),
             );
         }
         if !self.info {
             return layers.into();
         }
-        let beside = window_width >= info::BESIDE_FROM;
         let panel = info::view(
             self.detail.as_deref(),
             self.detail_error.as_deref(),
@@ -1068,8 +1071,8 @@ impl Viewer {
             row![layers, panel].into()
         } else {
             column![
-                container(layers).height(Length::FillPortion(2)),
-                container(panel).height(Length::FillPortion(3)),
+                container(layers).height(Length::FillPortion(1)),
+                container(panel).height(Length::FillPortion(1)),
             ]
             .into()
         }
