@@ -166,8 +166,8 @@ impl Health {
                         Some(icons::WARNING),
                         issue.title.as_str(),
                         Some(issue.detail.clone()),
-                        Some(self.backup_button()),
                         None,
+                        (!self.backing_up).then_some(Message::BackUp),
                     ),
                 })
                 .collect();
@@ -279,28 +279,25 @@ impl Health {
                 )
             })
             .collect();
-        if backups.is_empty() {
-            backups.push(widgets::list_row(None, "No backups yet", None, None, None));
-        }
-        content = content.push(
-            column![
-                row![
-                    widgets::heading("Catalog Backups", size::BODY),
-                    Space::new().width(Length::Fill),
-                    self.backup_button()
-                ]
-                .align_y(Alignment::Center)
-                .padding(iced::Padding::from([0, 4])),
-                container(widgets::muted(
-                    "Backups keep your tags, dates and other changes. Your photos themselves are \
-                     files in the library folder; back that folder up with your usual backup \
-                     tool."
-                ))
-                .padding(iced::Padding::from([0, 4])),
-                widgets::group(None, None, backups),
-            ]
-            .spacing(space::S),
-        );
+        backups.push(widgets::list_row(
+            Some(icons::ADD),
+            if self.backing_up {
+                "Backing Up…"
+            } else {
+                "Back Up Now"
+            },
+            None,
+            None,
+            (!self.backing_up).then_some(Message::BackUp),
+        ));
+        content = content.push(widgets::group(
+            Some("Catalog Backups"),
+            Some(
+                "Backups keep your tags, dates and other changes. Your photos themselves are \
+                 files in the library folder; back that folder up with your usual backup tool.",
+            ),
+            backups,
+        ));
 
         let mut cache = vec![widgets::list_row(
             None,
@@ -355,20 +352,6 @@ impl Health {
             ));
         }
         content.into()
-    }
-
-    fn backup_button(&self) -> Element<'_, Message> {
-        widgets::text_button(
-            None,
-            if self.backing_up {
-                "Backing Up…"
-            } else {
-                "Back Up Now"
-            },
-            (!self.backing_up).then_some(Message::BackUp),
-            ButtonKind::Secondary,
-        )
-        .into()
     }
 }
 

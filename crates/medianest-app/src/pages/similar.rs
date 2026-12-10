@@ -229,13 +229,13 @@ impl Similar {
             column![
                 photos.wrap().vertical_spacing(space::M),
                 row![
+                    Space::new().width(Length::Fill),
                     widgets::text_button(
                         None,
                         "Not Similar",
                         Some(Message::NotSimilar(index)),
                         ButtonKind::Flat,
                     ),
-                    Space::new().width(Length::Fill),
                 ]
             ]
             .spacing(space::M),
