@@ -19,6 +19,8 @@ use crate::widgets::{self, Kind as ButtonKind};
 
 const MAX_WIDTH: f32 = 980.0;
 const CARD_WIDTH: f32 = 168.0;
+/// From this window width the trash button has room for its words.
+const LABELLED_FROM: f32 = 640.0;
 /// Groups shown at once; the rest come once these are handled.
 const SHOWN: usize = 60;
 
@@ -144,10 +146,10 @@ impl Similar {
 
     pub fn view<'a>(&'a self, context: Context<'a>) -> Element<'a, Message> {
         let chosen = self.chosen.len() as u64;
-        let header = widgets::back_header(
-            "Similar Photos".to_owned(),
-            None,
-            Message::Back,
+        let trash = (chosen > 0).then_some(Message::Trash);
+        let end: Element<'a, Message> = if context.window.width < LABELLED_FROM {
+            widgets::icon_button(icons::TRASH, "Trash the Chosen Photos", trash)
+        } else {
             widgets::text_button(
                 Some(icons::TRASH),
                 if chosen > 0 {
@@ -155,10 +157,12 @@ impl Similar {
                 } else {
                     "Trash".to_owned()
                 },
-                (chosen > 0).then_some(Message::Trash),
+                trash,
                 ButtonKind::Destructive,
-            ),
-        );
+            )
+            .into()
+        };
+        let header = widgets::back_header("Similar Photos".to_owned(), None, Message::Back, end);
         let body: Element<'a, Message> = match &self.loaded {
             None => widgets::empty(
                 icons::COPY,
