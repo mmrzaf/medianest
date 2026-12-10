@@ -4,9 +4,15 @@ MediaNest itself is released under the MIT License (see `LICENSE`). The
 release archives also carry the following, each under its own license.
 Their source code is available from their projects, and, for the libraries
 in the Linux archive, from the source packages of Debian 12, which the
-archive is built on. In the Linux archive, the full copyright and license
-text of each one is in this folder, under the name of its Debian package or
-project.
+archive is built on.
+
+The full copyright and license texts are in this folder. `rust-crates.txt`
+covers the Rust crates built into the program, whose source code is on
+crates.io. In the Linux archive, each library has a file named after its
+Debian package or project. In the Windows archive, `gstreamer` holds the
+texts of the official GStreamer build for Windows, which its DLLs come
+from, one folder per project; it names more projects than the archive
+carries. libheif, libde265 and dav1d have a file each.
 
 | Component | What it does in MediaNest | License |
 |---|---|---|
@@ -20,6 +26,8 @@ project.
 | dav1d, libaom, libvpx, Opus, Vorbis and Ogg | Decoding AV1, VP8, VP9, Opus and Vorbis | BSD licenses |
 | libheif | Reading HEIC and AVIF photos | LGPL 3.0 |
 | libde265 | Decoding HEIC photos | LGPL 3.0 |
+| SQLite | The catalog | Public domain |
+| Rust crates, such as iced, wgpu, rusqlite and image decoders | The program itself | MIT, Apache 2.0 and similar permissive licenses; one MPL 2.0 (`option-ext`) |
 | GeoNames data | Place names | CC BY 4.0 |
 | Natural Earth 1:110m land | The outline of land on the map | Public domain |
 

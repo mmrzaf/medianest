@@ -6,10 +6,10 @@
 # leans on the system only for what must match the machine: the C library,
 # graphics drivers, the display server and the sound server.
 #
-# Needs: cargo, cmake, patchelf, the GStreamer development files and plugins
-# (base, good, bad), libde265 and dav1d for libheif, and what
-# scripts/build-libav.sh needs. Build it on the oldest system the archive
-# should run on: its C library sets the floor.
+# Needs: cargo, cargo-about, cmake, patchelf, the GStreamer development
+# files and plugins (base, good, bad), libde265 and dav1d for libheif, and
+# what scripts/build-libav.sh needs. Build it on the oldest system the
+# archive should run on: its C library sets the floor.
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -163,6 +163,10 @@ libheif_sys=$(cargo metadata --format-version 1 --locked |
     grep -o '"manifest_path":"[^"]*/libheif-sys-[^"]*/Cargo.toml"' | head -n 1 |
     sed 's/^"manifest_path":"//; s/"$//')
 install -m 644 "$(dirname "$libheif_sys")/vendor/libheif/COPYING" "$licences/libheif-COPYING"
+# The Rust crates built into the program.
+cargo about generate --locked --fail --manifest-path crates/medianest-app/Cargo.toml \
+    --features embedded-libheif --target x86_64-unknown-linux-gnu \
+    -o "$licences/rust-crates.txt" about.hbs
 
 echo "==> packing"
 tar -C dist -czf "dist/$name.tar.gz" medianest

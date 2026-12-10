@@ -5,7 +5,7 @@
 # imports. Needs the GStreamer MSVC development files (GSTREAMER_ROOT is
 # their msvc_x86_64 folder), libheif from vcpkg as a static library
 # (`libheif[core,libde265,dav1d]:x64-windows-static-md`, so no GPL encoder
-# comes along), and the Visual Studio build tools.
+# comes along), the Visual Studio build tools, and cargo-about.
 $ErrorActionPreference = 'Stop'
 Set-Location (Join-Path $PSScriptRoot '..')
 
@@ -70,10 +70,28 @@ Write-Host '==> collecting DLLs'
 Add-Imports (Join-Path $stage 'medianest.exe')
 Get-ChildItem $plugins -Filter *.dll | ForEach-Object { Add-Imports $_.FullName }
 
-New-Item -ItemType Directory -Force (Join-Path $stage 'licenses') | Out-Null
+Write-Host '==> collecting licences'
+$licences = Join-Path $stage 'licenses'
+New-Item -ItemType Directory -Force $licences | Out-Null
 Copy-Item LICENSE (Join-Path $stage 'LICENSE.txt')
-Copy-Item data\fonts\OFL.txt (Join-Path $stage 'licenses\Inter-OFL.txt')
-Copy-Item data\third-party.md (Join-Path $stage 'licenses\third-party.md')
+Copy-Item data\fonts\OFL.txt (Join-Path $licences 'Inter-OFL.txt')
+Copy-Item data\third-party.md (Join-Path $licences 'third-party.md')
+# The licence texts of the GStreamer build the DLLs come from, one folder
+# per project; the development files carry them.
+$gstreamerLicences = Join-Path $gstreamer 'share\licenses'
+if (-not (Get-ChildItem $gstreamerLicences -Recurse -File -ErrorAction SilentlyContinue)) {
+    throw "GStreamer's licence texts are not in '$gstreamerLicences'"
+}
+Copy-Item -Recurse $gstreamerLicences (Join-Path $licences 'gstreamer')
+# The copyright of each library vcpkg built into the program.
+$ports = Join-Path $env:VCPKG_ROOT "installed\$env:VCPKGRS_TRIPLET\share"
+foreach ($port in 'libheif', 'libde265', 'dav1d') {
+    Copy-Item (Join-Path $ports "$port\copyright") (Join-Path $licences "$port.txt")
+}
+# The Rust crates built into the program.
+cargo about generate --locked --fail --manifest-path crates\medianest-app\Cargo.toml `
+    --target x86_64-pc-windows-msvc -o (Join-Path $licences 'rust-crates.txt') about.hbs
+if ($LASTEXITCODE -ne 0) { throw 'cargo-about failed' }
 
 Write-Host '==> packing'
 Compress-Archive -Path $stage -DestinationPath "dist\$name.zip"

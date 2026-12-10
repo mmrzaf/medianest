@@ -10,6 +10,8 @@ on:
     paths:
       - .github/workflows/release.yml
       - .github/actions/windows-deps/**
+      - about.hbs
+      - about.toml
       - scripts/build-libav.sh
       - scripts/check-archive.py
       - scripts/package-linux.sh
@@ -42,6 +44,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
 
       - uses: Swatinem/rust-cache@v2
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-about
 
       - name: Reuse the FFmpeg and libav plugin built for this script
         uses: actions/cache@v4
@@ -95,6 +101,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
 
       - uses: Swatinem/rust-cache@v2
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-about
 
       - name: Package
         shell: pwsh
