@@ -425,10 +425,13 @@ fn a_set_aside_original_stays_where_it_is_when_its_name_is_taken_and_the_copy_is
         .remove(0);
     assert_eq!(operation.state, OperationState::NeedsReview);
     assert!(
-        operation
-            .error
-            .expect("reason")
-            .contains(&aside.display().to_string()),
+        operation.error.expect("reason").contains(
+            &aside
+                .file_name()
+                .expect("a name")
+                .to_string_lossy()
+                .into_owned()
+        ),
         "the review says where the original is"
     );
 }

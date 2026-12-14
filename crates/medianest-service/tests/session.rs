@@ -370,6 +370,16 @@ fn photos_known_only_from_a_linked_folder_can_be_imported_into_the_library() {
 
     import_card(&session, &linked, ImportMode::Copy);
     assert_eq!(managed_files(&session).len(), 1);
+    // A linked file is hashed in the background; until then the import may
+    // have made a second asset, which that check merges into the first.
+    wait_until("background hashing", || {
+        session
+            .library
+            .read(|db| db.stats())
+            .unwrap()
+            .unverified_files
+            == 0
+    });
     assert_eq!(
         session.timeline("").len(),
         1,
