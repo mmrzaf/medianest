@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Installers.** Releases carry a Windows installer (per user, Start menu
+  entry, uninstaller) beside the zip, an `install.sh` for Linux that
+  installs, updates and removes MediaNest under `~/.local`, and a
+  `SHA256SUMS` file for everything. The release workflow installs both and
+  decodes a photo and a video with the installed copy before drafting.
 - **Pictures no longer blink.** A page showing more cards than the picture
   cache holds, such as Home after scrolling through a few years, decoded the
   same thumbnails again and again. The cache now keeps what is on screen,

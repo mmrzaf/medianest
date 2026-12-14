@@ -91,6 +91,24 @@ jobs:
           tar -C /tmp -xzf dist/medianest-*-linux-x86_64.tar.gz
           python3 scripts/check-archive.py /tmp/medianest/medianest crates/medianest-media/tests/fixtures
 
+      - name: Install with the script, decode with the installed copy, and remove it
+        run: |
+          apt-get install --yes --no-install-recommends curl
+          # A folder laid out like the releases page.
+          releases=/tmp/releases
+          mkdir -p "$releases/latest/download"
+          cp dist/medianest-*-linux-x86_64.tar.gz "$releases/latest/download/"
+          (cd "$releases/latest/download" && sha256sum * > SHA256SUMS)
+          export HOME=/tmp/home MEDIANEST_RELEASES_URL="file://$releases"
+          mkdir -p "$HOME"
+          scripts/install.sh
+          python3 scripts/check-archive.py "$HOME/.local/bin/medianest" crates/medianest-media/tests/fixtures
+          test -f "$HOME/.local/share/applications/medianest.desktop"
+          scripts/install.sh --uninstall
+          test ! -e "$HOME/.local/bin/medianest"
+          test ! -e "$HOME/.local/share/medianest"
+          test ! -e "$HOME/.local/share/applications/medianest.desktop"
+
   windows:
     runs-on: windows-latest
     steps:
@@ -118,10 +136,35 @@ jobs:
           & $python scripts/check-archive.py dist\medianest\medianest.exe crates/medianest-media/tests/fixtures
           if ($LASTEXITCODE -ne 0) { throw 'the archive check failed' }
 
+      - name: Build the installer
+        shell: pwsh
+        run: |
+          choco install innosetup --yes --no-progress
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.*)"').Matches[0].Groups[1].Value
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DVersion=$version" scripts\windows-installer.iss
+          if ($LASTEXITCODE -ne 0) { throw 'the installer build failed' }
+
+      - name: Install silently, decode with the installed copy, and uninstall
+        shell: pwsh
+        run: |
+          $python = (Get-Command python).Source
+          $setup = (Get-ChildItem dist -Filter 'medianest-*-setup.exe').FullName
+          $target = Join-Path $env:RUNNER_TEMP 'MediaNest'
+          $install = Start-Process $setup -Wait -PassThru -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=`"$target`""
+          if ($install.ExitCode -ne 0) { throw "the installer failed: $($install.ExitCode)" }
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          & $python scripts/check-archive.py (Join-Path $target 'medianest.exe') crates/medianest-media/tests/fixtures
+          if ($LASTEXITCODE -ne 0) { throw 'the installed copy failed the check' }
+          $uninstall = Start-Process (Join-Path $target 'unins000.exe') -Wait -PassThru -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'
+          if ($uninstall.ExitCode -ne 0) { throw "the uninstaller failed: $($uninstall.ExitCode)" }
+          if (Test-Path (Join-Path $target 'medianest.exe')) { throw 'the uninstaller left the program behind' }
+
       - uses: actions/upload-artifact@v4
         with:
           name: windows
-          path: dist/medianest-*-windows-x86_64.zip
+          path: |
+            dist/medianest-*-windows-x86_64.zip
+            dist/medianest-*-windows-x86_64-setup.exe
           if-no-files-found: error
 
   draft:
@@ -144,6 +187,10 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           version="${TAG#v}"
+          # The installer script learns here where releases are published.
+          sed "s|@RELEASES_URL@|${{ github.server_url }}/${{ github.repository }}/releases|" \
+            scripts/install.sh > dist/install.sh
+          (cd dist && sha256sum -- * > SHA256SUMS)
           awk -v heading="## $version" '
             index($0, heading) == 1 { found = 1; next }
             found && /^## / { exit }
