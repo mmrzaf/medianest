@@ -6,7 +6,7 @@
 #   install.sh --uninstall      remove the program
 #
 # It downloads the Linux archive of a release, checks it against the
-# release's SHA256SUMS, unpacks it to ~/.local/share/medianest, links
+# release's SHA256SUMS, unpacks it to ~/.local/opt/medianest, links
 # `medianest` into ~/.local/bin and adds the applications-menu entry.
 # Libraries, settings and caches are never touched, also by --uninstall.
 #
@@ -16,8 +16,10 @@
 set -eu
 
 releases=${MEDIANEST_RELEASES_URL:-@RELEASES_URL@}
+# The program lives in opt, apart from the data folder MediaNest keeps its
+# downloaded models in: replacing or removing the program must never reach it.
 data=${XDG_DATA_HOME:-$HOME/.local/share}
-dest=$data/medianest
+dest=$HOME/.local/opt/medianest
 bin=$HOME/.local/bin
 version=latest
 remove=no
@@ -47,7 +49,13 @@ while [ $# -gt 0 ]; do
     esac
 done
 
+# Only a folder that holds a MediaNest program is ever replaced or removed.
+ours() { [ -x "$1/lib/medianest" ]; }
+
 if [ "$remove" = yes ]; then
+    if [ -e "$dest" ] && ! ours "$dest"; then
+        die "$dest does not hold a MediaNest program; nothing was removed"
+    fi
     # The link only if it is ours; the menu entry and icon that
     # install-desktop-entry, from the archive, wrote.
     if [ -L "$bin/medianest" ] && [ "$(readlink "$bin/medianest")" = "$dest/medianest" ]; then
@@ -92,9 +100,13 @@ else
     base=$releases/download/v$version
 fi
 
+if [ -e "$dest" ] && ! ours "$dest"; then
+    die "$dest exists and does not hold a MediaNest program; move it away first"
+fi
+
 # Staged beside the destination so the last step is a rename.
-mkdir -p "$data"
-work=$(mktemp -d "$data/.medianest-install.XXXXXX")
+mkdir -p "$(dirname "$dest")"
+work=$(mktemp -d "$(dirname "$dest")/.medianest-install.XXXXXX")
 trap 'rm -rf "$work"' EXIT INT TERM
 
 say "Looking up the release..."

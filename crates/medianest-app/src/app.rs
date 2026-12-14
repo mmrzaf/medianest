@@ -262,6 +262,15 @@ impl App {
     }
 
     fn update(&mut self, message: Message) -> Task<Message> {
+        let task = self.handle(message);
+        let dark = self.mode() == Mode::Dark;
+        if let Screen::Library(view) = &mut self.screen {
+            view.set_dark_map(dark);
+        }
+        task
+    }
+
+    fn handle(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::SystemTheme(mode) => {
                 if mode != Mode::None {

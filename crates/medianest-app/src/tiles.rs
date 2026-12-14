@@ -9,6 +9,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -72,6 +73,8 @@ impl TileId {
 pub struct Loaded {
     pub id: TileId,
     pub pixels: Option<Pixels>,
+    /// Whether the pixels were darkened for the dark theme.
+    pub dark: bool,
 }
 
 #[derive(Debug, Default)]
@@ -84,6 +87,8 @@ struct Queue {
 struct Shared {
     queue: Mutex<Queue>,
     ready: Condvar,
+    /// Tiles are made dark as they are decoded, for the dark theme.
+    dark: AtomicBool,
 }
 
 #[derive(Debug)]
@@ -211,8 +216,30 @@ impl Tiles {
         }
     }
 
+    /// Switches the map between its light and dark look. Tiles made for the
+    /// other look are dropped and fetched again, from disk once they have
+    /// been downloaded.
+    pub fn set_dark(&mut self, dark: bool) {
+        if self.shared.dark.swap(dark, Ordering::Relaxed) == dark {
+            return;
+        }
+        self.shared
+            .queue
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .wanted
+            .clear();
+        self.entries.clear();
+        self.pending.get_mut().clear();
+        self.failed.clear();
+    }
+
     pub fn receive(&mut self, loaded: Loaded) {
         self.pending.get_mut().remove(&loaded.id);
+        // Made for the look the map had before: asked for again, in the new.
+        if loaded.dark != self.shared.dark.load(Ordering::Relaxed) {
+            return;
+        }
         match loaded.pixels {
             Some(pixels) => {
                 let now = self.clock.get() + 1;
@@ -291,10 +318,11 @@ fn worker(
                     .unwrap_or_else(PoisonError::into_inner);
             }
         };
-        let pixels = fetch(id, root, agent)
+        let dark = shared.dark.load(Ordering::Relaxed);
+        let pixels = fetch(id, root, agent, dark)
             .inspect_err(|error| tracing::debug!(?id, %error, "map tile unavailable"))
             .ok();
-        if sender.send_blocking(Loaded { id, pixels }).is_err() {
+        if sender.send_blocking(Loaded { id, pixels, dark }).is_err() {
             return;
         }
     }
@@ -302,20 +330,28 @@ fn worker(
 
 /// The tile from disk while fresh, else from the server, else from disk
 /// however old.
-fn fetch(id: TileId, root: &Path, agent: &ureq::Agent) -> std::io::Result<Pixels> {
+fn fetch(id: TileId, root: &Path, agent: &ureq::Agent, dark: bool) -> std::io::Result<Pixels> {
+    let decode = |bytes: &[u8]| {
+        decode_png(bytes).map(|mut pixels| {
+            if dark {
+                darken(&mut pixels.rgba);
+            }
+            pixels
+        })
+    };
     let path = id.path(root);
     let age = std::fs::metadata(&path)
         .and_then(|meta| meta.modified())
         .ok()
         .and_then(|modified| SystemTime::now().duration_since(modified).ok());
     if age.is_some_and(|age| age < FRESH_FOR)
-        && let Ok(pixels) = std::fs::read(&path).and_then(|bytes| decode_png(&bytes))
+        && let Ok(pixels) = std::fs::read(&path).and_then(|bytes| decode(&bytes))
     {
         return Ok(pixels);
     }
     match download(id, agent) {
         Ok(bytes) => {
-            let pixels = decode_png(&bytes)?;
+            let pixels = decode(&bytes)?;
             store(&path, &bytes);
             Ok(pixels)
         }
@@ -375,6 +411,22 @@ fn prune(root: &Path, budget: u64) {
         if std::fs::remove_file(&path).is_ok() {
             total -= size;
         }
+    }
+}
+
+/// The map in the dark: every color inverted, then its hue turned half way
+/// round, so water stays blue and parks green while the light ground and
+/// white roads become dark ones. The usual way to darken a light map.
+fn darken(rgba: &mut [u8]) {
+    // Blacks are lifted to charcoal, close to the app's own dark surfaces.
+    let (as_f32, to_u8) = (f32::from, |value: f32| {
+        (value * 0.8 + 26.0).round().clamp(0.0, 255.0) as u8
+    });
+    for pixel in rgba.as_chunks_mut::<4>().0 {
+        let [r, g, b] = [255 - pixel[0], 255 - pixel[1], 255 - pixel[2]].map(as_f32);
+        pixel[0] = to_u8(-0.574 * r + 1.430 * g + 0.144 * b);
+        pixel[1] = to_u8(0.426 * r + 0.430 * g + 0.144 * b);
+        pixel[2] = to_u8(0.426 * r + 1.430 * g - 0.856 * b);
     }
 }
 
@@ -515,6 +567,7 @@ mod tests {
                 height: 1,
                 rgba: vec![0; 4],
             }),
+            dark: false,
         });
         tiles.want([tile(9)]);
         assert!(queued(&tiles).is_empty());
@@ -538,6 +591,7 @@ mod tests {
         tiles.receive(Loaded {
             id: tile(1),
             pixels: None,
+            dark: false,
         });
         tiles.want([tile(1)]);
         assert!(queued(&tiles).is_empty(), "not straight away");
@@ -578,5 +632,38 @@ mod tests {
         assert!(new.exists());
         prune(dir.path(), 150);
         assert!(new.exists(), "already within budget: nothing more goes");
+    }
+
+    #[test]
+    fn a_light_map_turns_dark_and_keeps_its_colors_apart() {
+        // The ground, the water and a road, as the map draws them.
+        let mut pixels = [242, 239, 233, 255, 170, 211, 223, 128, 255, 255, 255, 255];
+        darken(&mut pixels);
+        let luma = |p: &[u8]| (u32::from(p[0]) * 3 + u32::from(p[1]) * 6 + u32::from(p[2])) / 10;
+        assert!(luma(&pixels[0..4]) < 50, "the ground is dark: {pixels:?}");
+        assert!(luma(&pixels[8..12]) < 30, "a white road is the darkest");
+        assert!(pixels[6] > pixels[4], "water stays blue: {pixels:?}");
+        assert_eq!(pixels[7], 128, "transparency is kept");
+    }
+
+    #[test]
+    fn tiles_made_for_the_other_look_are_dropped_and_asked_for_again() {
+        let mut tiles = idle();
+        tiles.want([tile(1)]);
+        tiles.set_dark(true);
+        assert!(queued(&tiles).is_empty(), "the old queue goes");
+        // A fetch that began before the switch arrives in the old look.
+        tiles.receive(Loaded {
+            id: tile(1),
+            pixels: Some(Pixels {
+                width: 1,
+                height: 1,
+                rgba: vec![0; 4],
+            }),
+            dark: false,
+        });
+        assert!(tiles.get(tile(1)).is_none());
+        tiles.want([tile(1)]);
+        assert_eq!(queued(&tiles), vec![tile(1)]);
     }
 }

@@ -100,13 +100,16 @@ jobs:
           cp dist/medianest-*-linux-x86_64.tar.gz "$releases/latest/download/"
           (cd "$releases/latest/download" && sha256sum * > SHA256SUMS)
           export HOME=/tmp/home MEDIANEST_RELEASES_URL="file://$releases"
-          mkdir -p "$HOME"
+          # What MediaNest keeps in its data folder is never the installer's.
+          mkdir -p "$HOME/.local/share/medianest/models"
+          echo model > "$HOME/.local/share/medianest/models/kept"
           scripts/install.sh
           python3 scripts/check-archive.py "$HOME/.local/bin/medianest" crates/medianest-media/tests/fixtures
           test -f "$HOME/.local/share/applications/medianest.desktop"
           scripts/install.sh --uninstall
           test ! -e "$HOME/.local/bin/medianest"
-          test ! -e "$HOME/.local/share/medianest"
+          test ! -e "$HOME/.local/opt/medianest"
+          test "$(cat "$HOME/.local/share/medianest/models/kept")" = model
           test ! -e "$HOME/.local/share/applications/medianest.desktop"
 
   windows:

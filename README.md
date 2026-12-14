@@ -51,10 +51,10 @@ and cameras make, and it needs no account.
 Everything is on the project's Releases page, with a `SHA256SUMS` file for
 checking what you download.
 
-**Windows 10 or 11 (64-bit).** Run `medianest-1.1.0-windows-x86_64-setup.exe`.
+**Windows 10 or 11 (64-bit).** Run `medianest-1.1.1-windows-x86_64-setup.exe`.
 It installs for you alone, needs no administrator rights, and adds MediaNest
 to the Start menu; Windows lists it under Installed apps for removal. The
-zip, `medianest-1.1.0-windows-x86_64.zip`, is the same program to unzip
+zip, `medianest-1.1.1-windows-x86_64.zip`, is the same program to unzip
 anywhere and run as `medianest.exe`. The program is not signed, so the first
 time Windows may say "Windows protected your PC": choose **More info**, then
 **Run anyway**.
@@ -64,7 +64,7 @@ which downloads the archive, checks it against `SHA256SUMS`, and installs it
 under `~/.local` with an applications-menu entry. Run it again to update;
 `install.sh --uninstall` removes the program and leaves your libraries and
 settings. Read it first if you like: it is short. Or unpack
-`medianest-1.1.0-linux-x86_64.tar.gz` yourself and run `medianest/medianest`;
+`medianest-1.1.1-linux-x86_64.tar.gz` yourself and run `medianest/medianest`;
 `medianest/install-desktop-entry` adds it to your applications menu.
 
 Uninstalling never touches a library.
