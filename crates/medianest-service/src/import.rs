@@ -254,10 +254,11 @@ impl Library {
             let needs_hash =
                 !library_candidates.is_empty() || by_size.get(&size).copied().unwrap_or(0) > 1;
             if needs_hash && let Ok((hash, _)) = medianest_vault::hash_file(&path, control) {
-                let in_library = library_candidates
-                    .iter()
-                    .any(|location| location.file.hash == Some(hash))
-                    || self.read(|db| db.asset_by_hash(&hash))?.is_some();
+                // Known to the catalog is not the same as stored: only a
+                // managed copy found intact on disk makes an item a duplicate.
+                // Content known only from a linked folder, or whose library
+                // copy is missing or damaged, is imported.
+                let in_library = self.vault().holds_content(&hash).map_err(Error::from)?;
                 if in_library {
                     state = ImportItemState::AlreadyInLibrary;
                 } else if let std::collections::hash_map::Entry::Vacant(slot) =

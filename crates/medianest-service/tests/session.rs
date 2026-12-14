@@ -247,6 +247,136 @@ fn import_plans_show_what_will_happen_and_imports_follow_them() {
     );
 }
 
+fn import_card(session: &Session, card: &Path, mode: ImportMode) -> medianest_service::ImportPlan {
+    let plan = session
+        .library
+        .plan_import(
+            std::slice::from_ref(&card.to_path_buf()),
+            &Control::new(),
+            &|_, _| {},
+        )
+        .expect("plan");
+    let kept = plan.clone();
+    let job = session.library.import(plan, ImportOptions { mode });
+    session.library.wait_for_job(job).expect("job");
+    kept
+}
+
+fn managed_files(session: &Session) -> Vec<PathBuf> {
+    fn walk(dir: &Path, found: &mut Vec<PathBuf>) {
+        for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                walk(&path, found);
+            } else if !entry.file_name().to_string_lossy().starts_with('.') {
+                found.push(path);
+            }
+        }
+    }
+    let mut found = Vec::new();
+    walk(&session.library.layout().media(), &mut found);
+    found
+}
+
+#[test]
+fn a_lost_library_copy_is_imported_again_not_called_a_duplicate() {
+    let session = Session::new();
+    let card = session.folder("Card");
+    photo(&card.join("IMG_20240510_180000.png"), 30);
+    import_card(&session, &card, ImportMode::Copy);
+    let lost = managed_files(&session).remove(0);
+    fs::remove_file(&lost).expect("deleted by another program");
+
+    let plan = session
+        .library
+        .plan_import(std::slice::from_ref(&card), &Control::new(), &|_, _| {})
+        .expect("plan");
+    assert_eq!(plan.already_in_library, 0, "{plan:#?}");
+    assert_eq!(plan.new_count, 1);
+
+    import_card(&session, &card, ImportMode::Copy);
+    assert_eq!(managed_files(&session), vec![lost.clone()]);
+    assert_eq!(
+        fs::read(&lost).expect("read"),
+        fs::read(card.join("IMG_20240510_180000.png")).expect("read")
+    );
+    assert_eq!(session.timeline("").len(), 1, "still one photo");
+}
+
+#[test]
+fn a_damaged_library_copy_is_imported_again_next_to_it() {
+    let session = Session::new();
+    let card = session.folder("Card");
+    photo(&card.join("IMG_20240510_180000.png"), 31);
+    import_card(&session, &card, ImportMode::Copy);
+    let damaged = managed_files(&session).remove(0);
+    let mut bytes = fs::read(&damaged).expect("read");
+    let last = bytes.len() - 1;
+    bytes[last] ^= 0xFF;
+    fs::write(&damaged, &bytes).expect("damage");
+
+    let plan = session
+        .library
+        .plan_import(std::slice::from_ref(&card), &Control::new(), &|_, _| {})
+        .expect("plan");
+    assert_eq!(plan.new_count, 1, "{plan:#?}");
+
+    import_card(&session, &card, ImportMode::Copy);
+    assert_eq!(fs::read(&damaged).expect("kept for inspection"), bytes);
+    let files = managed_files(&session);
+    assert_eq!(files.len(), 2);
+    assert!(files.iter().any(|path| {
+        fs::read(path)
+            .is_ok_and(|read| read == fs::read(card.join("IMG_20240510_180000.png")).unwrap())
+    }));
+    assert_eq!(session.timeline("").len(), 1);
+}
+
+#[test]
+fn moving_a_photo_whose_library_copy_was_lost_keeps_it_in_the_library() {
+    let session = Session::new();
+    let card = session.folder("Card");
+    photo(&card.join("IMG_20240510_180000.png"), 32);
+    import_card(&session, &card, ImportMode::Copy);
+    fs::remove_file(managed_files(&session).remove(0)).expect("lost");
+
+    import_card(&session, &card, ImportMode::Move);
+
+    assert_eq!(
+        managed_files(&session).len(),
+        1,
+        "a copy is back in the library"
+    );
+    assert!(
+        !card.join("IMG_20240510_180000.png").exists() || managed_files(&session).len() == 1,
+        "the original goes only once a copy exists"
+    );
+}
+
+#[test]
+fn photos_known_only_from_a_linked_folder_can_be_imported_into_the_library() {
+    let session = Session::new();
+    let linked = session.folder("Linked");
+    photo(&linked.join("IMG_20240510_180000.png"), 33);
+    let (_, job) = session.library.add_folder(&linked).expect("add folder");
+    session.library.wait_for_job(job).expect("job");
+    assert_eq!(session.timeline("").len(), 1);
+
+    let plan = session
+        .library
+        .plan_import(std::slice::from_ref(&linked), &Control::new(), &|_, _| {})
+        .expect("plan");
+    assert_eq!(plan.new_count, 1, "{plan:#?}");
+
+    import_card(&session, &linked, ImportMode::Copy);
+    assert_eq!(managed_files(&session).len(), 1);
+    assert_eq!(
+        session.timeline("").len(),
+        1,
+        "the same photo, not a second one"
+    );
+}
+
 #[test]
 fn moves_are_approved_through_the_review_inbox() {
     let session = Session::new();

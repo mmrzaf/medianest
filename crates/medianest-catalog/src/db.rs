@@ -11,7 +11,7 @@ use medianest_core::{
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, params, params_from_iter};
 
 use crate::convert::{
-    ASSET_COLUMNS, FILE_COLUMNS, OPERATION_COLUMNS, asset_from_row, file_from_row,
+    ASSET_COLUMNS, FILE_COLUMNS, OPERATION_COLUMNS, asset_from_row, file_from_row, i64_of,
     operation_from_row, review_kind, review_state, source_kind, source_status, u64_of,
 };
 use crate::recognition::phrases_of;
@@ -325,7 +325,7 @@ impl Db {
     pub fn files_with_size(&self, size: u64) -> Result<Vec<FileLocation>> {
         let sql = Self::location_sql("WHERE f.size = ?");
         let mut statement = self.conn.prepare_cached(&sql)?;
-        let rows = statement.query_map([crate::convert::i64_of(size)], Self::location_from_row)?;
+        let rows = statement.query_map([i64_of(size)], Self::location_from_row)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
@@ -441,6 +441,24 @@ impl Db {
         let sql = format!(
             "SELECT a.id {} {} LIMIT 1",
             compiled.from_where, compiled.order_by
+        );
+        Ok(self
+            .conn
+            .query_row(&sql, params_from_iter(compiled.params.iter()), |row| {
+                row.get(0).map(AssetId)
+            })
+            .optional()?)
+    }
+
+    /// The asset at `position` (from 0) in a view's display order, without
+    /// loading the assets before it: pictures picked out of a large view.
+    pub fn view_id_at(&self, view: &View, position: u64) -> Result<Option<AssetId>> {
+        let compiled = compile(view);
+        let sql = format!(
+            "SELECT a.id {} {} LIMIT 1 OFFSET {}",
+            compiled.from_where,
+            compiled.order_by,
+            i64_of(position)
         );
         Ok(self
             .conn

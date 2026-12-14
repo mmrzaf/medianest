@@ -137,6 +137,28 @@ fn timeline_orders_by_capture_time_and_puts_unknown_last() {
 }
 
 #[test]
+fn a_position_in_a_view_is_found_without_loading_the_rest() {
+    let mut fx = Fixture::new();
+    let ids: Vec<AssetId> = (1..=5)
+        .map(|day| {
+            fx.add(
+                &format!("a/{day}.jpg"),
+                &metadata(Format::Jpeg, &format!("2024-01-0{day} 09:30")),
+                None,
+            )
+        })
+        .collect();
+    let view = View::library().sorted(Sort::OldestFirst);
+    for (position, id) in ids.iter().enumerate() {
+        assert_eq!(
+            fx.writer.view_id_at(&view, position as u64).expect("at"),
+            Some(*id)
+        );
+    }
+    assert_eq!(fx.writer.view_id_at(&view, 5).expect("past the end"), None);
+}
+
+#[test]
 fn exact_copies_become_one_asset_with_two_files() {
     let mut fx = Fixture::new();
     let hash = [7u8; 32];
