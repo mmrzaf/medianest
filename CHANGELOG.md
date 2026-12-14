@@ -12,6 +12,9 @@
   Preferences, and after installing 1.1.1 delete the old program files in
   `~/.local/share/medianest`.
 
+- **The map is dark in the dark theme.** The street map was drawn in its
+  light colors whatever the theme; its tiles are now darkened as they load,
+  and change when the theme does.
 - **Two tests that failed on some machines** now wait for the background
   check of new files and compare paths by file name.
 

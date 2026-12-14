@@ -1078,6 +1078,11 @@ impl LibraryView {
 
     // ----- view ------------------------------------------------------------------
 
+    /// Lets the map follow the theme.
+    pub fn set_dark_map(&mut self, dark: bool) {
+        self.tiles.set_dark(dark);
+    }
+
     pub fn view<'a>(&'a self, config: &'a Config) -> Element<'a, Message> {
         let mut content: Element<'a, Message> = match (&self.viewer, self.pages.last()) {
             (Some((_, viewer)), _) => viewer
