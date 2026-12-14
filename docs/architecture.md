@@ -74,6 +74,47 @@ without following links, renaming without replacing, making directory
 changes durable) is in `platform.rs`; the rest is written once. A library
 belongs to the system that created it and is refused on the other.
 
+Invariants the vault keeps, and what it cannot promise:
+
+- **An original is destroyed in one function, `remove_aside`.** It runs only
+  for the file that was set aside, and only after the library's copy has been
+  read again (or still has the stamp it had when this operation read it). A
+  move finishing, the user approving and crash recovery all end there. If
+  either check fails the original goes back under its own name; if that name
+  is taken it stays aside and a review says where it is.
+- **A catalog record is a claim.** Whether the library holds some content is
+  decided by looking at the managed copy (`intact_copy`): missing files are
+  marked missing, files with other bytes changed. A file is never catalogued
+  under an asset whose record merely occupied its name.
+- **No rename replaces.** One kernel operation checks and renames
+  (`RENAME_NOREPLACE`, `MoveFileExW` without the replace flag) or, where a
+  Linux filesystem lacks it, a hard link followed by removing the old name.
+  A crash in between leaves two names for one file, which recovery finishes
+  by its journaled identity. A Linux filesystem that
+  can do neither (some FAT mounts) refuses the import.
+- **Not guaranteed:** another program that changes a file between our check
+  and our next step. Stamps (device, inode, size, times) and content hashes
+  narrow that to reads and writes in the same instant, and every destructive
+  step re-checks them, but no filesystem lets a program lock out the others.
+  Network filesystems are refused for libraries for the same reason.
+
+### Not yet run on Windows
+
+The Windows side of `platform.rs` is compiled and linted from Linux but has
+never been executed. Before relying on moves there, on a throwaway NTFS
+library, check that:
+
+- a no-replace rename onto an existing name fails with `AlreadyExists` and
+  leaves both files alone, including when two imports race for one name;
+- a move of a file with a second hard link, one on another volume, and one
+  held open by another program all end in a verified copy and a removed or
+  kept original, never a lost one;
+- importing into an exFAT or FAT32 library works (the rename needs no hard
+  link there) and a path over 260 characters, a Unicode name and a junction
+  inside a linked folder behave as on Linux;
+- `cargo test -p medianest-vault` passes, in particular the crash-at-every-
+  checkpoint suite.
+
 ## medianest-service
 
 A `Library` is an open library for the length of a session: the lock, the
@@ -131,16 +172,23 @@ selection, undo and the notes at the bottom.
 - `grid/` is the photo grid: one custom widget that lays out and draws every
   tile instead of creating a widget per photo. Layout is pure computation,
   tested separately, and takes a few milliseconds for 100,000 items.
-- `thumbnails.rs` decodes thumbnails on worker threads; only what is on
-  screen (and a screen ahead) is queued, and decoded pictures are kept
-  within a memory budget. Hovering a video shows frames from its cached
-  filmstrip, fetched one at a time for the tile the pointer rests on.
+- `thumbnails.rs` decodes thumbnails on worker threads. A page says what it
+  shows, nearest first, and each call replaces the last: what is on screen
+  is protected from eviction, what was queued for a view that is gone is
+  dropped, and a demand beyond the memory budget is cut at the budget. A
+  decoded picture is uploaded to the graphics card before it is shown, and
+  the upload is held while it is on screen, because iced forgets every image
+  not drawn in the last frame and draws nothing for large ones until they
+  have been uploaded. A rewritten thumbnail replaces the old picture in one
+  step. Hovering a video shows frames from its cached filmstrip, fetched one
+  at a time for the tile the pointer rests on.
 - `viewer/` shows one item at a time: a zoomable picture that starts from
   the grid thumbnail, sharpens to a cached preview, and loads the full
   resolution only when zoomed in; videos and Live Photos; a slideshow; and
   the information panel, where the date, rating, caption and tags change.
 - `pages/` holds the pages: Home (`home.rs`, the moments of the library by
-  year), the Gallery (`timeline.rs`, which also lists the trash, a tag or a
+  year, placed by `river.rs`: pure layout, so the page knows from the scroll
+  offset which cards are in view), the Gallery (`timeline.rs`, which also lists the trash, a tag or a
   search), Places (over `map.rs`, which draws OpenStreetMap tiles from
   `tiles.rs` when online maps are on, and a plain map otherwise), Tags,
   Folders, Review, Similar, Library Health and Preferences. `dialogs/` holds
@@ -153,7 +201,11 @@ selection, undo and the notes at the bottom.
 - `system.rs` opens files in other applications and shows them in the file
   manager.
 - All library work runs off the interface thread, through `Library::run`
-  and `work.rs`; the interface reacts to the service's change events.
+  and `work.rs`; the interface reacts to the service's change events, and a
+  page reloads once the library has been quiet for a moment, not once per
+  event. An answer carries the identity of what asked for it (the opening of
+  the library, the page, the viewer's item) and is dropped if that is gone,
+  so a late answer never lands in a library or viewer opened since.
 
 ## Performance budget
 

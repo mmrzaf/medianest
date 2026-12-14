@@ -1,5 +1,83 @@
 # Changelog
 
+## Unreleased
+
+- **Pictures no longer blink.** A page showing more cards than the picture
+  cache holds, such as Home after scrolling through a few years, decoded the
+  same thumbnails again and again. The cache now keeps what is on screen,
+  asks only for the cards near the screen, forgets what was queued for a view
+  that is gone, and uploads a picture to the graphics card before showing it.
+  A rewritten thumbnail replaces the old one in a single step.
+- **Home has its hierarchy back.** A trip is a large mosaic of three pictures,
+  a day out a wide card, every other moment a small one, with the title over
+  the picture. The grid has two to four columns by the room there is.
+- **Quieter refreshes.** Pages wait for the library to be quiet for a moment
+  before reloading, at most three seconds while an import keeps changing it,
+  and keep what they show if a reload fails. Home stays on the card you were
+  looking at when moments are added above it.
+- **Search** waits for a pause in typing before it looks through the library.
+- **Stepping quickly between videos** can no longer hand one video's player
+  to the next, and a Live Photo's motion, a dialog or a library opened since
+  can no longer receive an answer meant for the one before.
+- **Thumbnails** that the library reports ready or failed while MediaNest is
+  still deciding to wait for them are no longer waited for for ever, and a
+  thumbnail the library could not make is tried again after five minutes.
+- **Similar Photos** keeps the photos you chose for the trash when the page
+  reloads, even when a reload fails.
+- **No rename can replace a file.** The reservation file that stood in for an
+  atomic no-replace rename is gone. A rename now either is one (Linux
+  `RENAME_NOREPLACE`, Windows `MoveFileExW` without the replace flag) or is a
+  hard link followed by removing the old name; a filesystem that cannot do
+  either refuses the import instead of weakening the guarantee. Recovery no
+  longer treats an empty file as MediaNest's: an empty file under a planned
+  name is somebody's, and is left alone.
+- **An original is removed in one place only, and only after its library copy
+  has been read again.** Recovery after a crash used to finish removing an
+  original that was set aside without looking at the library copy, which could
+  have been lost or damaged in the meantime. Now every route (a move
+  finishing, the user approving, recovery) puts the original back under its
+  name when the copy cannot be verified, or leaves it aside and opens a review
+  that says where it is. A move that fails no longer hides that state behind
+  "waiting for approval".
+- **A catalog record is no longer proof that the library holds a photo.**
+  Importing, planning an import and moving check the managed copy on disk:
+  a missing one is marked missing, one with other bytes is marked changed, and
+  the freshly verified copy is installed (under another name if the old one
+  is taken) and catalogued on the same photo. A file is never catalogued as a
+  photograph that merely used to have its name. Photos known only from a
+  linked folder are imported into the library when you import them.
+- **A file that replaced an original while it was being removed** is put back
+  under its name, not left under a temporary one.
+- **The recognition model** is downloaded from a fixed revision and checked
+  against its published size and SHA-256 before it is installed. A model in
+  use stays until its replacement is in place.
+- Closing a library no longer waits for a map tile that is still downloading.
+- **Map tiles** that were queued and still wanted were dropped from the queue
+  by the next request; they now stay. Tiles that could not be fetched are
+  tried again after two minutes instead of never, pictures larger than a tile
+  are refused before any memory is set aside for them, and the folder of kept
+  tiles is trimmed to 512 MB.
+- **Home on large libraries.** A trip's mosaic asks the catalog for two
+  pictures by position instead of loading every picture of the trip, and the
+  river's packing no longer rescans finished rows (100,000 cards in 3 ms
+  instead of a quadratic search).
+- **Pointer movement** over Home no longer redraws every card; a card redraws
+  when it is entered or left. **Tab** and **Shift+Tab** move between the
+  fields of a dialog.
+- **Home works from the keyboard.** The arrow keys move a ring between the
+  cards, the page scrolls to follow, Enter or Space opens the card and Escape
+  puts the ring away.
+- **Menus close when you click anywhere outside them.** The area beside a
+  header menu used to swallow the click.
+- **Import is a plus**, not a download arrow; Add a Folder and New Library in
+  the menu have their own icons. The arrow stays for downloading the model.
+- **Opening and closing libraries are ordered, and each opening has an
+  identity.** Reopening a library can no longer overtake its closing, a result
+  from an opening that was replaced releases its library instead of showing
+  it, and quitting while a library opens waits for it and releases it.
+- `MEDIANEST_LOG=medianest::diag=debug` logs what the picture cache holds
+  once a second; `MEDIANEST_CAPTURE=<file.png>` saves the window and exits.
+
 ## 1.0.0 — 2026-12-10
 
 The first release of MediaNest: a photo and video library for Linux and
