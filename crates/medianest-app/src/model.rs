@@ -9,7 +9,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use medianest_service::Library;
-use medianest_service::vision::{MODEL_FILES, MODEL_REPOSITORY};
+use medianest_service::vision::{MODEL_FILES, MODEL_REPOSITORY, MODEL_REVISION, ModelFile};
+use sha2::{Digest, Sha256};
 
 /// About how much the model weighs, to say before anyone agrees.
 pub const SIZE: &str = "800 MB";
@@ -108,30 +109,65 @@ fn fetch_all(folder: &Path, stop: &AtomicBool, report: &dyn Fn(Step)) -> Result<
         .build()
         .new_agent();
     let mut received = 0;
-    let mut expected = 0;
+    let expected: u64 = MODEL_FILES.iter().map(|file| file.bytes).sum();
     for file in MODEL_FILES {
-        let url = format!("https://huggingface.co/{MODEL_REPOSITORY}/resolve/main/{file}");
-        let mut response = agent.get(&url).call().map_err(|error| error.to_string())?;
-        expected += response.body().content_length().unwrap_or(0);
-        let target = folder.join(file);
-        let mut output = std::fs::File::create(&target).map_err(|error| error.to_string())?;
-        let mut input = response.body_mut().as_reader();
-        let mut buffer = vec![0; CHUNK];
-        loop {
-            if stop.load(Ordering::Relaxed) {
-                return Ok(());
-            }
-            let read = input.read(&mut buffer).map_err(|error| error.to_string())?;
-            if read == 0 {
-                break;
-            }
-            output
-                .write_all(&buffer[..read])
-                .map_err(|error| error.to_string())?;
-            received += read as u64;
-            report(Step::Received(received, expected.max(received)));
+        if !fetch_file(&agent, folder, file, stop, &mut received, expected, report)? {
+            return Ok(());
         }
-        output.sync_all().map_err(|error| error.to_string())?;
     }
     Ok(())
+}
+
+/// Downloads one pinned file. It is kept only if it has exactly the size and
+/// SHA-256 it is pinned to; anything else is deleted. Returns false if the
+/// download was stopped.
+fn fetch_file(
+    agent: &ureq::Agent,
+    folder: &Path,
+    file: ModelFile,
+    stop: &AtomicBool,
+    received: &mut u64,
+    expected: u64,
+    report: &dyn Fn(Step),
+) -> Result<bool, String> {
+    let url = format!(
+        "https://huggingface.co/{MODEL_REPOSITORY}/resolve/{MODEL_REVISION}/{}",
+        file.name
+    );
+    let mut response = agent.get(&url).call().map_err(|error| error.to_string())?;
+    let target = folder.join(file.name);
+    let mut output = std::fs::File::create(&target).map_err(|error| error.to_string())?;
+    let mut input = response.body_mut().as_reader();
+    let mut buffer = vec![0; CHUNK];
+    let mut hasher = Sha256::new();
+    let mut size = 0_u64;
+    loop {
+        if stop.load(Ordering::Relaxed) {
+            return Ok(false);
+        }
+        let read = input.read(&mut buffer).map_err(|error| error.to_string())?;
+        if read == 0 {
+            break;
+        }
+        size += read as u64;
+        if size > file.bytes {
+            return Err(format!("{} is larger than expected", file.name));
+        }
+        hasher.update(&buffer[..read]);
+        output
+            .write_all(&buffer[..read])
+            .map_err(|error| error.to_string())?;
+        *received += read as u64;
+        report(Step::Received(*received, expected));
+    }
+    let hash = hasher.finalize();
+    let hex: String = hash.iter().map(|byte| format!("{byte:02x}")).collect();
+    if size != file.bytes || hex != file.sha256 {
+        return Err(format!(
+            "{} is not the file MediaNest expects; the download was discarded",
+            file.name
+        ));
+    }
+    output.sync_all().map_err(|error| error.to_string())?;
+    Ok(true)
 }

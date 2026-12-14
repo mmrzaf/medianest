@@ -362,6 +362,13 @@ fn a_model_is_installed_checked_and_used() {
         .library
         .install_model(&session.model_folder())
         .expect("install again");
+    // The model replaced in place leaves no copy of itself beside it.
+    let models: Vec<_> = fs::read_dir(session.dir.path().join("models"))
+        .expect("models")
+        .flatten()
+        .map(|entry| entry.file_name())
+        .collect();
+    assert_eq!(models, ["siglip-tiny"]);
     assert!(recognized(&session).is_empty());
     assert_eq!(
         session.library.add_suggested_tags().expect("suggest"),

@@ -83,7 +83,11 @@ impl Library {
         let mut folders: Vec<PathBuf> = std::fs::read_dir(&self.inner.models)
             .ok()?
             .filter_map(|entry| entry.ok().map(|entry| entry.path()))
-            .filter(|path| MODEL_FILES.iter().all(|file| path.join(file).is_file()))
+            .filter(|path| {
+                MODEL_FILES
+                    .iter()
+                    .all(|file| path.join(file.name).is_file())
+            })
             .collect();
         folders.sort();
         let folder = folders.pop()?;
@@ -139,19 +143,34 @@ impl Library {
         }
         std::fs::create_dir_all(&staging).map_err(Error::io(&staging))?;
         for file in MODEL_FILES {
-            let destination = staging.join(file);
-            std::fs::copy(folder.join(file), &destination).map_err(Error::io(&destination))?;
+            let destination = staging.join(file.name);
+            std::fs::copy(folder.join(file.name), &destination).map_err(Error::io(&destination))?;
+        }
+        // The model in use stays where it is until the new one is in place:
+        // it is moved aside, and put back if the new one cannot take its name.
+        let previous = models.join(format!(".{name}.old"));
+        if previous.exists() {
+            std::fs::remove_dir_all(&previous).map_err(Error::io(&previous))?;
+        }
+        let replaced = target.exists();
+        if replaced {
+            std::fs::rename(&target, &previous).map_err(Error::io(&target))?;
+        }
+        if let Err(error) = std::fs::rename(&staging, &target) {
+            if replaced && let Err(restore) = std::fs::rename(&previous, &target) {
+                tracing::error!(%restore, "could not put the previous model back");
+            }
+            return Err(Error::io(&target)(error));
         }
         for entry in std::fs::read_dir(models)
             .map_err(Error::io(models))?
             .flatten()
         {
             let path = entry.path();
-            if path != staging && path.is_dir() {
+            if path != target && path.is_dir() {
                 std::fs::remove_dir_all(&path).map_err(Error::io(&path))?;
             }
         }
-        std::fs::rename(&staging, &target).map_err(Error::io(&target))?;
         tracing::info!(model = %name, "recognition model installed");
         self.offer_suggested_tags()?;
         let _job = self.schedule_understanding();
