@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.1.0 — 2026-12-14
 
 - **Installers.** Releases carry a Windows installer (per user, Start menu
   entry, uninstaller) beside the zip, an `install.sh` for Linux that
