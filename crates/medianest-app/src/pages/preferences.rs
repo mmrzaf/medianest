@@ -271,7 +271,7 @@ fn library_groups<'a>(
                 "Recognition Model",
                 None,
                 widgets::text_button(
-                    Some(icons::IMPORT),
+                    Some(icons::DOWNLOAD),
                     format!("Download {}", model::SIZE),
                     Some(Message::DownloadModel),
                     Kind::Secondary,

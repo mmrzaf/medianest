@@ -10,7 +10,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use iced::widget::image::Handle;
 
@@ -27,6 +27,14 @@ const BUDGET_BYTES: usize = 96 * 1024 * 1024;
 const FRESH_FOR: Duration = Duration::from_secs(14 * 86_400);
 /// Larger answers are not tiles.
 const MAX_TILE_BYTES: u64 = 2 * 1024 * 1024;
+/// No tile server sends a picture wider than this, so a header claiming more
+/// is refused before any memory is set aside for it.
+const MAX_TILE_EDGE: u32 = 512;
+/// A tile that could not be had is asked for again after this long, so going
+/// back online does not need a restart.
+const RETRY_AFTER: Duration = Duration::from_secs(120);
+/// The folder of kept tiles may grow to this before the oldest are removed.
+const DISK_BUDGET_BYTES: u64 = 512 * 1024 * 1024;
 
 /// One tile: its zoom level and position in that level's grid.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -93,9 +101,10 @@ pub struct Tiles {
     entries: HashMap<TileId, Entry>,
     clock: Cell<u64>,
     pending: RefCell<HashSet<TileId>>,
-    /// Tiles that could not be had, not asked for again this session.
-    failed: HashSet<TileId>,
-    threads: RefCell<Vec<std::thread::JoinHandle<()>>>,
+    /// Tiles that could not be had, and when.
+    failed: HashMap<TileId, Instant>,
+    /// The workers are started the first time tiles are wanted.
+    started: Cell<bool>,
 }
 
 impl Default for Tiles {
@@ -108,8 +117,8 @@ impl Default for Tiles {
             entries: HashMap::new(),
             clock: Cell::new(0),
             pending: RefCell::default(),
-            failed: HashSet::new(),
-            threads: RefCell::default(),
+            failed: HashMap::new(),
+            started: Cell::new(false),
         }
     }
 }
@@ -131,37 +140,50 @@ impl Tiles {
         Some(&entry.handle)
     }
 
-    /// Replaces what is wanted with these tiles, most wanted first.
+    /// Replaces what is wanted with these tiles, most wanted first. Tiles
+    /// queued for an earlier call and not started are forgotten, even when
+    /// everything now wanted is already here.
     pub fn want(&self, ids: impl IntoIterator<Item = TileId>) {
-        let pending = self.pending.borrow();
-        let wanted: VecDeque<TileId> = ids
-            .into_iter()
-            .filter(|id| {
-                !self.entries.contains_key(id) && !self.failed.contains(id) && !pending.contains(id)
-            })
-            .collect();
-        drop(pending);
-        if wanted.is_empty() {
-            return;
-        }
-        self.start();
         let mut queue = self
             .shared
             .queue
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        for id in queue.wanted.drain(..) {
-            self.pending.borrow_mut().remove(&id);
-        }
-        self.pending.borrow_mut().extend(wanted.iter().copied());
+        let mut pending = self.pending.borrow_mut();
+        // Queued tiles are replaced by this call; only the ones a worker has
+        // already taken are left alone.
+        let queued: HashSet<TileId> = queue.wanted.drain(..).collect();
+        pending.retain(|id| !queued.contains(id));
+        let mut seen = HashSet::new();
+        let wanted: VecDeque<TileId> = ids
+            .into_iter()
+            .filter(|id| {
+                seen.insert(*id)
+                    && !self.entries.contains_key(id)
+                    && !self.failed_lately(*id)
+                    && !pending.contains(id)
+            })
+            .collect();
+        pending.extend(wanted.iter().copied());
+        let any = !wanted.is_empty();
         queue.wanted = wanted;
+        drop(pending);
+        drop(queue);
+        if any {
+            self.start();
+        }
         self.shared.ready.notify_all();
+    }
+
+    fn failed_lately(&self, id: TileId) -> bool {
+        self.failed
+            .get(&id)
+            .is_some_and(|failed| failed.elapsed() < RETRY_AFTER)
     }
 
     /// Starts the workers the first time tiles are wanted.
     fn start(&self) {
-        let mut threads = self.threads.borrow_mut();
-        if !threads.is_empty() {
+        if self.started.replace(true) {
             return;
         }
         let Some(root) = dirs::cache_dir().map(|cache| cache.join("medianest").join("tiles"))
@@ -170,15 +192,23 @@ impl Tiles {
             return;
         };
         let agent = crate::net::agent(Duration::from_secs(20));
-        threads.extend((0..WORKERS).filter_map(|index| {
+        let pruned = root.clone();
+        if let Err(error) = std::thread::Builder::new()
+            .name("tiles-prune".into())
+            .spawn(move || prune(&pruned, DISK_BUDGET_BYTES))
+        {
+            tracing::warn!(%error, "could not start the tile cache cleanup");
+        }
+        for index in 0..WORKERS {
             let (shared, sender) = (Arc::clone(&self.shared), self.sender.clone());
             let (root, agent) = (root.clone(), agent.clone());
-            std::thread::Builder::new()
+            if let Err(error) = std::thread::Builder::new()
                 .name(format!("tiles-{index}"))
                 .spawn(move || worker(&shared, &root, &agent, &sender))
-                .inspect_err(|error| tracing::error!(%error, "could not start a tile worker"))
-                .ok()
-        }));
+            {
+                tracing::error!(%error, "could not start a tile worker");
+            }
+        }
     }
 
     pub fn receive(&mut self, loaded: Loaded) {
@@ -197,7 +227,7 @@ impl Tiles {
                 self.trim();
             }
             None => {
-                self.failed.insert(loaded.id);
+                self.failed.insert(loaded.id, Instant::now());
             }
         }
     }
@@ -232,12 +262,10 @@ impl Drop for Tiles {
             queue.closed = true;
             queue.wanted.clear();
         }
+        // The workers end when they next look at the queue. A fetch under
+        // way is not waited for: it may take as long as the network does, and
+        // closing a library must not.
         self.shared.ready.notify_all();
-        for thread in self.threads.get_mut().drain(..) {
-            if thread.join().is_err() {
-                tracing::error!("a tile worker panicked");
-            }
-        }
     }
 }
 
@@ -322,10 +350,46 @@ fn store(path: &Path, bytes: &[u8]) {
     }
 }
 
+/// Removes the oldest kept tiles until the folder is within `budget` bytes.
+/// Run once per session, away from the interface.
+fn prune(root: &Path, budget: u64) {
+    let mut tiles = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(folder) = stack.pop() {
+        for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
+            let Ok(meta) = entry.metadata() else { continue };
+            if meta.is_dir() {
+                stack.push(entry.path());
+            } else {
+                let modified = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+                tiles.push((modified, meta.len(), entry.path()));
+            }
+        }
+    }
+    let mut total: u64 = tiles.iter().map(|(_, size, _)| size).sum();
+    tiles.sort_unstable();
+    for (_, size, path) in tiles {
+        if total <= budget {
+            break;
+        }
+        if std::fs::remove_file(&path).is_ok() {
+            total -= size;
+        }
+    }
+}
+
 fn decode_png(bytes: &[u8]) -> std::io::Result<Pixels> {
     let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
     decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
     let mut reader = decoder.read_info().map_err(std::io::Error::other)?;
+    let header = reader.info();
+    if header.width == 0
+        || header.height == 0
+        || header.width > MAX_TILE_EDGE
+        || header.height > MAX_TILE_EDGE
+    {
+        return Err(std::io::Error::other("not the size of a tile"));
+    }
     let size = reader
         .output_buffer_size()
         .ok_or_else(|| std::io::Error::other("tile too large"))?;
@@ -399,5 +463,120 @@ mod tests {
         };
         assert_eq!(tile.path(Path::new("/c")), Path::new("/c/3/4/2.png"));
         assert!(tile.url().ends_with("/3/4/2.png"));
+    }
+
+    fn tile(x: u32) -> TileId {
+        TileId { zoom: 4, x, y: 3 }
+    }
+
+    /// Tiles whose workers are not started: only the bookkeeping runs.
+    fn idle() -> Tiles {
+        let tiles = Tiles::default();
+        tiles.started.set(true);
+        tiles
+    }
+
+    fn queued(tiles: &Tiles) -> Vec<TileId> {
+        let queue = tiles.shared.queue.lock().expect("lock");
+        queue.wanted.iter().copied().collect()
+    }
+
+    fn png(width: u32, height: u32) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        let mut encoder = png::Encoder::new(&mut bytes, width, height);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().expect("header");
+        writer
+            .write_image_data(&vec![200; (width * height * 4) as usize])
+            .expect("data");
+        writer.finish().expect("finish");
+        bytes
+    }
+
+    #[test]
+    fn a_new_demand_replaces_the_queue_even_when_it_asks_for_nothing_new() {
+        let mut tiles = idle();
+        tiles.want([tile(1), tile(2), tile(3)]);
+        assert_eq!(queued(&tiles), vec![tile(1), tile(2), tile(3)]);
+
+        tiles.want([tile(3), tile(4)]);
+        assert_eq!(
+            queued(&tiles),
+            vec![tile(3), tile(4)],
+            "the scrolled-away tiles are dropped"
+        );
+
+        // Everything wanted is in memory: the old queue must still go.
+        tiles.receive(Loaded {
+            id: tile(9),
+            pixels: Some(Pixels {
+                width: 1,
+                height: 1,
+                rgba: vec![0; 4],
+            }),
+        });
+        tiles.want([tile(9)]);
+        assert!(queued(&tiles).is_empty());
+    }
+
+    #[test]
+    fn a_tile_being_fetched_is_not_asked_for_twice() {
+        let tiles = idle();
+        tiles.want([tile(1), tile(2)]);
+        // A worker takes the first.
+        let taken = tiles.shared.queue.lock().expect("lock").wanted.pop_front();
+        assert_eq!(taken, Some(tile(1)));
+
+        tiles.want([tile(1), tile(2), tile(3)]);
+        assert_eq!(queued(&tiles), vec![tile(2), tile(3)]);
+    }
+
+    #[test]
+    fn a_failed_tile_is_asked_for_again_only_after_a_while() {
+        let mut tiles = idle();
+        tiles.receive(Loaded {
+            id: tile(1),
+            pixels: None,
+        });
+        tiles.want([tile(1)]);
+        assert!(queued(&tiles).is_empty(), "not straight away");
+
+        tiles.failed.insert(
+            tile(1),
+            Instant::now() - RETRY_AFTER - Duration::from_secs(1),
+        );
+        tiles.want([tile(1)]);
+        assert_eq!(queued(&tiles), vec![tile(1)]);
+    }
+
+    #[test]
+    fn pictures_that_are_not_the_size_of_a_tile_are_refused() {
+        assert!(decode_png(&png(256, 256)).is_ok());
+        assert!(decode_png(&png(MAX_TILE_EDGE + 1, 8)).is_err());
+        assert!(decode_png(b"not a picture").is_err());
+    }
+
+    #[test]
+    fn pruning_removes_the_oldest_tiles_first_and_stops_within_budget() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let old = dir.path().join("1/0/0.png");
+        let new = dir.path().join("1/0/1.png");
+        std::fs::create_dir_all(old.parent().unwrap()).expect("dir");
+        std::fs::write(&old, [0; 100]).expect("write");
+        std::fs::write(&new, [0; 100]).expect("write");
+        let file = std::fs::File::options()
+            .write(true)
+            .open(&old)
+            .expect("open");
+        file.set_modified(SystemTime::now() - Duration::from_secs(3600))
+            .expect("age");
+
+        prune(dir.path(), 150);
+
+        assert!(!old.exists());
+        assert!(new.exists());
+        prune(dir.path(), 150);
+        assert!(new.exists(), "already within budget: nothing more goes");
     }
 }

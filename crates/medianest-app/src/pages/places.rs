@@ -297,13 +297,11 @@ impl Places {
             })
             .collect();
         by_distance.sort_by(|a, b| a.0.total_cmp(&b.0));
-        context.thumbnails.want(
-            map::MARKER * crate::thumbnails::WIDEST,
-            by_distance
-                .iter()
-                .take(COVERS_WANTED)
-                .map(|(_, index)| loaded.shots[clusters[*index][0]].key()),
-        );
+        context
+            .thumbnails
+            .want(by_distance.iter().take(COVERS_WANTED).map(|(_, index)| {
+                loaded.shots[clusters[*index][0]].sized(map::MARKER * crate::thumbnails::WIDEST)
+            }));
         Map::new(
             camera,
             online.then_some(context.tiles),

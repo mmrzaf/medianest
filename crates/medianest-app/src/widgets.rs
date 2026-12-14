@@ -292,7 +292,17 @@ pub fn page_scroll<'a, Message: 'a>(
     content: impl Into<Element<'a, Message>>,
     max_width: f32,
 ) -> Element<'a, Message> {
-    scrollable(
+    page_scroll_tracked(content, max_width, None::<fn(f32) -> Message>)
+}
+
+/// [`page_scroll`] that also says how far it is scrolled, in pixels, so a
+/// page can ask for the pictures of the cards in view and no others.
+pub fn page_scroll_tracked<'a, Message: 'a>(
+    content: impl Into<Element<'a, Message>>,
+    max_width: f32,
+    on_scroll: Option<impl Fn(f32) -> Message + 'a>,
+) -> Element<'a, Message> {
+    let mut scroller = scrollable(
         container(
             container(content)
                 .max_width(max_width)
@@ -307,8 +317,11 @@ pub fn page_scroll<'a, Message: 'a>(
             .margin(2),
     ))
     .style(theme::scrollbars)
-    .height(Length::Fill)
-    .into()
+    .height(Length::Fill);
+    if let Some(on_scroll) = on_scroll {
+        scroller = scroller.on_scroll(move |viewport| on_scroll(viewport.absolute_offset().y));
+    }
+    scroller.into()
 }
 
 /// Rows set together on a card, with an optional title and explanation
