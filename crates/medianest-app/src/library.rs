@@ -6,7 +6,8 @@
 //! busy import never piles up work for pages nobody is looking at.
 
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 use iced::keyboard::{self, Key, key::Named};
 use iced::widget::{Space, button, column, container, row, stack, text};
@@ -26,14 +27,34 @@ use crate::pages::{self, Command, Context, Counts, Destination, Page, Section, h
 use crate::shortcuts::{self, Scope, Shortcut};
 use crate::system::{self, FileUse};
 use crate::theme::{self, size, space};
-use crate::thumbnails::{Loaded, Thumbnails};
+use crate::thumbnails::{Loaded, Prepared, Thumbnails};
 use crate::tiles::Tiles;
 use crate::viewer::{self, Viewer};
 use crate::widgets;
 use crate::work::{self, Feed};
 
 /// How long a note about a change stays.
+static NEXT_SESSION: AtomicU64 = AtomicU64::new(1);
+static NEXT_DIALOG: AtomicU64 = AtomicU64::new(1);
 const NOTE_TIME: Duration = Duration::from_secs(6);
+/// How long a page waits after the library changes before it reloads, so a
+/// burst of changes, such as an import's, is one reload and not hundreds.
+const REFRESH_DELAY: Duration = Duration::from_millis(400);
+/// The longest a page goes without reloading while changes keep coming, as
+/// during an import: it then shows progress instead of waiting for the end.
+const REFRESH_LONGEST: Duration = Duration::from_secs(3);
+
+/// How much longer to wait before reloading, given when the first change
+/// came and the last, or `None` when the time is now: the library has been
+/// quiet for [`REFRESH_DELAY`], or changing for [`REFRESH_LONGEST`].
+fn refresh_wait((first, last): (Instant, Instant), now: Instant) -> Option<Duration> {
+    let quiet = now.saturating_duration_since(last);
+    let waited = now.saturating_duration_since(first);
+    if quiet >= REFRESH_DELAY || waited >= REFRESH_LONGEST {
+        return None;
+    }
+    Some((REFRESH_DELAY - quiet).min(REFRESH_LONGEST - waited))
+}
 
 /// A short note about something that happened, perhaps with Undo.
 #[derive(Debug)]
@@ -78,10 +99,15 @@ pub struct LibraryView {
     loaded: Feed<Loaded>,
     pages: Vec<Slot>,
     next_page: u64,
+    /// Which opening of a library this is. What a task answers is taken in
+    /// only by the view it was started by, never by the next library opened.
+    session: u64,
     /// The viewer, and the page it was opened from.
     viewer: Option<(u64, Viewer)>,
     menu: Option<Menu<Message>>,
     dialog: Option<Dialog>,
+    /// Which opening of a dialog the one shown is.
+    dialog_id: u64,
     note: Option<Note>,
     next_note: u64,
     /// The last change that can be undone.
@@ -90,6 +116,9 @@ pub struct LibraryView {
     counts: Counts,
     counts_stale: bool,
     counting: bool,
+    /// A reload of the page on top is waiting out [`REFRESH_DELAY`]: when
+    /// the first change it is for came, and the last.
+    refresh_waiting: Option<(Instant, Instant)>,
     window: Size,
     clipboard: system::Clipboard,
 }
@@ -98,12 +127,20 @@ pub struct LibraryView {
 pub enum Message {
     Event(Event),
     Thumbnails(Vec<Loaded>),
+    /// A decoded thumbnail, uploaded and ready to show.
+    ThumbnailReady(Box<Prepared>),
+    /// Once a second while the diagnostics are on: log what the caches hold.
+    Diagnostics,
+    /// The delay after a change to the library is over.
+    Refresh,
     Tiles(Vec<crate::tiles::Loaded>),
     Page(u64, pages::Message),
     /// The answer to a page's load.
     Loaded(u64, pages::Message),
     Viewer(viewer::Message),
-    Dialog(dialogs::Message),
+    /// From the dialog opened as this one; answers to an earlier dialog are
+    /// dropped.
+    Dialog(u64, dialogs::Message),
     Activity(activity::Message),
     Key(keyboard::Event),
     /// A menu entry was chosen.
@@ -141,9 +178,11 @@ impl LibraryView {
             library,
             pages: Vec::new(),
             next_page: 0,
+            session: NEXT_SESSION.fetch_add(1, Ordering::Relaxed),
             viewer: None,
             menu: None,
             dialog: None,
+            dialog_id: 0,
             note: None,
             next_note: 0,
             undo: None,
@@ -151,6 +190,7 @@ impl LibraryView {
             counts: Counts::default(),
             counts_stale: true,
             counting: false,
+            refresh_waiting: None,
             window: Size::new(config.window_width, config.window_height),
             clipboard: system::Clipboard::default(),
         };
@@ -194,6 +234,12 @@ impl LibraryView {
         self.viewer
             .as_ref()
             .is_some_and(|(_, viewer)| viewer.is_fullscreen())
+    }
+
+    /// Which opening of a library this is; see the field.
+    #[must_use]
+    pub fn session(&self) -> u64 {
+        self.session
     }
 
     /// Gives up the library so it can be closed away from the interface.
@@ -241,6 +287,11 @@ impl LibraryView {
         if let Some((_, viewer)) = &self.viewer {
             subscriptions.push(viewer.subscription().map(Message::Viewer));
         }
+        // Developer diagnostics: `MEDIANEST_LOG=medianest::diag=debug`.
+        if tracing::enabled!(target: "medianest::diag", tracing::Level::DEBUG) {
+            subscriptions
+                .push(iced::time::every(Duration::from_secs(1)).map(|_| Message::Diagnostics));
+        }
         Subscription::batch(subscriptions)
     }
 
@@ -273,6 +324,40 @@ impl LibraryView {
         slot.page
             .reload(&library)
             .map(move |message| Message::Loaded(id, message))
+    }
+
+    /// Reloads the page on top once the library has been quiet for a moment.
+    fn refresh_soon(&mut self) -> Task<Message> {
+        if !self.pages.last().is_some_and(|slot| slot.stale) {
+            return Task::none();
+        }
+        let now = Instant::now();
+        match &mut self.refresh_waiting {
+            // The timer already running looks at this change when it ends.
+            Some((_, last)) => {
+                *last = now;
+                Task::none()
+            }
+            None => {
+                self.refresh_waiting = Some((now, now));
+                Task::perform(smol::Timer::after(REFRESH_DELAY), |_| Message::Refresh)
+            }
+        }
+    }
+
+    /// The timer of [`Self::refresh_soon`] ended: reload if the library has
+    /// been quiet since, or has not been for long enough; else wait again.
+    fn refresh_due(&mut self) -> Task<Message> {
+        let Some((first, last)) = self.refresh_waiting else {
+            return Task::none();
+        };
+        match refresh_wait((first, last), Instant::now()) {
+            None => {
+                self.refresh_waiting = None;
+                self.refresh_top()
+            }
+            Some(wait) => Task::perform(smol::Timer::after(wait), |_| Message::Refresh),
+        }
     }
 
     fn back(&mut self) -> Task<Message> {
@@ -358,10 +443,30 @@ impl LibraryView {
     pub fn update(&mut self, message: Message, config: &mut Config) -> Task<Message> {
         match message {
             Message::Event(event) => self.event(event),
-            Message::Thumbnails(batch) => {
-                for loaded in batch {
-                    self.thumbnails.receive(loaded);
-                }
+            Message::Thumbnails(batch) => Task::batch(batch.into_iter().map(|loaded| {
+                self.thumbnails
+                    .receive(loaded)
+                    .map(|prepared| Message::ThumbnailReady(Box::new(prepared)))
+            })),
+            Message::Refresh => self.refresh_due(),
+            Message::Diagnostics => {
+                let stats = self.thumbnails.stats();
+                tracing::debug!(
+                    target: "medianest::diag",
+                    decoded = stats.decoded,
+                    evicted = stats.evicted,
+                    outdated = stats.outdated,
+                    upload_failures = stats.upload_failures,
+                    cached = stats.cached,
+                    cached_mb = stats.cached_bytes / (1024 * 1024),
+                    uploaded = stats.uploaded,
+                    queued = stats.queued,
+                    "thumbnails"
+                );
+                Task::none()
+            }
+            Message::ThumbnailReady(prepared) => {
+                self.thumbnails.install(*prepared);
                 Task::none()
             }
             Message::Tiles(batch) => {
@@ -377,10 +482,13 @@ impl LibraryView {
                 }
                 let answered = self.page_message(id, message, config);
                 let items = self.viewer_items(id);
-                Task::batch([answered, items, self.refresh_top()])
+                Task::batch([answered, items, self.refresh_soon()])
             }
             Message::Viewer(message) => self.viewer_message(message, config),
-            Message::Dialog(message) => self.dialog_message(message, config),
+            Message::Dialog(id, message) if id == self.dialog_id => {
+                self.dialog_message(message, config)
+            }
+            Message::Dialog(..) => Task::none(),
             Message::Activity(message) => {
                 self.activity.update(&self.library, message);
                 Task::none()
@@ -523,7 +631,7 @@ impl LibraryView {
         ) {
             self.counts_stale = true;
         }
-        Task::batch([detail, self.refresh_top(), self.refresh_counts()])
+        Task::batch([detail, self.refresh_soon(), self.refresh_counts()])
     }
 
     fn job_finished(&mut self, job: &JobSnapshot) -> Task<Message> {
@@ -726,12 +834,17 @@ impl LibraryView {
 
     fn open_dialog(&mut self, mut dialog: Dialog) -> Task<Message> {
         self.menu = None;
-        let start = dialog.start(&self.library).map(Message::Dialog);
+        self.dialog_id = NEXT_DIALOG.fetch_add(1, Ordering::Relaxed);
+        let id = self.dialog_id;
+        let start = dialog
+            .start(&self.library)
+            .map(move |message| Message::Dialog(id, message));
         self.dialog = Some(dialog);
         start
     }
 
     fn dialog_message(&mut self, message: dialogs::Message, config: &mut Config) -> Task<Message> {
+        let id = self.dialog_id;
         let Some(dialog) = &mut self.dialog else {
             return Task::none();
         };
@@ -741,7 +854,7 @@ impl LibraryView {
                 self.dialog = None;
                 Task::none()
             }
-            dialogs::Action::Run(task) => task.map(Message::Dialog),
+            dialogs::Action::Run(task) => task.map(move |message| Message::Dialog(id, message)),
             dialogs::Action::Apply(change) => {
                 self.dialog = None;
                 self.apply(change)
@@ -1019,8 +1132,10 @@ impl LibraryView {
 
         let layer = match (&self.dialog, &self.menu) {
             (Some(dialog), _) => Some(widgets::modal(
-                dialog.view().map(Message::Dialog),
-                Message::Dialog(dialogs::Message::Cancel),
+                dialog
+                    .view()
+                    .map(|message| Message::Dialog(self.dialog_id, message)),
+                Message::Dialog(self.dialog_id, dialogs::Message::Cancel),
             )),
             (None, Some(menu)) => Some(menu.layer(self.window, Message::DismissMenu)),
             (None, None) => None,
@@ -1063,4 +1178,36 @@ fn note_view(note: &Note) -> Element<'_, Message> {
         .max_width(640)
         .style(theme::floating)
         .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_reload_waits_for_quiet_but_not_for_ever() {
+        let start = Instant::now();
+        let at = |millis: u64| start + Duration::from_millis(millis);
+
+        // One change: reload when it is 400 ms old.
+        assert_eq!(
+            refresh_wait((at(0), at(0)), at(100)),
+            Some(Duration::from_millis(300))
+        );
+        assert_eq!(refresh_wait((at(0), at(0)), at(400)), None);
+
+        // More changes push it back.
+        assert_eq!(
+            refresh_wait((at(0), at(300)), at(400)),
+            Some(Duration::from_millis(300))
+        );
+
+        // A change every 100 ms for ever still shows progress after 3 s.
+        assert!(refresh_wait((at(0), at(2_950)), at(2_999)).is_some());
+        assert_eq!(refresh_wait((at(0), at(3_000)), at(3_000)), None);
+        assert_eq!(
+            refresh_wait((at(0), at(2_900)), at(2_950)),
+            Some(Duration::from_millis(50))
+        );
+    }
 }

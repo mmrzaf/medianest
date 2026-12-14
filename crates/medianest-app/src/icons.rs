@@ -32,7 +32,7 @@ icons! {
     HEART => "heart",
     HEART_FILLED => "heart-filled",
     HIDDEN => "hidden",
-    IMPORT => "import",
+    DOWNLOAD => "download",
     HELP => "help",
     INFO => "info",
     LIBRARY => "library",

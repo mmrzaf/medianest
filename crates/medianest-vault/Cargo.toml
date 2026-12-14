@@ -21,6 +21,7 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
+tempfile.workspace = true
 trash.workspace = true
 walkdir.workspace = true
 
@@ -32,7 +33,6 @@ winapi-util.workspace = true
 
 [dev-dependencies]
 image.workspace = true
-tempfile.workspace = true
 
 [lints]
 workspace = true

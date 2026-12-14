@@ -7,6 +7,7 @@ mod video;
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use iced::widget::image;
@@ -33,12 +34,18 @@ use crate::theme::{self, size, space};
 use crate::thumbnails::{self, Thumbnails};
 use crate::widgets;
 
+fn next_generation() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
 #[derive(Debug)]
 pub struct Viewer {
     items: Arc<Vec<TimelineItem>>,
     index: usize,
     /// Changes with each item shown, so late answers about an earlier one
-    /// are ignored.
+    /// are ignored. Taken from one count for all viewers, so an answer to a
+    /// viewer that was closed cannot pass for one the next is waiting for.
     generation: u64,
     preview: Option<(AssetUuid, iced_runtime::image::Allocation)>,
     /// The photo at full resolution, loaded once someone zooms in.
@@ -98,7 +105,8 @@ pub enum Message {
     Zoom(Zoom),
     Detail(u64, Result<Box<AssetDetail>, String>),
     VideoFile(u64, Result<PathBuf, String>),
-    Video(video::Message),
+    /// From the video with this id; those of a video since replaced are dropped.
+    Video(u64, video::Message),
     Previous,
     Next,
     Close,
@@ -137,7 +145,8 @@ pub enum Message {
     /// Play the motion of a Live Photo.
     PlayLive,
     LiveFile(u64, Result<Option<PathBuf>, String>),
-    Live(video::Message),
+    /// The same for the motion of a Live Photo.
+    Live(u64, video::Message),
 }
 
 /// What the library should do for the viewer.
@@ -175,7 +184,7 @@ impl Viewer {
         let mut viewer = Self {
             items,
             index,
-            generation: 0,
+            generation: next_generation(),
             preview: None,
             full: None,
             full_asked: false,
@@ -210,12 +219,14 @@ impl Viewer {
     pub fn subscription(&self) -> Subscription<Message> {
         let video = match self.video.as_ref().and_then(video::Playback::feed) {
             Some(feed) => Subscription::run_with(feed.clone(), |feed| feed.receiver.clone())
-                .map(|event| Message::Video(video::Message::Player(event))),
+                .with(self.video.as_ref().map_or(0, video::Playback::id))
+                .map(|(id, event)| Message::Video(id, video::Message::Player(event))),
             None => Subscription::none(),
         };
         let live = match self.live.as_ref().and_then(video::Playback::feed) {
             Some(feed) => Subscription::run_with(feed.clone(), |feed| feed.receiver.clone())
-                .map(|event| Message::Live(video::Message::Player(event))),
+                .with(self.live.as_ref().map_or(0, video::Playback::id))
+                .map(|(id, event)| Message::Live(id, video::Message::Player(event))),
             None => Subscription::none(),
         };
         let pointer = if self.fullscreen {
@@ -320,7 +331,7 @@ impl Viewer {
             live.close();
         }
         self.index = index;
-        self.generation += 1;
+        self.generation = next_generation();
         self.failure = None;
         self.full = None;
         self.full_asked = false;
@@ -476,8 +487,9 @@ impl Viewer {
                 match result {
                     Ok(path) => {
                         let (playback, task) = video::Playback::open(path, self.start_muted);
+                        let id = playback.id();
                         self.video = Some(playback);
-                        Action::Run(task.map(Message::Video))
+                        Action::Run(task.map(move |message| Message::Video(id, message)))
                     }
                     Err(error) => {
                         self.failure = Some(error);
@@ -485,7 +497,13 @@ impl Viewer {
                     }
                 }
             }
-            Message::Video(message) => {
+            Message::Video(id, _) if self.video.as_ref().is_none_or(|video| video.id() != id) => {
+                Action::None
+            }
+            Message::Live(id, _) if self.live.as_ref().is_none_or(|live| live.id() != id) => {
+                Action::None
+            }
+            Message::Video(_, message) => {
                 let ended = matches!(message, video::Message::Player(player::Event::Ended));
                 let failed = matches!(
                     message,
@@ -572,14 +590,15 @@ impl Viewer {
                 match result {
                     Ok(Some(path)) => {
                         let (playback, task) = video::Playback::open(path, self.start_muted);
+                        let id = playback.id();
                         self.live = Some(playback);
-                        Action::Run(task.map(Message::Live))
+                        Action::Run(task.map(move |message| Message::Live(id, message)))
                     }
                     Ok(None) => Action::None,
                     Err(error) => Action::Error(format!("Could not play the Live Photo: {error}")),
                 }
             }
-            Message::Live(message) => {
+            Message::Live(_, message) => {
                 let ended = matches!(
                     message,
                     video::Message::Player(player::Event::Ended | player::Event::Failed(_))
@@ -919,11 +938,10 @@ impl Viewer {
         // wanted whole; the neighbours too, for stepping.
         let neighbours = self.index.saturating_sub(1)..(self.index + 2).min(self.items.len());
         thumbnails.want(
-            thumbnails::WHOLE,
             std::iter::once(self.index)
                 .chain(neighbours)
                 .filter_map(|index| self.items.get(index))
-                .map(|item| (item.id, item.uuid)),
+                .map(|item| (item.id, item.uuid, thumbnails::WHOLE)),
         );
         let turns = if item.has(flags::VIDEO) {
             0
@@ -1049,10 +1067,13 @@ impl Viewer {
         if let Some(video) = &self.video {
             layers = layers.push(
                 container(
-                    container(video.controls().map(Message::Video))
-                        .padding(Padding::from([space::S, space::L]))
-                        .max_width(900)
-                        .style(theme::over_photo_band),
+                    container(video.controls().map({
+                        let id = video.id();
+                        move |message| Message::Video(id, message)
+                    }))
+                    .padding(Padding::from([space::S, space::L]))
+                    .max_width(900)
+                    .style(theme::over_photo_band),
                 )
                 .width(Length::Fill)
                 .height(Length::Fill)

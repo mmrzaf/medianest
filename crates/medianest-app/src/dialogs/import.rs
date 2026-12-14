@@ -528,7 +528,7 @@ impl Ready {
         if enabled {
             buttons.push(
                 widgets::text_button(
-                    Some(icons::IMPORT),
+                    Some(icons::ADD),
                     if self.mode == Mode::Link {
                         "Add Folder"
                     } else {

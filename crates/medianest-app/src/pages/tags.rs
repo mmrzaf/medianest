@@ -18,6 +18,8 @@ use crate::widgets;
 const MAX_WIDTH: f32 = 1180.0;
 /// Past this many tags the page offers a filter.
 const FILTER_FROM: usize = 12;
+/// The filter field and the space under it, above the cards.
+const FILTER_HEIGHT: f32 = 76.0;
 
 /// A tag with the picture that stands for it.
 #[derive(Clone, Debug)]
@@ -31,6 +33,8 @@ pub struct Entry {
 pub struct Tags {
     entries: Option<Result<Vec<Entry>, String>>,
     filter: String,
+    /// How far the page is scrolled, in pixels.
+    scrolled: f32,
     generation: u64,
 }
 
@@ -38,6 +42,7 @@ pub struct Tags {
 pub enum Message {
     Loaded(u64, Result<Vec<Entry>, String>),
     Filter(String),
+    Scrolled(f32),
     Open(usize),
     New,
     Back,
@@ -84,6 +89,11 @@ impl Tags {
             }
             Message::Filter(filter) => {
                 self.filter = filter;
+                self.scrolled = 0.0;
+                Action::None
+            }
+            Message::Scrolled(offset) => {
+                self.scrolled = offset;
                 Action::None
             }
             Message::Open(index) => match &self.entries {
@@ -144,16 +154,26 @@ impl Tags {
                         needle.is_empty() || entry.tag.name.to_lowercase().contains(&needle)
                     })
                     .collect();
-                context.thumbnails.want(
-                    card::MAX_WIDTH * crate::thumbnails::WIDEST,
-                    shown
-                        .iter()
-                        .filter_map(|(_, entry)| entry.cover)
-                        .map(Shot::key),
-                );
                 let (pictured, empty): (Vec<_>, Vec<_>) = shown
                     .into_iter()
                     .partition(|(_, entry)| entry.tag.count > 0);
+                // Pictures are asked for the cards near the screen, not the
+                // hundreds a large library may have.
+                let width = (context.window.width - widgets::PAGE_PADDING.x()).min(MAX_WIDTH);
+                let top = if entries.len() > FILTER_FROM {
+                    FILTER_HEIGHT
+                } else {
+                    0.0
+                };
+                let screen = context.window.height;
+                let near =
+                    card::in_reach(pictured.len(), width, top, (self.scrolled, screen), screen);
+                context.thumbnails.want(
+                    pictured[near]
+                        .iter()
+                        .filter_map(|(_, entry)| entry.cover)
+                        .map(|shot| shot.sized(card::MAX_WIDTH * crate::thumbnails::WIDEST)),
+                );
                 let cards = card::grid(pictured.into_iter().map(|(index, entry)| {
                     Card::new(&entry.tag.name)
                         .subtitle(&entry.subtitle)
@@ -199,7 +219,7 @@ impl Tags {
                 if let Some(unused) = unused {
                     content = content.push(unused);
                 }
-                widgets::page_scroll(content, MAX_WIDTH)
+                widgets::page_scroll_tracked(content, MAX_WIDTH, Some(Message::Scrolled))
             }
         };
         column![header, body].into()

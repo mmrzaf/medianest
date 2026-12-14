@@ -11,6 +11,7 @@ pub mod home;
 pub mod places;
 pub mod preferences;
 pub mod review;
+pub mod river;
 pub mod similar;
 pub mod tags;
 pub mod timeline;
@@ -318,7 +319,7 @@ impl Page {
     pub fn key(&mut self, event: &keyboard::Event) -> Action<Message> {
         match self {
             Self::Photos(page) => page.key(event).map(Message::Photos),
-            Self::Home(_) => Action::None,
+            Self::Home(page) => page.key(event).map(Message::Home),
             // Every other page goes back with Escape.
             _ => match event {
                 keyboard::Event::KeyPressed {

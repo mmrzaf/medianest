@@ -2,6 +2,7 @@
 //! open library.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use iced::theme::Mode;
 use iced::widget::{center, column, container, text};
@@ -96,12 +97,35 @@ fn app_icon() -> Option<window::Icon> {
 enum Screen {
     Welcome,
     Opening {
+        /// Tells this opening's result from an earlier one's.
+        id: u64,
         path: PathBuf,
         how: How,
     },
     Library(Box<LibraryView>),
     /// The library is being closed so the window can.
     Closing,
+}
+
+/// What to do with the result of the opening `id`.
+#[derive(Debug)]
+enum Answer {
+    /// It is the opening the window is waiting for.
+    Show,
+    /// Nobody wants it any more: release it, and then exit if the window was
+    /// waiting only for that.
+    Release { then_exit: bool },
+}
+
+/// A result is shown only if it answers the opening the window is showing.
+/// Any other was replaced by a newer request or arrives while the window is
+/// closing, which then finishes once the library is released.
+fn answer_to(id: u64, waiting_for: Option<u64>, closing: bool) -> Answer {
+    if waiting_for == Some(id) {
+        Answer::Show
+    } else {
+        Answer::Release { then_exit: closing }
+    }
 }
 
 /// How a library is being opened.
@@ -154,8 +178,10 @@ pub enum Message {
     Open(PathBuf),
     Create(PathBuf),
     /// A library opened, or why it did not; with a note to show in it.
-    Opened(PathBuf, How, Result<(Library, Option<String>), String>),
-    Library(library::Message),
+    /// Carries the id of the opening it answers.
+    Opened(u64, PathBuf, How, Result<(Library, Option<String>), String>),
+    /// From the library opened as this session; any other is out of date.
+    Library(u64, library::Message),
     /// A library finished closing.
     Closed,
     DismissNotice,
@@ -224,7 +250,13 @@ impl App {
             keyboard::listen().map(Message::Key),
         ];
         if let Screen::Library(view) = &self.screen {
-            subscriptions.push(view.subscription().map(Message::Library));
+            // A subscription's closure cannot capture, so the session is
+            // made part of its identity instead.
+            subscriptions.push(
+                view.subscription()
+                    .with(view.session())
+                    .map(|(session, message)| Message::Library(session, message)),
+            );
         }
         Subscription::batch(subscriptions)
     }
@@ -243,7 +275,9 @@ impl App {
             }
             Message::WindowOpened(id) => {
                 self.window = Some(id);
-                window::scale_factor(id).map(Message::WindowScaled)
+                let capture = crate::capture::requested()
+                    .map_or_else(Task::none, |file| crate::capture::task(id, file));
+                Task::batch([window::scale_factor(id).map(Message::WindowScaled), capture])
             }
             Message::WindowScaled(scale) => {
                 self.scale = scale;
@@ -285,12 +319,14 @@ impl App {
             }
             Message::Open(path) => self.start_opening(path, How::Open),
             Message::Create(path) => self.start_opening(path, How::Create),
-            Message::Opened(path, how, result) => self.opened(path, &how, result),
-            Message::Library(library::Message::Leave(leave)) => self.leave(leave),
-            Message::Library(message) => match &mut self.screen {
-                Screen::Library(view) => {
-                    view.update(message, &mut self.config).map(Message::Library)
-                }
+            Message::Opened(id, path, how, result) => self.opened(id, path, &how, result),
+            Message::Library(session, message) => match &mut self.screen {
+                Screen::Library(view) if view.session() == session => match message {
+                    library::Message::Leave(leave) => self.leave(leave),
+                    message => view
+                        .update(message, &mut self.config)
+                        .map(move |message| Message::Library(session, message)),
+                },
                 _ => Task::none(),
             },
             Message::Closed => Task::none(),
@@ -308,9 +344,12 @@ impl App {
         {
             return Task::none();
         }
+        static NEXT_OPENING: AtomicU64 = AtomicU64::new(1);
+        let id = NEXT_OPENING.fetch_add(1, Ordering::Relaxed);
         let previous = std::mem::replace(
             &mut self.screen,
             Screen::Opening {
+                id,
                 path: path.clone(),
                 how: how.clone(),
             },
@@ -324,7 +363,7 @@ impl App {
         };
         let (target, work) = (path.clone(), how.clone());
         let opening = Task::perform(
-            work::blocking(move || {
+            work::serial(move || {
                 if let Some(library) = close {
                     library.close();
                 }
@@ -350,7 +389,7 @@ impl App {
             }),
             move |result| {
                 let result = result.unwrap_or_else(|| Err("opening stopped unexpectedly".into()));
-                Message::Opened(path.clone(), how.clone(), result)
+                Message::Opened(id, path.clone(), how.clone(), result)
             },
         );
         Task::batch([windowed, opening])
@@ -358,10 +397,36 @@ impl App {
 
     fn opened(
         &mut self,
+        id: u64,
         path: PathBuf,
         how: &How,
         result: Result<(Library, Option<String>), String>,
     ) -> Task<Message> {
+        let waiting_for = match &self.screen {
+            Screen::Opening { id, .. } => Some(*id),
+            _ => None,
+        };
+        let closing = matches!(self.screen, Screen::Closing);
+        match answer_to(id, waiting_for, closing) {
+            Answer::Show => {}
+            // The library an unwanted opening produced must not be left
+            // holding its lock.
+            Answer::Release { then_exit } => {
+                let after = if then_exit {
+                    Message::Exit
+                } else {
+                    Message::Closed
+                };
+                return match result {
+                    Ok((library, _)) => {
+                        Task::perform(work::serial(move || library.close()), move |_| {
+                            after.clone()
+                        })
+                    }
+                    Err(_) => Task::done(after),
+                };
+            }
+        }
         match result {
             Ok((library, note)) => {
                 self.config.remember(library.root());
@@ -369,8 +434,9 @@ impl App {
                 let (mut view, task) = LibraryView::new(library, &mut self.config);
                 view.set_scale(self.scale);
                 let note = note.map_or_else(Task::none, |note| view.note(note));
+                let session = view.session();
                 self.screen = Screen::Library(Box::new(view));
-                Task::batch([task, note]).map(Message::Library)
+                Task::batch([task, note]).map(move |message| Message::Library(session, message))
             }
             Err(message) => {
                 self.screen = Screen::Welcome;
@@ -397,6 +463,15 @@ impl App {
         let keyboard::Event::KeyPressed { key, modifiers, .. } = event else {
             return Task::none();
         };
+        // Tab moves between the fields of a dialog, which iced leaves to the
+        // application.
+        if matches!(key, keyboard::Key::Named(keyboard::key::Named::Tab)) {
+            return if modifiers.shift() {
+                iced::widget::operation::focus_previous()
+            } else {
+                iced::widget::operation::focus_next()
+            };
+        }
         match shortcuts::find(Scope::General, key, *modifiers) {
             Some(Shortcut::Quit | Shortcut::CloseWindow) => self.close(),
             Some(Shortcut::OpenLibrary) if !matches!(self.screen, Screen::Opening { .. }) => {
@@ -432,8 +507,7 @@ impl App {
         if let Screen::Library(view) = previous {
             let windowed = leave_fullscreen(&view);
             let library = view.into_library();
-            let closing =
-                Task::perform(work::blocking(move || library.close()), |_| Message::Closed);
+            let closing = Task::perform(work::serial(move || library.close()), |_| Message::Closed);
             return Task::batch([windowed, closing]);
         }
         Task::none()
@@ -466,8 +540,11 @@ impl App {
         match previous {
             Screen::Library(view) => {
                 let library = view.into_library();
-                Task::perform(work::blocking(move || library.close()), |_| Message::Exit)
+                Task::perform(work::serial(move || library.close()), |_| Message::Exit)
             }
+            // An opening still under way ends the window when it reports:
+            // the library it opens is released first.
+            Screen::Opening { .. } => Task::none(),
             _ => Task::done(Message::Exit),
         }
     }
@@ -475,8 +552,12 @@ impl App {
     fn view(&self) -> Element<'_, Message> {
         let page: Element<'_, Message> = match &self.screen {
             Screen::Welcome => welcome::view(&self.welcome, &self.config).map(Message::Welcome),
-            Screen::Opening { path, how } => opening(path, how),
-            Screen::Library(view) => view.view(&self.config).map(Message::Library),
+            Screen::Opening { path, how, .. } => opening(path, how),
+            Screen::Library(view) => {
+                let session = view.session();
+                view.view(&self.config)
+                    .map(move |message| Message::Library(session, message))
+            }
             Screen::Closing => center(widgets::muted("Closing…")).into(),
         };
         let page = container(page)
@@ -556,4 +637,34 @@ fn opening<'a>(path: &'a std::path::Path, how: &How) -> Element<'a, Message> {
         .align_x(iced::Alignment::Center),
     )
     .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_opening_being_waited_for_is_shown() {
+        assert!(matches!(answer_to(4, Some(4), false), Answer::Show));
+        assert!(matches!(
+            answer_to(3, Some(4), false),
+            Answer::Release { then_exit: false }
+        ));
+    }
+
+    #[test]
+    fn an_opening_that_finishes_after_the_window_started_closing_is_released_then_exits() {
+        assert!(matches!(
+            answer_to(4, None, true),
+            Answer::Release { then_exit: true }
+        ));
+    }
+
+    #[test]
+    fn an_opening_whose_screen_was_left_is_released() {
+        assert!(matches!(
+            answer_to(4, None, false),
+            Answer::Release { then_exit: false }
+        ));
+    }
 }

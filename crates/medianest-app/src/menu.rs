@@ -293,10 +293,14 @@ impl<Message: Clone + 'static> Menu<Message> {
             }
         }
         let width = self.width().min(window.width - 16.0);
-        let card = container(list)
-            .width(width)
-            .padding(space::XS)
-            .style(theme::floating);
+        // Only the menu itself takes presses: the space around it belongs to
+        // the dismissing layer underneath.
+        let card = opaque(
+            container(list)
+                .width(width)
+                .padding(space::XS)
+                .style(theme::floating),
+        );
         let height = self.height();
         let placed: Element<'a, Message> = match self.anchor {
             Anchor::TopRight => container(card)
@@ -322,7 +326,7 @@ impl<Message: Clone + 'static> Menu<Message> {
             mouse_area(Space::new().width(Length::Fill).height(Length::Fill))
                 .on_press(dismiss.clone())
                 .on_right_press(dismiss),
-            opaque(placed),
+            placed,
         ]
         .into()
     }

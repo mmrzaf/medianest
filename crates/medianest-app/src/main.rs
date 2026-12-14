@@ -7,6 +7,7 @@ mod accent;
 mod actions;
 mod activity;
 mod app;
+mod capture;
 mod card;
 mod config;
 mod dialogs;

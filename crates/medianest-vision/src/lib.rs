@@ -24,8 +24,38 @@ pub use tokenizer::Tokenizer;
 /// part after the slash for a name.
 pub const MODEL_REPOSITORY: &str = "google/siglip-base-patch16-224";
 
+/// The exact revision of [`MODEL_REPOSITORY`] that is downloaded, so what is
+/// fetched is the model MediaNest was tested with and never whatever the
+/// repository holds today.
+pub const MODEL_REVISION: &str = "7fd15f0689c79d79e38b1c2e2e2370a7bf2761ed";
+
+/// A file of the model: its name, and the size and SHA-256 it has in
+/// [`MODEL_REVISION`].
+#[derive(Clone, Copy, Debug)]
+pub struct ModelFile {
+    pub name: &'static str,
+    pub bytes: u64,
+    pub sha256: &'static str,
+}
+
 /// The files a model folder holds.
-pub const MODEL_FILES: [&str; 3] = ["config.json", "model.safetensors", "spiece.model"];
+pub const MODEL_FILES: [ModelFile; 3] = [
+    ModelFile {
+        name: "config.json",
+        bytes: 432,
+        sha256: "cd85b3d28829722820bcb89a2cfbb4160e55fd359249a3044da724166a8d9688",
+    },
+    ModelFile {
+        name: "model.safetensors",
+        bytes: 812_672_320,
+        sha256: "2c63cb7d1f2e95ba501893cbb8faeb4ea9a3af295498d35097126228659c2af8",
+    },
+    ModelFile {
+        name: "spiece.model",
+        bytes: 798_330,
+        sha256: "1e5036bed065526c3c212dfbe288752391797c4bb1a284aa18c9a0b23fcaf8ec",
+    },
+];
 
 /// Phrases the model can read, offered as a starting vocabulary: one tag
 /// per line, its name, a colon, and phrases separated by semicolons.
@@ -106,8 +136,8 @@ impl Model {
     /// Loads a model folder. Computation uses at most `threads` threads.
     pub fn load(folder: &Path, threads: usize) -> Result<Self> {
         for file in MODEL_FILES {
-            if !folder.join(file).is_file() {
-                return Err(VisionError::Missing(file));
+            if !folder.join(file.name).is_file() {
+                return Err(VisionError::Missing(file.name));
             }
         }
         let config: model::Config =

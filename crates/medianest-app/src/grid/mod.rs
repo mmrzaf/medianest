@@ -37,7 +37,7 @@ use self::layout::{Cell, Grouping, Layout, Params, Rect, RowKind};
 use crate::format;
 use crate::icons;
 use crate::theme::{self, size};
-use crate::thumbnails::{self, Thumbnails};
+use crate::thumbnails::Thumbnails;
 
 /// Tile sizes of the zoom levels, in logical pixels.
 pub const ZOOM_SIZES: [f32; 5] = [88.0, 136.0, 192.0, 256.0, 328.0];
@@ -1004,7 +1004,8 @@ impl<Message> Widget<Message, Theme, Renderer> for Grid<'_, Message> {
                 };
                 for index in range.clone() {
                     let item = &inner.items[index];
-                    wanted.push((item.id, item.uuid));
+                    let rect = inner.layout.rects[index];
+                    wanted.push((item.id, item.uuid, rect.width.max(rect.height)));
                     let tile = place(&inner.layout.rects[index]);
                     let shown = shown_rect(tile, inner.selected.contains(&item.id));
                     let clip = shown.intersection(&bounds).unwrap_or(shown);
@@ -1274,16 +1275,15 @@ impl<Message> Widget<Message, Theme, Renderer> for Grid<'_, Message> {
             ] {
                 for row in &inner.layout.rows[range] {
                     if let RowKind::Items(items) = &row.kind {
-                        wanted.extend(
-                            items
-                                .clone()
-                                .map(|index| (inner.items[index].id, inner.items[index].uuid)),
-                        );
+                        wanted.extend(items.clone().map(|index| {
+                            let rect = inner.layout.rects[index];
+                            let item = &inner.items[index];
+                            (item.id, item.uuid, rect.width.max(rect.height))
+                        }));
                     }
                 }
             }
-            self.thumbnails
-                .want(ZOOM_SIZES[inner.zoom] * thumbnails::WIDEST, wanted);
+            self.thumbnails.want(wanted);
         });
     }
 }
@@ -1316,7 +1316,7 @@ pub fn draw_cover(
     area: Rectangle,
     clip: Rectangle,
     quarter_turns: u8,
-    radius: f32,
+    radius: impl Into<iced::border::Radius>,
 ) {
     use iced::advanced::Renderer as _;
     use iced::advanced::image::Renderer as _;

@@ -30,9 +30,33 @@ const PICTURE_RATIO: f32 = 0.75;
 const CAPTION_HEIGHT: f32 = 46.0;
 /// The space around the hero's words.
 const HERO_PADDING: f32 = 28.0;
+/// A tile at least this many square pixels is a large one: its words are
+/// larger too.
+const LARGE_TILE_AREA: f32 = 60_000.0;
+/// Space between the pictures of a mosaic.
+const MOSAIC_GAP: f32 = 3.0;
+/// The share of a mosaic's width its large picture takes.
+pub const MOSAIC_MAIN: f32 = 0.6;
 
 /// A picture of a card: its pixels and the quarter turns it is shown with.
 pub type Picture = (Handle, u8);
+
+/// `text` cut short with an ellipsis if it is wider than `width`, so a long
+/// title or a narrow card never runs over its edge.
+fn fitted(text: &str, size: f32, font: iced::Font, width: f32) -> String {
+    if theme::text_width(text, size, font) <= width {
+        return text.to_owned();
+    }
+    let mut kept: Vec<char> = text.chars().collect();
+    while !kept.is_empty() {
+        kept.pop();
+        let shortened: String = kept.iter().collect::<String>().trim_end().to_owned() + "…";
+        if theme::text_width(&shortened, size, font) <= width {
+            return shortened;
+        }
+    }
+    String::new()
+}
 
 /// The height of a card `width` wide, with its caption.
 #[must_use]
@@ -52,6 +76,32 @@ pub fn grid<'a, Message: Clone + 'a>(
         .into()
 }
 
+/// The cards of a [`grid`] of `count` cards, `width` wide with its top
+/// `top` pixels down the page, that are within `reach` pixels of the screen,
+/// which is `screen` tall and scrolled `scrolled` pixels. Cards are in
+/// reading order, so the answer is a range of them.
+#[must_use]
+pub fn in_reach(
+    count: usize,
+    width: f32,
+    top: f32,
+    (scrolled, screen): (f32, f32),
+    reach: f32,
+) -> std::ops::Range<usize> {
+    // The grid's own rule: as many columns as fit cards no wider than
+    // `MAX_WIDTH`.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let columns = (((width + GAP) / (MAX_WIDTH + GAP)).ceil() as usize).max(1);
+    #[allow(clippy::cast_precision_loss)]
+    let cell = (width - GAP * (columns - 1) as f32) / columns as f32;
+    let row = height(cell) + GAP;
+    let first = ((scrolled - reach - top) / row).floor().max(0.0);
+    let last = ((scrolled + screen + reach - top) / row).ceil().max(0.0);
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let (first, last) = (first as usize * columns, last as usize * columns);
+    first.min(count)..last.min(count)
+}
+
 pub struct Card<'a, Message> {
     picture: Option<Picture>,
     kicker: Option<&'a str>,
@@ -59,9 +109,15 @@ pub struct Card<'a, Message> {
     subtitle: &'a str,
     /// The hero's height; a card is as tall as its width sets.
     hero: Option<f32>,
+    /// A tile of a fixed size with its words over the picture.
+    tile: Option<Size>,
+    /// The other pictures of a mosaic, after the first.
+    more: Vec<Picture>,
     placeholder: Option<Icon>,
     badge: Option<Icon>,
     on_press: Option<Message>,
+    /// Reached with the keyboard: drawn with a ring.
+    focused: bool,
 }
 
 impl<Message> std::fmt::Debug for Card<'_, Message> {
@@ -82,9 +138,12 @@ impl<'a, Message> Card<'a, Message> {
             title,
             subtitle: "",
             hero: None,
+            tile: None,
+            more: Vec::new(),
             placeholder: None,
             badge: None,
             on_press: None,
+            focused: false,
         }
     }
 
@@ -95,6 +154,23 @@ impl<'a, Message> Card<'a, Message> {
             hero: Some(height),
             ..Self::new(title)
         }
+    }
+
+    /// A card exactly `size`, with its title and subtitle over the picture:
+    /// the cards of a river, which differ in size by what they hold.
+    pub fn tile(title: &'a str, size: Size) -> Self {
+        Self {
+            tile: Some(size),
+            ..Self::new(title)
+        }
+    }
+
+    /// Two more pictures after the first, which then shows as a mosaic: one
+    /// large beside two stacked.
+    #[must_use]
+    pub fn mosaic(mut self, more: Vec<Picture>) -> Self {
+        self.more = more;
+        self
     }
 
     #[must_use]
@@ -129,6 +205,13 @@ impl<'a, Message> Card<'a, Message> {
         self
     }
 
+    /// Whether the keyboard has reached the card.
+    #[must_use]
+    pub fn focused(mut self, focused: bool) -> Self {
+        self.focused = focused;
+        self
+    }
+
     #[must_use]
     pub fn on_press(mut self, message: Message) -> Self {
         self.on_press = Some(message);
@@ -139,6 +222,9 @@ impl<'a, Message> Card<'a, Message> {
 #[derive(Debug, Default)]
 struct State {
     pressed: bool,
+    /// What the card was last drawn as. A redraw is asked for only when
+    /// hovering changes, not for every move of the pointer over the page.
+    hovered: bool,
 }
 
 impl<Message: Clone> Widget<Message, Theme, Renderer> for Card<'_, Message> {
@@ -151,10 +237,16 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Card<'_, Message> {
     }
 
     fn size(&self) -> Size<Length> {
-        Size::new(Length::Fill, Length::Shrink)
+        match self.tile {
+            Some(size) => Size::new(Length::Fixed(size.width), Length::Fixed(size.height)),
+            None => Size::new(Length::Fill, Length::Shrink),
+        }
     }
 
     fn layout(&mut self, _tree: &mut Tree, _renderer: &Renderer, limits: &Limits) -> Node {
+        if let Some(size) = self.tile {
+            return Node::new(size);
+        }
         let width = limits.max().width;
         let height = self.hero.unwrap_or_else(|| height(width));
         Node::new(limits.resolve(Length::Fill, Length::Fixed(height), Size::ZERO))
@@ -190,7 +282,12 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Card<'_, Message> {
                 }
                 shell.request_redraw();
             }
-            Event::Mouse(mouse::Event::CursorMoved { .. }) => shell.request_redraw(),
+            Event::Mouse(mouse::Event::CursorMoved { .. } | mouse::Event::CursorLeft)
+                if over != state.hovered =>
+            {
+                state.hovered = over;
+                shell.request_redraw();
+            }
             _ => {}
         }
     }
@@ -228,12 +325,13 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Card<'_, Message> {
             return;
         };
         let tokens = theme::tokens(theme);
+        let over = self.hero.is_some() || self.tile.is_some();
         let corner = if self.hero.is_some() {
             radius::XL
         } else {
             radius::LARGE
         };
-        let caption = if self.hero.is_some() || self.title.is_empty() {
+        let caption = if over || self.title.is_empty() {
             0.0
         } else {
             CAPTION_HEIGHT
@@ -264,10 +362,36 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Card<'_, Message> {
                     );
                 }
             }
+            // Drawn square: a picture cropped to fill its box would lose its
+            // rounded corners, so the card rounds them itself, below.
+            Some((handle, turns)) if self.more.len() >= 2 => {
+                self.draw_mosaic(renderer, (handle, *turns), bounds, clip);
+            }
             Some((handle, turns)) => {
-                draw_cover(renderer, handle, bounds, clip, *turns, corner);
+                draw_cover(renderer, handle, bounds, clip, *turns, 0.0);
             }
         });
+
+        // Above the pictures, which a layer draws over its shapes: the
+        // corners they overflowed, painted over in the color behind the card.
+        if self.picture.is_some()
+            && let Some(rim) = bounds.expand(corner).intersection(viewport)
+        {
+            renderer.with_layer(rim, |renderer| {
+                renderer.fill_quad(
+                    Quad {
+                        bounds: bounds.expand(corner),
+                        border: Border {
+                            color: tokens.canvas,
+                            width: corner,
+                            radius: (corner * 2.0).into(),
+                        },
+                        ..Quad::default()
+                    },
+                    Background::Color(Color::TRANSPARENT),
+                );
+            });
+        }
 
         // Above the pictures, which a layer draws over its shapes.
         renderer.with_layer(clip, |renderer| {
@@ -284,7 +408,27 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Card<'_, Message> {
                 );
             }
 
-            if self.hero.is_some() {
+            if self.focused {
+                // A light ring with the accent inside it, inside the card so
+                // a neighbour's picture cannot cover it: seen on any photo.
+                for (inset, width, color) in
+                    [(2.5, 5.0, theme::ON_PHOTO), (5.5, 2.0, tokens.accent)]
+                {
+                    renderer.fill_quad(
+                        Quad {
+                            bounds: bounds.shrink(inset),
+                            border: Border {
+                                color,
+                                width,
+                                radius: (corner - inset + width / 2.0).max(0.0).into(),
+                            },
+                            ..Quad::default()
+                        },
+                        Color::TRANSPARENT,
+                    );
+                }
+            }
+            if over {
                 self.draw_over(renderer, bounds, clip, corner, &tokens);
             } else if caption > 0.0 {
                 self.draw_caption(renderer, bounds, clip, &tokens);
@@ -328,7 +472,12 @@ impl<Message> Card<'_, Message> {
         let width = picture.width;
         let mut y = picture.y + picture.height + 8.0;
         renderer.fill_text(
-            label(self.title, size::BODY, theme::MEDIUM, width),
+            label(
+                &fitted(self.title, size::BODY, theme::MEDIUM, width),
+                size::BODY,
+                theme::MEDIUM,
+                width,
+            ),
             Point::new(picture.x, y),
             tokens.text,
             clip,
@@ -336,7 +485,12 @@ impl<Message> Card<'_, Message> {
         y += size::BODY * 1.35;
         if !self.subtitle.is_empty() {
             renderer.fill_text(
-                label(self.subtitle, size::SMALL, theme::FONT, width),
+                label(
+                    &fitted(self.subtitle, size::SMALL, theme::FONT, width),
+                    size::SMALL,
+                    theme::FONT,
+                    width,
+                ),
                 Point::new(picture.x, y),
                 tokens.muted,
                 clip,
@@ -359,15 +513,21 @@ impl<Message> Card<'_, Message> {
         if self.title.is_empty() {
             return;
         }
-        let pad = HERO_PADDING;
-        let title_size = size::HEADLINE;
+        // The hero speaks loudest; a tile's words follow the room it has.
+        let (pad, title_size, small) = match self.tile {
+            None => (HERO_PADDING, size::HEADLINE, size::SMALL),
+            Some(tile) if tile.width * tile.height >= LARGE_TILE_AREA => {
+                (18.0, size::TITLE, size::SMALL)
+            }
+            Some(_) => (12.0, size::BODY, size::CAPTION),
+        };
         let line = |size: f32| size * 1.35;
         let mut block = line(title_size);
         if !self.subtitle.is_empty() {
-            block += line(size::SMALL);
+            block += line(small);
         }
         if self.kicker.is_some() {
-            block += line(size::SMALL) + 2.0;
+            block += line(small) + 2.0;
         }
         let on_picture = self.picture.is_some();
         let text_color = if on_picture {
@@ -382,7 +542,7 @@ impl<Message> Card<'_, Message> {
         };
         if on_picture {
             // Tall and eased, so the words read on a white page or sky too.
-            let shade_height = (block + pad * 2.0 + 56.0).min(bounds.height);
+            let shade_height = (block + pad * 2.0 + pad * 2.0).min(bounds.height);
             let shade = Rectangle {
                 y: bounds.y + bounds.height - shade_height,
                 height: shade_height,
@@ -412,15 +572,25 @@ impl<Message> Card<'_, Message> {
         let x = bounds.x + pad;
         if let Some(kicker) = self.kicker {
             renderer.fill_text(
-                label(kicker, size::SMALL, theme::MEDIUM, width),
+                label(
+                    &fitted(kicker, small, theme::MEDIUM, width),
+                    small,
+                    theme::MEDIUM,
+                    width,
+                ),
                 Point::new(x, y),
                 text_color,
                 clip,
             );
-            y += line(size::SMALL) + 2.0;
+            y += line(small) + 2.0;
         }
         renderer.fill_text(
-            label(self.title, title_size, theme::SEMIBOLD, width),
+            label(
+                &fitted(self.title, title_size, theme::SEMIBOLD, width),
+                title_size,
+                theme::SEMIBOLD,
+                width,
+            ),
             Point::new(x, y),
             text_color,
             clip,
@@ -428,11 +598,62 @@ impl<Message> Card<'_, Message> {
         y += line(title_size);
         if !self.subtitle.is_empty() {
             renderer.fill_text(
-                label(self.subtitle, size::SMALL, theme::FONT, width),
+                label(
+                    &fitted(self.subtitle, small, theme::FONT, width),
+                    small,
+                    theme::FONT,
+                    width,
+                ),
                 Point::new(x, y),
                 soft_color,
                 clip,
             );
+        }
+    }
+
+    /// The first picture large on the left, the other two stacked beside it.
+    fn draw_mosaic(
+        &self,
+        renderer: &mut Renderer,
+        first: (&Handle, u8),
+        area: Rectangle,
+        clip: Rectangle,
+    ) {
+        let wide = ((area.width - MOSAIC_GAP) * MOSAIC_MAIN).round();
+        let side = area.width - MOSAIC_GAP - wide;
+        let half = ((area.height - MOSAIC_GAP) / 2.0).round();
+        let cells = [
+            (
+                first,
+                Rectangle {
+                    width: wide,
+                    ..area
+                },
+                0.0,
+            ),
+            (
+                (&self.more[0].0, self.more[0].1),
+                Rectangle {
+                    x: area.x + wide + MOSAIC_GAP,
+                    width: side,
+                    height: half,
+                    ..area
+                },
+                0.0,
+            ),
+            (
+                (&self.more[1].0, self.more[1].1),
+                Rectangle {
+                    x: area.x + wide + MOSAIC_GAP,
+                    y: area.y + half + MOSAIC_GAP,
+                    width: side,
+                    height: area.height - half - MOSAIC_GAP,
+                },
+                0.0,
+            ),
+        ];
+        for ((handle, turns), cell, radius) in cells {
+            draw_cover(renderer, handle, cell, clip, turns, radius);
         }
     }
 }
@@ -440,5 +661,42 @@ impl<Message> Card<'_, Message> {
 impl<'a, Message: Clone + 'a> From<Card<'a, Message>> for Element<'a, Message> {
     fn from(card: Card<'a, Message>) -> Self {
         Element::new(card)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_rows_near_the_screen_are_in_reach() {
+        // 1000 wide: four columns of 242.5, rows of about 238.
+        let all = in_reach(100, 1000.0, 0.0, (0.0, 600.0), 0.0);
+        assert_eq!(all.start, 0);
+        assert!(
+            all.end.is_multiple_of(4) && (12..=16).contains(&all.end),
+            "{all:?}"
+        );
+        let scrolled = in_reach(200, 1000.0, 0.0, (5000.0, 600.0), 300.0);
+        assert!(scrolled.start > 60 && scrolled.end < 120, "{scrolled:?}");
+        assert!(scrolled.start.is_multiple_of(4));
+        // Short collections are whole, and the range never passes the end.
+        assert_eq!(in_reach(3, 1000.0, 0.0, (0.0, 600.0), 300.0), 0..3);
+        assert_eq!(in_reach(10, 1000.0, 0.0, (9000.0, 600.0), 300.0), 10..10);
+    }
+
+    #[test]
+    fn text_that_fits_is_left_alone_and_the_rest_ends_in_an_ellipsis() {
+        let font = theme::FONT;
+        assert_eq!(fitted("Paris", size::BODY, font, 400.0), "Paris");
+        let cut = fitted(
+            "A very long title for a very small card",
+            size::BODY,
+            font,
+            90.0,
+        );
+        assert!(cut.ends_with('…'), "{cut}");
+        assert!(theme::text_width(&cut, size::BODY, font) <= 90.0);
+        assert_eq!(fitted("Paris", size::BODY, font, 1.0), "");
     }
 }

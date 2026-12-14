@@ -2,6 +2,7 @@
 //! any other set the library can find.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use iced::widget::{Space, button, column, container, row, scrollable, stack, text, text_input};
 use iced::{Alignment, Element, Length, Padding, Point, Task};
@@ -122,6 +123,8 @@ pub struct Timeline {
     base: View,
     query: String,
     searching: bool,
+    /// Counts keystrokes in the search, so a pause is told from a key since.
+    typing: u64,
     /// Words that finish the one being typed, with how many items each finds.
     suggestions: Vec<Suggestion>,
     suggest_generation: u64,
@@ -167,6 +170,9 @@ const TIPS: [(&str, &str); 11] = [
     ("-tag:work", "A leading minus leaves out"),
 ];
 
+/// How long the search field must be still before the photos are searched.
+const TYPING_PAUSE: Duration = Duration::from_millis(250);
+
 #[derive(Clone, Debug)]
 pub enum Message {
     Loaded(u64, Result<Found, String>),
@@ -178,6 +184,8 @@ pub enum Message {
     Grid(GridEvent),
     Filter(Filter),
     ToggleSearch,
+    /// The search field has been still for [`TYPING_PAUSE`] since this key.
+    QueryDue(u64),
     Query(String),
     ZoomIn,
     ZoomOut,
@@ -228,6 +236,7 @@ impl Timeline {
             base: view,
             query: String::new(),
             searching: false,
+            typing: 0,
             suggestions: Vec::new(),
             suggest_generation: 0,
             tips: false,
@@ -395,8 +404,21 @@ impl Timeline {
             }
             Message::Query(query) => {
                 self.query = query;
-                let found = self.reload(library);
-                Action::Run(Task::batch([found, self.suggest(library)]))
+                // The photos are searched once typing pauses; the field and
+                // its suggestions follow every key.
+                self.typing += 1;
+                let typing = self.typing;
+                let pause = Task::perform(smol::Timer::after(TYPING_PAUSE), move |_| {
+                    Message::QueryDue(typing)
+                });
+                Action::Run(Task::batch([pause, self.suggest(library)]))
+            }
+            Message::QueryDue(typing) => {
+                if typing == self.typing {
+                    Action::Run(self.reload(library))
+                } else {
+                    Action::None
+                }
             }
             Message::Suggested(generation, suggestions) => {
                 if generation == self.suggest_generation {
@@ -885,7 +907,7 @@ impl Timeline {
                 let actions = if self.filter == Filter::All {
                     vec![
                         widgets::text_button(
-                            Some(icons::IMPORT),
+                            Some(icons::ADD),
                             "Import…",
                             Some(Message::Command(Command::Import)),
                             ButtonKind::Primary,

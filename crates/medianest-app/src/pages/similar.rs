@@ -23,6 +23,8 @@ const CARD_WIDTH: f32 = 168.0;
 const LABELLED_FROM: f32 = 640.0;
 /// Groups shown at once; the rest come once these are handled.
 const SHOWN: usize = 60;
+/// The explanation above the first group, with the room under it.
+const INTRO_HEIGHT: f32 = 64.0;
 
 /// One photo of a group.
 #[derive(Clone, Debug)]
@@ -44,6 +46,11 @@ pub struct Similar {
     loaded: Option<Result<Loaded, String>>,
     /// Photos chosen for the trash.
     chosen: HashSet<AssetId>,
+    /// Every photo listed before, so that a reload keeps what the reader
+    /// decided about them and suggests only for photos it has not shown.
+    seen: HashSet<AssetId>,
+    /// How far the page is scrolled, in pixels.
+    scrolled: f32,
     generation: u64,
 }
 
@@ -51,6 +58,7 @@ pub struct Similar {
 pub enum Message {
     Loaded(u64, Result<Loaded, String>),
     Toggle(AssetId),
+    Scrolled(f32),
     NotSimilar(usize),
     Dismissed(Result<(), String>),
     Trash,
@@ -76,19 +84,43 @@ impl Similar {
         match message {
             Message::Loaded(generation, result) => {
                 if generation == self.generation {
-                    // The best of each group is kept; the others are offered
-                    // for the trash.
-                    self.chosen = match &result {
-                        Ok(loaded) => loaded
-                            .groups
-                            .iter()
-                            .flat_map(|group| group.iter().skip(1))
-                            .map(|member| member.shot.id)
-                            .collect(),
-                        Err(_) => HashSet::new(),
-                    };
-                    self.loaded = Some(result);
+                    // The best of each group is kept and the others are offered
+                    // for the trash, but only for photos not shown before:
+                    // what the reader chose stays chosen.
+                    match result {
+                        Ok(loaded) => {
+                            let listed =
+                                loaded.groups.iter().flatten().map(|member| member.shot.id);
+                            let listed: HashSet<AssetId> = listed.collect();
+                            let mut chosen: HashSet<AssetId> =
+                                self.chosen.intersection(&listed).copied().collect();
+                            chosen.extend(
+                                loaded
+                                    .groups
+                                    .iter()
+                                    .flat_map(|group| group.iter().skip(1))
+                                    .map(|member| member.shot.id)
+                                    .filter(|id| !self.seen.contains(id)),
+                            );
+                            self.chosen = chosen;
+                            self.seen.extend(listed);
+                            self.loaded = Some(Ok(loaded));
+                        }
+                        // The groups and the choices stay when only a refresh
+                        // fails: the next change tries again.
+                        Err(error) if matches!(self.loaded, Some(Ok(_))) => {
+                            tracing::warn!(%error, "could not refresh Similar Photos");
+                        }
+                        Err(error) => {
+                            self.chosen.clear();
+                            self.loaded = Some(Err(error));
+                        }
+                    }
                 }
+                Action::None
+            }
+            Message::Scrolled(offset) => {
+                self.scrolled = offset;
                 Action::None
             }
             Message::Toggle(id) => {
@@ -183,14 +215,22 @@ impl Similar {
                 Vec::new(),
             ),
             Some(Ok(loaded)) => {
-                context.thumbnails.want(
-                    CARD_WIDTH * crate::thumbnails::WIDEST,
-                    loaded
-                        .groups
-                        .iter()
-                        .flatten()
-                        .map(|member| member.shot.key()),
-                );
+                // Pictures are asked for the groups near the screen.
+                let width = (context.window.width - widgets::PAGE_PADDING.x()).min(MAX_WIDTH);
+                let screen = context.window.height;
+                let mut top = INTRO_HEIGHT;
+                let mut near = Vec::new();
+                for group in &loaded.groups {
+                    let height = group_height(group.len(), width);
+                    if top + height >= self.scrolled - screen && top <= self.scrolled + 2.0 * screen
+                    {
+                        near.extend(group.iter().map(|member| {
+                            member.shot.sized(CARD_WIDTH * crate::thumbnails::WIDEST)
+                        }));
+                    }
+                    top += height + space::L;
+                }
+                context.thumbnails.want(near);
                 let intro = format!(
                     "{}. The best of each is kept; the others are chosen for the trash. Click a \
                      photo to change that.{}",
@@ -205,7 +245,7 @@ impl Similar {
                 for (index, group) in loaded.groups.iter().enumerate() {
                     content = content.push(self.group_view(context, index, group));
                 }
-                widgets::page_scroll(content, MAX_WIDTH)
+                widgets::page_scroll_tracked(content, MAX_WIDTH, Some(Message::Scrolled))
             }
         };
         column![header, body].into()
@@ -251,6 +291,19 @@ impl Similar {
     }
 }
 
+/// About how tall a group of `members` photos is in a page `width` wide:
+/// the cards in rows as many as fit, and the button under them. Pictures are
+/// asked for with a screen to spare, so an estimate is enough.
+fn group_height(members: usize, width: f32) -> f32 {
+    let inner = width - 2.0 * space::M;
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let per_row = (((inner + space::M) / (CARD_WIDTH + space::M)).floor() as usize).max(1);
+    let rows = members.div_ceil(per_row).max(1);
+    #[allow(clippy::cast_precision_loss)]
+    let rows = rows as f32;
+    rows * crate::card::height(CARD_WIDTH) + (rows - 1.0) * space::M + 36.0 + 3.0 * space::M
+}
+
 fn load(library: &Library) -> medianest_service::Result<Loaded> {
     let groups = library.similar_groups()?;
     let total = groups.len();
@@ -288,4 +341,75 @@ fn load(library: &Library) -> medianest_service::Result<Loaded> {
         .filter(|group| group.len() > 1)
         .collect();
     Ok(Loaded { groups, total })
+}
+
+#[cfg(test)]
+mod tests {
+    use medianest_service::Settings;
+    use medianest_service::core::AssetUuid;
+
+    use super::*;
+
+    fn member(id: i64) -> Member {
+        Member {
+            shot: Shot {
+                id: AssetId(id),
+                uuid: AssetUuid::new(),
+                turns: 0,
+            },
+            detail: String::new(),
+        }
+    }
+
+    fn loaded(groups: &[&[i64]]) -> Loaded {
+        Loaded {
+            groups: groups
+                .iter()
+                .map(|group| group.iter().map(|id| member(*id)).collect())
+                .collect(),
+            total: groups.len(),
+        }
+    }
+
+    #[test]
+    fn a_reload_keeps_what_the_reader_chose() {
+        let folder = tempfile::tempdir().expect("folder");
+        let library =
+            Library::create(&folder.path().join("library"), Settings::default()).expect("library");
+        let mut page = Similar {
+            generation: 1,
+            ..Similar::default()
+        };
+        let _ = page.update(
+            &library,
+            Message::Loaded(1, Ok(loaded(&[&[1, 2], &[3, 4]]))),
+        );
+        // The others are suggested for the trash, the best kept.
+        assert_eq!(page.chosen, HashSet::from([AssetId(2), AssetId(4)]));
+
+        // The reader keeps photo 2 and also chooses the best of the other group.
+        let _ = page.update(&library, Message::Toggle(AssetId(2)));
+        let _ = page.update(&library, Message::Toggle(AssetId(3)));
+
+        // A change in the library reloads the page, with a new group.
+        page.generation = 2;
+        let _ = page.update(
+            &library,
+            Message::Loaded(2, Ok(loaded(&[&[1, 2], &[3, 4], &[5, 6]]))),
+        );
+        assert_eq!(
+            page.chosen,
+            HashSet::from([AssetId(3), AssetId(4), AssetId(6)]),
+            "decisions stay, and only the new group gets suggestions"
+        );
+
+        // A reload that fails changes nothing.
+        page.generation = 3;
+        let _ = page.update(&library, Message::Loaded(3, Err("disk error".to_owned())));
+        assert_eq!(
+            page.chosen,
+            HashSet::from([AssetId(3), AssetId(4), AssetId(6)])
+        );
+        assert!(matches!(page.loaded, Some(Ok(_))));
+    }
 }

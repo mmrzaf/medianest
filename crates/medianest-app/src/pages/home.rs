@@ -2,19 +2,23 @@
 //! trip or moment chosen at random; then every trip and moment by year,
 //! newest first, each a card.
 
-use std::collections::HashMap;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasher, RandomState};
+use std::rc::Rc;
 use std::sync::Arc;
 
+use iced::keyboard;
 use iced::widget::scrollable::{self, Viewport};
-use iced::widget::{Space, column, container, row, scrollable as scroll, stack, text};
+use iced::widget::{Space, column, container, pin, row, scrollable as scroll, stack, text};
 use iced::{Element, Length, Padding, Task};
 use medianest_service::catalog::{Db, Sort, View};
 use medianest_service::core::query::Query;
-use medianest_service::core::{AssetId, AssetUuid, MomentId};
+use medianest_service::core::{AssetId, AssetUuid, MomentId, MomentKind};
 use medianest_service::moments::MOMENTS_PAGE_MIN_ITEMS;
 use medianest_service::{Library, Memory};
 
+use super::river::{self, Size};
 use super::{Action, Command, Context, Counts, Destination, PhotoSet, Section, timeline};
 use crate::card::{self, Card};
 use crate::format;
@@ -24,28 +28,46 @@ use crate::moment_text;
 use crate::shortcuts::{self, Shortcut};
 use crate::shot::Shot;
 use crate::theme::{self, size, space};
-use crate::thumbnails::{self, Thumbnails};
+use crate::thumbnails;
 use crate::widgets::{self, Kind as ButtonKind};
 
-/// Widest the river grows; wider windows get margins instead.
-const MAX_WIDTH: f32 = 1180.0;
 const COVER_HEIGHT: f32 = 380.0;
+/// The page's scrolling area, to move it by.
+const SCROLL: &str = "home-river";
 /// Cards are made for this many more years whenever the reader nears the
 /// end of the ones made.
 const YEARS_AT_A_TIME: usize = 2;
 /// How near the end, in pixels, counts as nearing it.
 const LOOKAHEAD: f32 = 900.0;
+/// Pictures are asked for this far, in screens, above and below the ones in
+/// view.
+const SCREENS_AHEAD: f32 = 1.0;
+/// The room a year's number and the page's header take above the cards.
+const HEADER_HEIGHT: f32 = 56.0;
+
+/// A card of the river, and where it lay in the window.
+#[derive(Debug)]
+struct Anchor {
+    view: View,
+    /// Below the top of the window, which is negative when it is partly above.
+    offset: f32,
+    /// The width of the river it was laid out in.
+    width: f32,
+}
 
 /// One trip or moment in the river.
 #[derive(Clone, Debug)]
 pub struct Tile {
     year: i32,
     trip: bool,
+    size: Size,
     title: String,
     /// When, and how many items.
     line: String,
     set: PhotoSet,
     cover: Option<Shot>,
+    /// The two other pictures of a trip's mosaic.
+    more: Vec<Shot>,
 }
 
 #[derive(Clone, Debug)]
@@ -79,10 +101,19 @@ pub struct Home {
     cover_picture: Option<(AssetUuid, iced_runtime::image::Allocation)>,
     /// How many entries have cards.
     shown: usize,
+    /// How far the page is scrolled, in pixels.
+    scrolled: f32,
     /// The query of the entry chosen at random for the cover, so the cover
     /// stays the same while the library changes.
     chosen: Option<String>,
     generation: u64,
+    /// Where the cards of the entries shown lie, for the width they were
+    /// laid out at. Drawing again for a scroll or a picture reuses it.
+    layout: RefCell<Option<Rc<river::River>>>,
+    /// The card the arrow keys have reached, by its place among the cards.
+    focus: Option<usize>,
+    /// How tall the scrolled area is.
+    view_height: f32,
 }
 
 #[derive(Clone, Debug)]
@@ -109,8 +140,134 @@ impl Home {
             index: None,
             cover_picture: None,
             shown: 0,
+            scrolled: 0.0,
             chosen: None,
             generation: 0,
+            layout: RefCell::default(),
+            focus: None,
+            view_height: 0.0,
+        }
+    }
+
+    /// The card the reader is looking at, and how far below the top of the
+    /// page it lies, so it can be found again whatever is added around it.
+    fn anchor(&self) -> Option<Anchor> {
+        let Some(Ok(Index::Moments { entries, .. })) = &self.index else {
+            return None;
+        };
+        let layout = self.layout.borrow().clone()?;
+        let top = self.scrolled - widgets::PAGE_PADDING.top;
+        if top <= 0.0 {
+            // At the top, the reader stays there.
+            return None;
+        }
+        let (index, area) = layout.first_below(top)?;
+        Some(Anchor {
+            view: entries.get(index)?.set.view.clone(),
+            offset: area.y - top,
+            width: layout.width,
+        })
+    }
+
+    /// Scrolls to where the anchored card now lies, if it moved.
+    fn restore(&mut self, anchor: &Anchor) -> Option<Task<Message>> {
+        let Some(Ok(Index::Moments { entries, .. })) = &self.index else {
+            return None;
+        };
+        let shown = &entries[..self.shown.min(entries.len())];
+        let layout = Rc::new(lay(shown, anchor.width));
+        *self.layout.get_mut() = Some(Rc::clone(&layout));
+        let index = shown
+            .iter()
+            .position(|entry| entry.set.view == anchor.view)?;
+        let area = layout.area_of(index)?;
+        let target = (area.y - anchor.offset + widgets::PAGE_PADDING.top).max(0.0);
+        if (target - self.scrolled).abs() < 0.5 {
+            return None;
+        }
+        self.scrolled = target;
+        Some(iced::widget::operation::scroll_to(
+            SCROLL,
+            scrollable::AbsoluteOffset { x: 0.0, y: target },
+        ))
+    }
+
+    /// The view of the focused card, to find it again after a reload.
+    fn focused_view(&self) -> Option<View> {
+        let Some(Ok(Index::Moments { entries, .. })) = &self.index else {
+            return None;
+        };
+        Some(entries.get(self.focus?)?.set.view.clone())
+    }
+
+    fn position_of(&self, view: &View) -> Option<usize> {
+        let Some(Ok(Index::Moments { entries, .. })) = &self.index else {
+            return None;
+        };
+        entries[..self.shown.min(entries.len())]
+            .iter()
+            .position(|entry| entry.set.view == *view)
+    }
+
+    /// Arrow keys move a ring between the cards, Enter or Space opens the
+    /// card it is on, and Escape puts it away. The page scrolls to follow.
+    pub fn key(&mut self, event: &keyboard::Event) -> Action<Message> {
+        use keyboard::key::Named;
+        let keyboard::Event::KeyPressed { key, modifiers, .. } = event else {
+            return Action::None;
+        };
+        let Some(Ok(Index::Moments { entries, .. })) = &self.index else {
+            return Action::None;
+        };
+        if !modifiers.is_empty() {
+            return Action::None;
+        }
+        let count = self.shown.min(entries.len());
+        let step = match key {
+            keyboard::Key::Named(Named::ArrowLeft) => river::Step::Previous,
+            keyboard::Key::Named(Named::ArrowRight) => river::Step::Next,
+            keyboard::Key::Named(Named::ArrowUp) => river::Step::Above,
+            keyboard::Key::Named(Named::ArrowDown) => river::Step::Below,
+            keyboard::Key::Named(Named::Enter | Named::Space) => {
+                return self
+                    .focus
+                    .and_then(|index| entries.get(index))
+                    .map_or(Action::None, |entry| {
+                        Action::Go(Destination::Photos(entry.set.clone()))
+                    });
+            }
+            keyboard::Key::Named(Named::Escape) => {
+                self.focus = None;
+                return Action::None;
+            }
+            _ => return Action::None,
+        };
+        let Some(layout) = self.layout.borrow().clone() else {
+            return Action::None;
+        };
+        let top = self.scrolled - widgets::PAGE_PADDING.top;
+        let next = match self.focus.filter(|index| *index < count) {
+            Some(index) => layout.step(index, step, count).unwrap_or(index),
+            // The first press lands on the card the reader is looking at.
+            None => match layout.first_below(top) {
+                Some((index, _)) if index < count => index,
+                _ => return Action::None,
+            },
+        };
+        self.focus = Some(next);
+        let Some(area) = layout.area_of(next) else {
+            return Action::None;
+        };
+        match river::reveal(area, top.max(0.0), self.view_height, 16.0) {
+            Some(new_top) => {
+                let target = new_top + widgets::PAGE_PADDING.top;
+                self.scrolled = target;
+                Action::Run(iced::widget::operation::scroll_to(
+                    SCROLL,
+                    scrollable::AbsoluteOffset { x: 0.0, y: target },
+                ))
+            }
+            None => Action::None,
         }
     }
 
@@ -143,6 +300,8 @@ impl Home {
                 let first = self.index.is_none();
                 match result {
                     Ok((index, chosen)) => {
+                        let anchor = self.anchor();
+                        let focused = self.focused_view();
                         self.chosen = chosen;
                         let cover = match &index {
                             Index::Moments { cover, entries } => {
@@ -158,18 +317,31 @@ impl Home {
                             }
                             _ => None,
                         };
+                        *self.layout.get_mut() = None;
                         self.index = Some(Ok(index));
-                        match cover {
+                        self.focus = focused.and_then(|view| self.position_of(&view));
+                        let keep_place = anchor.and_then(|anchor| self.restore(&anchor));
+                        let cover = match cover {
                             Some(shot)
                                 if self
                                     .cover_picture
                                     .as_ref()
                                     .is_none_or(|(uuid, _)| *uuid != shot.uuid) =>
                             {
-                                Action::Run(load_cover(library, generation, shot))
+                                Some(load_cover(library, generation, shot))
                             }
-                            _ => Action::None,
+                            _ => None,
+                        };
+                        match (cover, keep_place) {
+                            (None, None) => Action::None,
+                            (one, other) => Action::Run(Task::batch(one.into_iter().chain(other))),
                         }
+                    }
+                    // What is shown stays when only a refresh fails: the next
+                    // change tries again.
+                    Err(error) if matches!(self.index, Some(Ok(_))) => {
+                        tracing::warn!(%error, "could not refresh Home");
+                        Action::None
                     }
                     Err(error) => {
                         self.index = Some(Err(error));
@@ -188,6 +360,8 @@ impl Home {
                 Action::None
             }
             Message::Scrolled(viewport) => {
+                self.scrolled = viewport.absolute_offset().y;
+                self.view_height = viewport.bounds().height;
                 let remaining = viewport.content_bounds().height
                     - viewport.absolute_offset().y
                     - viewport.bounds().height;
@@ -196,6 +370,7 @@ impl Home {
                     && self.shown < entries.len()
                 {
                     self.shown = years_end(entries, self.shown, YEARS_AT_A_TIME);
+                    *self.layout.get_mut() = None;
                 }
                 Action::None
             }
@@ -233,9 +408,9 @@ impl Home {
             Entry::new(icons::HEALTH, "Library Health", go(Section::Health)),
         ])
         .group(vec![
-            Entry::new(icons::IMPORT, "Import…", command(Command::Import))
+            Entry::new(icons::ADD, "Import…", command(Command::Import))
                 .detail(keys(Shortcut::Import)),
-            Entry::new(icons::ADD, "Add a Folder…", command(Command::AddFolder)),
+            Entry::new(icons::FOLDER, "Add a Folder…", command(Command::AddFolder)),
         ])
         .group(vec![
             Entry::new(
@@ -244,7 +419,7 @@ impl Home {
                 command(Command::OpenLibrary),
             )
             .detail(keys(Shortcut::OpenLibrary)),
-            Entry::new(icons::ADD, "New Library…", command(Command::NewLibrary)),
+            Entry::new(icons::LIBRARY, "New Library…", command(Command::NewLibrary)),
             Entry::new(
                 icons::CLOSE,
                 "Close Library",
@@ -270,7 +445,7 @@ impl Home {
 
     pub fn view<'a>(&'a self, context: Context<'a>) -> Element<'a, Message> {
         let import = widgets::icon_button(
-            icons::IMPORT,
+            icons::ADD,
             "Import Photos and Videos",
             Some(Message::Command(Command::Import)),
         );
@@ -324,7 +499,7 @@ impl Home {
                  to show its photos where they are.",
                 vec![
                     widgets::text_button(
-                        Some(icons::IMPORT),
+                        Some(icons::ADD),
                         "Import…",
                         Some(Message::Command(Command::Import)),
                         ButtonKind::Primary,
@@ -380,11 +555,9 @@ impl Home {
                     .into(),
                 ],
             ),
-            Some(Ok(Index::Moments { cover, entries })) => self.river(
-                cover,
-                &entries[..self.shown.min(entries.len())],
-                context.thumbnails,
-            ),
+            Some(Ok(Index::Moments { cover, entries })) => {
+                self.river(cover, &entries[..self.shown.min(entries.len())], context)
+            }
         };
 
         column![header, body].into()
@@ -394,20 +567,54 @@ impl Home {
         &'a self,
         cover: &'a Cover,
         entries: &'a [Tile],
-        thumbnails: &'a Thumbnails,
+        context: Context<'a>,
     ) -> Element<'a, Message> {
-        // What is about to be drawn is decoded first: the cover, then each
-        // card in reading order.
-        thumbnails.want(
-            COVER_HEIGHT * thumbnails::WIDEST,
-            cover
-                .shot
-                .iter()
-                .chain(entries.iter().filter_map(|entry| entry.cover.as_ref()))
-                .map(|shot| shot.key()),
-        );
-        let picture = |shot: &Shot| shot.picture(thumbnails);
+        let thumbnails = context.thumbnails;
+        let width = (context.window.width - widgets::PAGE_PADDING.x()).clamp(0.0, river::MAX_WIDTH);
+        let layout = {
+            let mut kept = self.layout.borrow_mut();
+            match &*kept {
+                Some(layout) if layout.width.to_bits() == width.to_bits() => Rc::clone(layout),
+                _ => {
+                    let layout = Rc::new(lay(entries, width));
+                    *kept = Some(Rc::clone(&layout));
+                    layout
+                }
+            }
+        };
 
+        // What is about to be drawn is decoded first: the cover, then the
+        // cards in view, then those a screen above and below. The rest is
+        // left alone, however many years have cards.
+        let screen = (context.window.height - HEADER_HEIGHT).max(1.0);
+        // The river starts below the page's top padding.
+        let top = self.scrolled - widgets::PAGE_PADDING.top;
+        let view = (top, top + screen);
+        let near = layout.meeting(view, screen * SCREENS_AHEAD);
+        // Each picture at the size it is drawn at: a mosaic's parts are
+        // smaller than the card.
+        let cover_edge = width.max(COVER_HEIGHT);
+        thumbnails.want(cover.shot.iter().map(|shot| shot.sized(cover_edge)).chain(
+            near.iter().flat_map(|(index, area)| {
+                let entry = &entries[*index];
+                let (main, side) = if entry.more.is_empty() {
+                    (area.width.max(area.height), 0.0)
+                } else {
+                    (
+                        (area.width * card::MOSAIC_MAIN).max(area.height),
+                        (area.width * (1.0 - card::MOSAIC_MAIN)).max(area.height / 2.0),
+                    )
+                };
+                entry
+                    .cover
+                    .iter()
+                    .map(move |shot| shot.sized(main))
+                    .chain(entry.more.iter().map(move |shot| shot.sized(side)))
+            }),
+        ));
+
+        let built: HashSet<usize> = near.iter().map(|(index, _)| *index).collect();
+        let picture = |shot: &Shot| shot.picture(thumbnails);
         let cover_picture = match (&self.cover_picture, cover.shot) {
             (Some((uuid, picture)), Some(shot)) if *uuid == shot.uuid => {
                 Some((picture.handle().clone(), shot.turns))
@@ -422,46 +629,58 @@ impl Home {
                 .picture(cover_picture)
                 .on_press(Message::Open(cover.set.clone()))
         ]
-        .spacing(space::XXL);
+        .spacing(river::SECTION_GAP);
 
-        let mut start = 0;
-        while start < entries.len() {
-            let year = entries[start].year;
-            let end = start
-                + entries[start..]
-                    .iter()
-                    .take_while(|entry| entry.year == year)
-                    .count();
-            let cards = card::grid(entries[start..end].iter().map(|entry| {
-                Card::new(&entry.title)
+        for year in &layout.years {
+            // Only the cards near the screen are built; the rest are space.
+            let cards = year
+                .cells
+                .iter()
+                .filter(|cell| built.contains(&cell.index))
+                .map(|cell| {
+                    let entry = &entries[cell.index];
+                    let mosaic: Vec<_> = entry.more.iter().filter_map(picture).collect();
+                    let card = Card::tile(
+                        &entry.title,
+                        iced::Size::new(cell.area.width, cell.area.height),
+                    )
                     .subtitle(&entry.line)
                     .picture(entry.cover.as_ref().and_then(picture))
-                    .on_press(Message::Open(entry.set.clone()))
-            }));
+                    .placeholder(icons::MOMENTS)
+                    .focused(self.focus == Some(cell.index))
+                    .on_press(Message::Open(entry.set.clone()));
+                    let card = if mosaic.len() == entry.more.len() {
+                        card.mosaic(mosaic)
+                    } else {
+                        card
+                    };
+                    pin(card).x(cell.area.x).y(cell.area.y).into()
+                });
             content = content.push(
                 column![
-                    text(if year > 0 {
-                        year.to_string()
+                    text(if year.year > 0 {
+                        year.year.to_string()
                     } else {
                         "Undated".to_owned()
                     })
                     .size(size::TITLE)
-                    .font(theme::SEMIBOLD),
-                    cards,
+                    .font(theme::SEMIBOLD)
+                    .height(river::YEAR_HEIGHT),
+                    stack(cards).width(width).height(year.body),
                 ]
-                .spacing(space::M),
+                .spacing(river::YEAR_GAP),
             );
-            start = end;
         }
 
         scroll(
             container(
                 container(content)
-                    .max_width(MAX_WIDTH)
+                    .width(width + widgets::PAGE_PADDING.x())
                     .padding(widgets::PAGE_PADDING),
             )
             .center_x(Length::Fill),
         )
+        .id(SCROLL)
         .on_scroll(Message::Scrolled)
         .direction(scrollable::Direction::Vertical(
             scrollable::Scrollbar::new()
@@ -473,6 +692,15 @@ impl Home {
         .height(Length::Fill)
         .into()
     }
+}
+
+/// Where the cards of `entries` lie in a river `width` wide.
+fn lay(entries: &[Tile], width: f32) -> river::River {
+    let cards: Vec<(i32, Size)> = entries
+        .iter()
+        .map(|entry| (entry.year, entry.size))
+        .collect();
+    river::lay_out(&cards, width, COVER_HEIGHT + river::SECTION_GAP)
 }
 
 /// The end of the `years` years of entries starting at `start`.
@@ -521,6 +749,27 @@ fn shot_of(db: &Db, id: Option<AssetId>) -> Option<Shot> {
     db.asset(id?).ok().map(|asset| Shot::of(&asset))
 }
 
+/// The two other pictures of a trip's mosaic, a third and two thirds of the
+/// way through it. A mosaic needs both, so a trip with fewer shows its cover
+/// alone.
+fn mosaic_of(db: &Db, query: &str, cover: Option<AssetId>) -> Vec<Shot> {
+    let view = View::library()
+        .with_query(Query::parse(query))
+        .sorted(Sort::OldestFirst);
+    let Ok(count) = db.count(&view) else {
+        return Vec::new();
+    };
+    // Asked for by position: a trip holds hundreds of pictures and the page
+    // needs two of them.
+    let more: Vec<Shot> = [1, 2]
+        .into_iter()
+        .filter_map(|third| db.view_id_at(&view, count * third / 3).ok().flatten())
+        .filter(|id| Some(*id) != cover)
+        .filter_map(|id| shot_of(db, Some(id)))
+        .collect();
+    if more.len() == 2 { more } else { Vec::new() }
+}
+
 fn photos(title: String, query: String) -> PhotoSet {
     PhotoSet {
         kind: timeline::Kind::Fixed,
@@ -546,6 +795,23 @@ fn load_index(
     library: &Library,
     keep: Option<String>,
 ) -> medianest_service::Result<(Index, Option<String>)> {
+    let started = std::time::Instant::now();
+    let loaded = build_index(library, keep);
+    if let Ok((Index::Moments { entries, .. }, _)) = &loaded {
+        tracing::debug!(
+            target: "medianest::diag",
+            entries = entries.len(),
+            took_ms = started.elapsed().as_millis(),
+            "home index built"
+        );
+    }
+    loaded
+}
+
+fn build_index(
+    library: &Library,
+    keep: Option<String>,
+) -> medianest_service::Result<(Index, Option<String>)> {
     let stats = library.read(Db::stats)?;
     if stats.assets.saturating_sub(stats.trashed) == 0 {
         return Ok((Index::Empty, None));
@@ -564,12 +830,14 @@ fn load_index(
         let mut entries: Vec<(i64, Tile)> = Vec::new();
         for trip in &trips {
             let query = format!("trip:{}", trip.id);
+            let query_text = query.clone();
             let title = moment_text::trip_title(trip);
             entries.push((
                 trip.start_local,
                 Tile {
                     year: year_of(trip.start_local),
                     trip: true,
+                    size: Size::Large,
                     line: moment_text::card_line(
                         &title,
                         trip.start_local,
@@ -579,6 +847,7 @@ fn load_index(
                     set: photos(title.clone(), query),
                     title,
                     cover: shot_of(db, trip.cover),
+                    more: mosaic_of(db, &query_text, trip.cover),
                 },
             ));
         }
@@ -593,6 +862,11 @@ fn load_index(
                 Tile {
                     year: year_of(moment.start_local),
                     trip: false,
+                    size: if moment.kind == MomentKind::DayOut {
+                        Size::Wide
+                    } else {
+                        Size::Small
+                    },
                     line: moment_text::card_line(
                         &title,
                         moment.start_local,
@@ -602,6 +876,7 @@ fn load_index(
                     set: photos(title.clone(), format!("moment:{}", moment.id)),
                     title,
                     cover: shot_of(db, moment.cover),
+                    more: Vec::new(),
                 },
             ));
         }

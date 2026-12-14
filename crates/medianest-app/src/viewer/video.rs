@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use iced::widget::{row, slider, text};
@@ -16,9 +17,14 @@ use crate::theme::{self, size, space};
 use crate::widgets;
 use crate::work::{self, Feed};
 
+static NEXT: AtomicU64 = AtomicU64::new(1);
+
 /// A video being played, or being opened.
 #[derive(Debug)]
 pub struct Playback {
+    /// Which playback this is. Everything that answers for one carries it, so
+    /// what a video stepped past reports is not taken for the next one's.
+    id: u64,
     player: Option<Arc<Player>>,
     feed: Option<Feed<player::Event>>,
     surface: Surface,
@@ -43,9 +49,15 @@ pub enum Message {
 }
 
 impl Playback {
+    #[must_use]
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+
     /// Starts opening the video at `path`.
     pub fn open(path: PathBuf, muted: bool) -> (Self, Task<Message>) {
         let playback = Self {
+            id: NEXT.fetch_add(1, Ordering::Relaxed),
             player: None,
             feed: None,
             surface: Surface::new(),

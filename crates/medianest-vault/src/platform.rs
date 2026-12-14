@@ -26,42 +26,31 @@ pub fn available_space(path: &Path) -> io::Result<u64> {
 }
 
 /// Renames `from` to `to`, failing with `AlreadyExists` if `to` exists. Never
-/// overwrites.
+/// overwrites, and the existence check and the rename are one operation in the
+/// kernel, so another program creating `to` at the same moment cannot lose its
+/// file.
 ///
-/// Linux renames atomically with `RENAME_NOREPLACE`. Where that is missing
-/// (Windows, and the few Linux filesystems without it) the new name is first
-/// reserved with an empty file, which fails if the name is taken, and the
-/// rename then replaces only that reservation. An interruption between the two
-/// steps leaves an empty file under the new name; recovery recognizes it with
-/// [`clear_reservation`].
+/// This is [`tempfile::TempPath::persist_noclobber`]: `RENAME_NOREPLACE` on
+/// Linux and `MoveFileExW` without the replace flag on Windows. Where a Linux
+/// filesystem lacks the former it makes a hard link and then removes the old
+/// name, so a crash in between leaves two names for the same
+/// file, never a lost or half-written one; recovery finishes it. A filesystem
+/// that cannot hard link (FAT, exFAT) fails with an error instead of falling
+/// back to something weaker.
 pub(crate) fn rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {
     native::rename_no_replace(from, to)
 }
 
-fn reserve_and_rename(from: &Path, to: &Path) -> io::Result<()> {
-    File::options().write(true).create_new(true).open(to)?;
-    if let Err(error) = replace_file(from, to) {
-        if let Err(cleanup) = remove_file(to) {
-            tracing::warn!(path = %to.display(), %cleanup, "could not remove a reserved name");
+/// The portable no-replace rename: see [`rename_no_replace`].
+fn persist_noclobber(from: &Path, to: &Path) -> io::Result<()> {
+    match tempfile::TempPath::try_from_path(from)?.persist_noclobber(to) {
+        Ok(()) => Ok(()),
+        Err(failed) => {
+            // The file is the caller's, not a temporary one: it must outlive
+            // the failure.
+            std::mem::forget(failed.path);
+            Err(failed.error)
         }
-        return Err(error);
-    }
-    Ok(())
-}
-
-/// Removes the empty file an interrupted [`rename_no_replace`] left at `path`.
-/// Returns whether there was one. Call it only for a name an interrupted
-/// operation was renaming into, where nothing else can have put an empty file.
-pub(crate) fn clear_reservation(path: &Path) -> io::Result<bool> {
-    match fs::symlink_metadata(path) {
-        Ok(meta) if meta.is_file() && meta.len() == 0 => {
-            remove_file(path)?;
-            tracing::info!(path = %path.display(), "removed the name reserved by an interrupted rename");
-            Ok(true)
-        }
-        Ok(_) => Ok(false),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(error),
     }
 }
 
@@ -84,7 +73,7 @@ mod native {
     use std::path::Path;
 
     use medianest_core::FileStamp;
-    use rustix::fs::{Access, CWD, Mode, OFlags, RenameFlags, StatVfsMountFlags};
+    use rustix::fs::{Access, Mode, OFlags, StatVfsMountFlags};
     use rustix::io::Errno;
 
     use super::Opened;
@@ -129,11 +118,7 @@ mod native {
     }
 
     pub(super) fn rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {
-        match rustix::fs::renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE) {
-            Ok(()) => Ok(()),
-            Err(Errno::INVAL | Errno::NOSYS) => super::reserve_and_rename(from, to),
-            Err(errno) => Err(errno.into()),
-        }
+        super::persist_noclobber(from, to)
     }
 
     /// Flushes a directory entry change (create, rename, unlink) to disk.
@@ -266,7 +251,7 @@ mod native {
     }
 
     pub(super) fn rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {
-        super::reserve_and_rename(from, to)
+        super::persist_noclobber(from, to)
     }
 
     /// NTFS journals its directories itself, and Windows offers no way to
@@ -343,36 +328,63 @@ mod tests {
     }
 
     #[test]
-    fn reserved_renames_never_replace_and_leave_nothing_behind() {
+    fn the_portable_rename_never_replaces_and_keeps_its_source_on_failure() {
         let dir = tempfile::tempdir().expect("tempdir");
         let a = dir.path().join("a");
         let b = dir.path().join("b");
         fs::write(&a, b"a").expect("write");
         fs::write(&b, b"b").expect("write");
-        let error = reserve_and_rename(&a, &b).expect_err("taken");
+        let error = persist_noclobber(&a, &b).expect_err("taken");
         assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
         assert_eq!(fs::read(&b).expect("read"), b"b");
-        let missing = dir.path().join("missing");
+        assert_eq!(fs::read(&a).expect("the source survives"), b"a");
         let c = dir.path().join("c");
-        assert!(reserve_and_rename(&missing, &c).is_err());
-        assert!(!c.exists(), "a failed rename gives its reservation back");
-        reserve_and_rename(&a, &c).expect("rename");
+        persist_noclobber(&a, &c).expect("rename");
         assert_eq!(fs::read(&c).expect("read"), b"a");
         assert!(!a.exists());
+        assert!(persist_noclobber(&dir.path().join("missing"), &dir.path().join("d")).is_err());
     }
 
     #[test]
-    fn only_empty_files_are_reservations() {
+    fn concurrent_renames_to_one_name_have_exactly_one_winner() {
+        let rename = rename_no_replace;
         let dir = tempfile::tempdir().expect("tempdir");
-        let empty = dir.path().join("empty");
-        let full = dir.path().join("full");
-        fs::write(&empty, b"").expect("write");
-        fs::write(&full, b"x").expect("write");
-        assert!(clear_reservation(&empty).expect("clear"));
-        assert!(!empty.exists());
-        assert!(!clear_reservation(&full).expect("keep"));
-        assert!(full.exists());
-        assert!(!clear_reservation(&dir.path().join("missing")).expect("none"));
+        let target = dir.path().join("target");
+        for round in 0..50 {
+            let target = target.with_extension(round.to_string());
+            let sources: Vec<_> = (0..8)
+                .map(|n| {
+                    let path = dir.path().join(format!("src-{round}-{n}"));
+                    fs::write(&path, format!("file {n}")).expect("write");
+                    path
+                })
+                .collect();
+            let wins: Vec<_> = std::thread::scope(|scope| {
+                let handles: Vec<_> = sources
+                    .iter()
+                    .map(|source| {
+                        let target = &target;
+                        scope.spawn(move || rename(source, target).is_ok())
+                    })
+                    .collect();
+                handles
+                    .into_iter()
+                    .map(|h| h.join().expect("join"))
+                    .collect()
+            });
+            assert_eq!(wins.iter().filter(|won| **won).count(), 1, "one winner");
+            let winner = wins.iter().position(|won| *won).expect("winner");
+            assert_eq!(
+                fs::read(&target).expect("read"),
+                format!("file {winner}").as_bytes()
+            );
+            for (n, source) in sources.iter().enumerate().filter(|(n, _)| *n != winner) {
+                assert_eq!(
+                    fs::read(source).expect("loser keeps its file"),
+                    format!("file {n}").as_bytes()
+                );
+            }
+        }
     }
 
     #[test]

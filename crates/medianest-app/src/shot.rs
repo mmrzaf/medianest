@@ -33,10 +33,11 @@ impl Shot {
         }
     }
 
-    /// What the thumbnail queue knows it by.
+    /// What the thumbnail queue is asked for, to be drawn with its longer
+    /// side `edge` logical pixels long.
     #[must_use]
-    pub fn key(self) -> (AssetId, AssetUuid) {
-        (self.id, self.uuid)
+    pub fn sized(self, edge: f32) -> (AssetId, AssetUuid, f32) {
+        (self.id, self.uuid, edge)
     }
 
     /// Its thumbnail, once decoded.

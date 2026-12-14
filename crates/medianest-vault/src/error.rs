@@ -46,6 +46,8 @@ pub enum VaultError {
     SourceReplaced(PathBuf),
     #[error("the library copy is missing or damaged, so the original was kept")]
     CopyNotVerified,
+    #[error("the catalog records a different photograph under {0}; the file was left where it is")]
+    NameClaimed(PathBuf),
     #[error("this operation cannot be approved in its current state")]
     InvalidState,
     #[error("stopped")]

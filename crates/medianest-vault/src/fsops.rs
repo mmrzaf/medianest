@@ -186,6 +186,43 @@ mod tests {
         assert!(create_new(&target).is_err());
     }
 
+    /// A full disk fails the copy with the out-of-space error, rather than
+    /// leaving the caller to think the copy is whole.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_full_disk_fails_the_copy_and_says_so() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let source = dir.path().join("a.bin");
+        fs::write(&source, vec![7u8; 4096]).expect("write");
+        let (mut input, _) = open_regular(&source).expect("open");
+        let mut full = File::options().write(true).open("/dev/full").expect("open");
+        let error = copy_hashed(
+            &mut input,
+            &mut full,
+            &Control::new(),
+            Path::new("copy.tmp"),
+        )
+        .expect_err("a full disk fails");
+        assert!(matches!(error, VaultError::NoSpace(_)), "{error:?}");
+    }
+
+    /// A source that stops answering mid-copy, as a pulled drive does, is an
+    /// error and never a short copy that passes for the whole file.
+    #[cfg(unix)]
+    #[test]
+    fn a_source_that_cannot_be_read_fails_the_copy() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut unreadable = File::open(dir.path()).expect("a folder opens");
+        let target = dir.path().join("b.bin");
+        let mut output = create_new(&target).expect("create");
+        let error = copy_hashed(&mut unreadable, &mut output, &Control::new(), &target)
+            .expect_err("reading a folder fails");
+        assert!(
+            matches!(error, VaultError::Io { action, .. } if action == "could not read the original"),
+            "{error:?}"
+        );
+    }
+
     #[test]
     fn creates_nested_folders_once() {
         let dir = tempfile::tempdir().expect("tempdir");
