@@ -5,11 +5,10 @@
 //! checks as at import time. Running it twice has the same effect as running
 //! it once.
 //!
-//! Where a rename cannot refuse to replace by itself, it first reserves the
-//! new name with an empty file (see `platform::rename_no_replace`). An
-//! interruption between the two steps leaves that empty file under a name the
-//! operation was renaming into; recovery removes it before judging what is on
-//! disk. Photos and videos are never empty, so it cannot be one of them.
+//! A rename that cannot be atomic on its filesystem is a hard link followed by
+//! removing the old name (see `platform::rename_no_replace`). An interruption
+//! between the two leaves two names for one file; recovery recognizes the file
+//! by its journaled identity and removes the name it was moving away from.
 
 use std::path::{Path, PathBuf};
 
@@ -180,18 +179,31 @@ impl Vault<'_> {
             );
         };
         let stamp_at = |path: &Path| platform::stamp(path).ok();
-        if stamp_at(&source).is_some_and(|original| stamp.same_file_unchanged(&original)) {
-            self.clear_reservation(&destination)?;
-        }
-        if stamp_at(&destination).is_some_and(|placed| stamp.same_file_renamed(&placed)) {
-            // Putting the original back was interrupted.
-            self.clear_reservation(&source)?;
+        let both_names_of_the_original = stamp_at(&source).zip(stamp_at(&destination)).is_some_and(
+            |(at_source, at_destination)| {
+                stamp.same_file_renamed(&at_source) && stamp.same_file_renamed(&at_destination)
+            },
+        );
+        if both_names_of_the_original && self.has_content(&destination, &hash) {
+            // The rename was a link whose second step never ran. Either name
+            // is the file, so dropping the old one loses nothing.
+            platform::remove_file(&source).map_err(VaultError::io("could not remove", &source))?;
+            if let Some(parent) = source.parent() {
+                sync_dir(parent)?;
+            }
         }
         match (stamp_at(&source), stamp_at(&destination)) {
-            (Some(original), None) if stamp.same_file_unchanged(&original) => self.roll_back(
-                operation,
-                "interrupted before the rename; the original is untouched",
-            ),
+            // Whatever stands at the destination is not the original: the
+            // rename never took place, or was refused.
+            (Some(original), other)
+                if stamp.same_file_unchanged(&original)
+                    && other.is_none_or(|found| !stamp.same_file_renamed(&found)) =>
+            {
+                self.roll_back(
+                    operation,
+                    "interrupted before the rename; the original is untouched",
+                )
+            }
             (None, Some(placed))
                 if stamp.same_file_renamed(&placed) && self.has_content(&destination, &hash) =>
             {
@@ -202,16 +214,6 @@ impl Vault<'_> {
                 "the original and its library copy do not match what was journaled",
             ),
         }
-    }
-
-    /// Removes the empty file an interrupted rename reserved at `path`.
-    fn clear_reservation(&self, path: &Path) -> Result<()> {
-        if platform::clear_reservation(path).map_err(VaultError::io("could not remove", path))?
-            && let Some(parent) = path.parent()
-        {
-            sync_dir(parent)?;
-        }
-        Ok(())
     }
 
     /// Where a copy of `operation` may have been installed: its planned name,
@@ -252,6 +254,68 @@ impl Vault<'_> {
         Ok(Self::from_outcome(&outcome))
     }
 
+    /// A move interrupted while its original was being removed. The original
+    /// goes only through [`Self::remove_aside`], which checks the library's
+    /// copy again: the copy may have been lost or damaged since the crash.
+    fn recover_removal(&self, operation: &mut Operation) -> Result<Outcome> {
+        let stamp = operation.source_stamp.ok_or(VaultError::InvalidState)?;
+        let aside = operation
+            .aside_path
+            .as_ref()
+            .map(PathBytes::to_path_buf)
+            .filter(|path| platform::stamp(path).is_ok());
+        let source = operation.source_path.as_ref().map(PathBytes::to_path_buf);
+        let at_source = source.as_ref().and_then(|path| platform::stamp(path).ok());
+        match (aside, at_source) {
+            (Some(aside), Some(at_source))
+                if stamp.same_file_renamed(&at_source)
+                    && platform::stamp(&aside)
+                        .is_ok_and(|at_aside| stamp.same_file_renamed(&at_aside)) =>
+            {
+                // The aside name is a second link to the original, which never
+                // left its place. Dropping the link keeps the file.
+                platform::remove_file(&aside)
+                    .map_err(VaultError::io("could not remove", &aside))?;
+                if let Some(parent) = aside.parent() {
+                    sync_dir(parent)?;
+                }
+                self.back_to_awaiting(operation)
+            }
+            (Some(aside), _) => match self.remove_aside(operation, &aside, None, &Control::new()) {
+                Ok(()) => Ok(Outcome::Completed),
+                Err(VaultError::CopyNotVerified | VaultError::SourceReplaced(_)) => {
+                    Ok(if operation.state == OperationState::NeedsReview {
+                        Outcome::Review
+                    } else {
+                        self.open_removal_review(operation)?;
+                        Outcome::Awaiting
+                    })
+                }
+                Err(error) => Err(error),
+            },
+            (None, Some(_)) => self.back_to_awaiting(operation),
+            (None, None) => {
+                // Removed before the crash was recorded.
+                operation.state = OperationState::Completed;
+                let uuid = operation.uuid;
+                self.write(|writer| {
+                    writer.save_operation(operation)?;
+                    writer.close_operation_reviews(uuid, medianest_core::ReviewState::Resolved)
+                })?;
+                Ok(Outcome::Completed)
+            }
+        }
+    }
+
+    /// The original is still where it was: ask again.
+    fn back_to_awaiting(&self, operation: &mut Operation) -> Result<Outcome> {
+        operation.state = OperationState::AwaitingRemoval;
+        operation.aside_path = None;
+        self.write(|writer| writer.save_operation(operation))?;
+        self.open_removal_review(operation)?;
+        Ok(Outcome::Awaiting)
+    }
+
     fn recover_one(&self, operation: &mut Operation, probe: Probe<'_>) -> Result<Outcome> {
         if operation.kind == OperationKind::RenameIn
             && matches!(
@@ -276,9 +340,6 @@ impl Vault<'_> {
                             operation,
                             "the interrupted copy was incomplete; the original is untouched",
                         );
-                    }
-                    for (_, candidate) in self.install_candidates(operation, &hash) {
-                        self.clear_reservation(&candidate)?;
                     }
                     let metadata = self.metadata_for(operation, &temp, probe);
                     let outcome =
@@ -329,45 +390,7 @@ impl Vault<'_> {
                 self.open_removal_review(operation)?;
                 Ok(Outcome::Awaiting)
             }
-            OperationState::Removing => {
-                let aside = operation.aside_path.as_ref().map(PathBytes::to_path_buf);
-                let source = operation.source_path.as_ref().map(PathBytes::to_path_buf);
-                let original_in_place =
-                    source
-                        .as_ref()
-                        .zip(operation.source_stamp)
-                        .is_some_and(|(source, stamp)| {
-                            platform::stamp(source).is_ok_and(|now| stamp.same_file_renamed(&now))
-                        });
-                if let Some(aside) = aside.as_ref().filter(|_| original_in_place) {
-                    self.clear_reservation(aside)?;
-                }
-                match (aside.filter(|path| path.is_file()), source) {
-                    (Some(aside), _) => {
-                        self.remove_aside(operation, &aside)?;
-                        Ok(Outcome::Completed)
-                    }
-                    (None, Some(source)) if source.exists() => {
-                        // The rename never happened; ask again.
-                        operation.state = OperationState::AwaitingRemoval;
-                        operation.aside_path = None;
-                        self.write(|writer| writer.save_operation(operation))?;
-                        Ok(Outcome::Awaiting)
-                    }
-                    _ => {
-                        operation.state = OperationState::Completed;
-                        let uuid = operation.uuid;
-                        self.write(|writer| {
-                            writer.save_operation(operation)?;
-                            writer.close_operation_reviews(
-                                uuid,
-                                medianest_core::ReviewState::Resolved,
-                            )
-                        })?;
-                        Ok(Outcome::Completed)
-                    }
-                }
-            }
+            OperationState::Removing => self.recover_removal(operation),
             OperationState::NeedsReview => Ok(Outcome::Review),
             OperationState::Completed | OperationState::Failed | OperationState::Cancelled => {
                 Ok(Outcome::Completed)

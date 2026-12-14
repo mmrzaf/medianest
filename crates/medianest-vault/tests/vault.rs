@@ -309,16 +309,134 @@ fn moves_fall_back_to_copying_when_the_rename_crosses_filesystems() {
     assert!(writer.reviews(None, 10).expect("reviews").is_empty());
 }
 
-/// The empty file a no-replace rename reserves its new name with, left by an
-/// interruption before the rename itself.
-fn leave_reservation(path: &Path) {
-    fs::write(path, b"").expect("reserve");
+/// Stops a move after its original was set aside and returns where the
+/// original's bytes now live.
+fn crash_after_aside(lib: &Library, name: &str, seed: u8) -> (PathBuf, Vec<u8>) {
+    let original = lib.linked_photo(name, seed);
+    let bytes = fs::read(&original).expect("read");
+    let metadata = lib.toolkit.probe(&original).expect("probe");
+    let crashing = Vault {
+        layout: &lib.layout,
+        catalog: &lib.writer,
+        faults: &CrashAt(Checkpoint::AfterAside),
+    };
+    let result = crashing.import_file(
+        &original,
+        &metadata,
+        ImportMode::Move,
+        None,
+        &Control::new(),
+    );
+    assert!(
+        matches!(result, Err(VaultError::Interrupted(_))),
+        "{result:?}"
+    );
+    assert!(!original.exists(), "the original is set aside");
+    (original, bytes)
+}
+
+fn open_reviews(lib: &Library) -> Vec<ReviewKind> {
+    lib.writer
+        .lock()
+        .unwrap()
+        .reviews(None, 10)
+        .expect("reviews")
+        .into_iter()
+        .map(|item| item.kind)
+        .collect()
+}
+
+fn aside_file(lib: &Library, original: &Path) -> PathBuf {
+    walk(&lib.outside)
+        .into_iter()
+        .find(|path| {
+            path != original
+                && path
+                    .file_name()
+                    .is_some_and(|name| name.to_string_lossy().starts_with(".medianest-removing"))
+        })
+        .expect("the set-aside file")
 }
 
 #[test]
-fn recovery_removes_a_reservation_left_before_moving_in() {
+fn recovery_never_removes_an_original_whose_library_copy_is_missing() {
     let lib = Library::new();
-    let original = lib.photo("reserved.png", 18);
+    let (original, bytes) = crash_after_aside(&lib, "gone.png", 30);
+    fs::remove_file(&lib.managed_files()[0]).expect("lose the copy");
+
+    let report = lib.vault().recover(&lib.probe_fn()).expect("recover");
+
+    assert_eq!(report.awaiting_removal, 1, "{report:?}");
+    assert_eq!(fs::read(&original).expect("put back"), bytes);
+    assert!(
+        !walk(&lib.outside)
+            .iter()
+            .any(|p| p.to_string_lossy().contains("removing"))
+    );
+    assert_eq!(open_reviews(&lib), vec![ReviewKind::PendingRemoval]);
+    let operation = lib
+        .writer
+        .lock()
+        .unwrap()
+        .unfinished_operations()
+        .expect("ops");
+    assert_eq!(operation[0].state, OperationState::AwaitingRemoval);
+}
+
+#[test]
+fn recovery_never_removes_an_original_whose_library_copy_is_corrupt() {
+    let lib = Library::new();
+    let (original, bytes) = crash_after_aside(&lib, "bad.png", 31);
+    let copy = lib.managed_files().remove(0);
+    let mut damaged = fs::read(&copy).expect("read");
+    let last = damaged.len() - 1;
+    damaged[last] ^= 0xFF;
+    fs::write(&copy, damaged).expect("corrupt the copy");
+
+    let report = lib.vault().recover(&lib.probe_fn()).expect("recover");
+
+    assert_eq!(report.awaiting_removal, 1, "{report:?}");
+    assert_eq!(fs::read(&original).expect("put back"), bytes);
+    assert_eq!(open_reviews(&lib), vec![ReviewKind::PendingRemoval]);
+}
+
+#[test]
+fn a_set_aside_original_stays_where_it_is_when_its_name_is_taken_and_the_copy_is_lost() {
+    let lib = Library::new();
+    let (original, bytes) = crash_after_aside(&lib, "taken.png", 32);
+    fs::remove_file(&lib.managed_files()[0]).expect("lose the copy");
+    fs::write(&original, b"a new file at the old name").expect("occupy");
+    let aside = aside_file(&lib, &original);
+
+    let report = lib.vault().recover(&lib.probe_fn()).expect("recover");
+
+    assert_eq!(report.needs_review, 1, "{report:?}");
+    assert_eq!(fs::read(&aside).expect("kept aside"), bytes);
+    assert_eq!(
+        fs::read(&original).expect("untouched"),
+        b"a new file at the old name"
+    );
+    let operation = lib
+        .writer
+        .lock()
+        .unwrap()
+        .unfinished_operations()
+        .expect("ops")
+        .remove(0);
+    assert_eq!(operation.state, OperationState::NeedsReview);
+    assert!(
+        operation
+            .error
+            .expect("reason")
+            .contains(&aside.display().to_string()),
+        "the review says where the original is"
+    );
+}
+
+#[test]
+fn recovery_leaves_an_unrelated_empty_file_at_a_planned_name_alone() {
+    let lib = Library::new();
+    let original = lib.photo("planned.png", 18);
     let bytes = fs::read(&original).expect("read");
     let metadata = lib.toolkit.probe(&original).expect("probe");
     let crashing = Vault {
@@ -347,17 +465,20 @@ fn recovery_removes_a_reservation_left_before_moving_in() {
         .media()
         .join(operation.dest_relpath.expect("planned").as_path());
     fs::create_dir_all(destination.parent().unwrap()).expect("dir");
-    leave_reservation(&destination);
+    fs::write(&destination, b"").expect("somebody's empty file");
 
     let report = lib.vault().recover(&lib.probe_fn()).expect("recover");
+
     assert_eq!(report.rolled_back, 1, "{report:?}");
-    assert!(!destination.exists(), "the reservation is gone");
+    assert!(
+        destination.exists(),
+        "an empty file is still somebody's file"
+    );
     assert_eq!(fs::read(&original).expect("untouched"), bytes);
-    assert!(lib.managed_files().is_empty());
 }
 
 #[test]
-fn recovery_removes_a_reservation_left_while_putting_an_original_back() {
+fn recovery_finishes_a_rename_interrupted_between_linking_and_unlinking() {
     let lib = Library::new();
     let original = lib.photo("back.png", 19);
     let bytes = fs::read(&original).expect("read");
@@ -376,19 +497,21 @@ fn recovery_removes_a_reservation_left_while_putting_an_original_back() {
             &Control::new(),
         )
         .expect_err("crash");
-    // Undoing the rename reserved the original's name, then stopped.
-    leave_reservation(&original);
+    // A rename on a filesystem without an atomic one links the new name, then
+    // removes the old: stop in between.
+    fs::hard_link(&lib.managed_files()[0], &original).expect("both names");
 
     let report = lib.vault().recover(&lib.probe_fn()).expect("recover");
+
     assert_eq!(report.completed, 1, "{report:?}");
-    assert!(!original.exists(), "the reservation is gone");
+    assert!(!original.exists(), "the old name is dropped");
     let files = lib.managed_files();
     assert_eq!(files.len(), 1);
     assert_eq!(fs::read(&files[0]).expect("read"), bytes);
 }
 
 #[test]
-fn recovery_installs_a_copy_under_its_reserved_name() {
+fn recovery_installs_a_copy_beside_an_unrelated_empty_file() {
     let lib = Library::new();
     let original = lib.photo("copied.png", 20);
     let metadata = lib.toolkit.probe(&original).expect("probe");
@@ -413,25 +536,30 @@ fn recovery_installs_a_copy_under_its_reserved_name() {
         .unfinished_operations()
         .expect("ops")
         .remove(0);
-    let relpath = operation.dest_relpath.expect("planned");
-    let destination = lib.layout.media().join(relpath.as_path());
-    leave_reservation(&destination);
+    let destination = lib
+        .layout
+        .media()
+        .join(operation.dest_relpath.expect("planned").as_path());
+    fs::write(&destination, b"").expect("somebody's empty file");
 
     let report = lib.vault().recover(&lib.probe_fn()).expect("recover");
+
     assert_eq!(report.completed, 1, "{report:?}");
+    assert_eq!(fs::read(&destination).expect("kept"), b"");
+    let copies: Vec<_> = lib
+        .managed_files()
+        .into_iter()
+        .filter(|p| p != &destination)
+        .collect();
+    assert_eq!(copies.len(), 1, "the copy took another name");
     assert_eq!(
-        lib.managed_files(),
-        vec![destination.clone()],
-        "the copy takes its planned name, not a suffixed one"
-    );
-    assert_eq!(
-        fs::read(&destination).expect("read"),
+        fs::read(&copies[0]).expect("read"),
         fs::read(&original).expect("read")
     );
 }
 
 #[test]
-fn recovery_asks_again_when_setting_aside_stopped_at_the_reservation() {
+fn recovery_drops_a_second_link_made_while_setting_an_original_aside() {
     let lib = Library::new();
     let original = lib.linked_photo("kept.png", 21);
     let bytes = fs::read(&original).expect("read");
@@ -450,23 +578,90 @@ fn recovery_asks_again_when_setting_aside_stopped_at_the_reservation() {
             &Control::new(),
         )
         .expect_err("crash");
-    // Rebuild the moment before that rename: the original in its place and
-    // only the reservation under the set-aside name.
-    let operation = lib
+    // Rebuild the moment before the old name was unlinked: both names exist.
+    let aside = lib
         .writer
         .lock()
         .unwrap()
         .unfinished_operations()
         .expect("ops")
-        .remove(0);
-    let aside = operation.aside_path.expect("aside").to_path_buf();
-    fs::rename(&aside, &original).expect("undo the rename");
-    leave_reservation(&aside);
+        .remove(0)
+        .aside_path
+        .expect("aside")
+        .to_path_buf();
+    fs::hard_link(&aside, &original).expect("both names");
 
     let report = lib.vault().recover(&lib.probe_fn()).expect("recover");
+
     assert_eq!(report.awaiting_removal, 1, "{report:?}");
-    assert!(!aside.exists(), "the reservation is gone");
+    assert!(!aside.exists());
     assert_eq!(fs::read(&original).expect("kept"), bytes);
+}
+
+#[test]
+fn a_library_copy_lost_outside_the_app_is_restored_by_importing_the_photo_again() {
+    let lib = Library::new();
+    let first = lib.photo("lost.png", 16);
+    lib.import(&first, ImportMode::Copy).expect("copy");
+    let managed = lib.managed_files();
+    assert_eq!(managed.len(), 1);
+    // Deleted by another program; the catalog has not noticed.
+    fs::remove_file(&managed[0]).expect("delete");
+
+    let outcome = lib.import(&first, ImportMode::Copy).expect("import again");
+    let ImportOutcome::Imported {
+        asset, new_asset, ..
+    } = outcome
+    else {
+        panic!("a lost copy is not a duplicate: {outcome:?}");
+    };
+    assert!(!new_asset, "the photo keeps its identity");
+    assert_eq!(
+        lib.managed_files(),
+        managed,
+        "the copy is back, where it was"
+    );
+    let files = lib.writer.lock().unwrap().files_of(asset).expect("files");
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].file.status, FileStatus::Verified);
+    assert_eq!(
+        fs::read(&managed[0]).expect("read"),
+        fs::read(&first).expect("read")
+    );
+}
+
+#[test]
+fn a_move_never_leaves_neither_the_original_nor_a_library_copy() {
+    let lib = Library::new();
+    let first = lib.photo("only.png", 17);
+    lib.import(&first, ImportMode::Copy).expect("copy");
+    fs::remove_file(&lib.managed_files()[0]).expect("delete");
+    let second = lib.photo("only-again.png", 17);
+
+    let _ = lib.import(&second, ImportMode::Move);
+    assert!(
+        second.exists() || !lib.managed_files().is_empty(),
+        "the photo is somewhere"
+    );
+    assert!(
+        !lib.managed_files().is_empty(),
+        "and the library has it again"
+    );
+    let writer = lib.writer.lock().unwrap();
+    assert_eq!(
+        writer
+            .count(&medianest_catalog::View::library())
+            .expect("count"),
+        1,
+        "one photo, not two"
+    );
+    assert!(
+        writer
+            .files_with_status(FileStatus::Missing, medianest_core::FileId(0), 10)
+            .expect("files")
+            .is_empty(),
+        "nothing is left recorded as missing"
+    );
 }
 
 #[test]
@@ -697,6 +892,50 @@ fn recovery_finishes_a_removal_interrupted_after_the_rename() {
     assert_eq!(report.completed, 1);
     assert_eq!(walk(&lib.outside), vec![lib.outside.join("aside.png.link")]);
     assert_eq!(lib.managed_files().len(), 1);
+}
+
+#[test]
+fn a_file_swapped_in_before_the_rename_aside_is_put_back_not_deleted() {
+    let lib = Library::new();
+    let original = lib.linked_photo("swap.png", 15);
+    let metadata = lib.toolkit.probe(&original).expect("probe");
+    let crashing = Vault {
+        layout: &lib.layout,
+        catalog: &lib.writer,
+        faults: &CrashAt(Checkpoint::AfterAside),
+    };
+    let result = crashing.import_file(
+        &original,
+        &metadata,
+        ImportMode::Move,
+        None,
+        &Control::new(),
+    );
+    assert!(
+        matches!(result, Err(VaultError::Interrupted(_))),
+        "{result:?}"
+    );
+    // What was moved aside is not the imported file: something else was at
+    // the path when the rename happened.
+    let aside = walk(&lib.outside)
+        .into_iter()
+        .find(|path| path != &lib.outside.join("swap.png.link"))
+        .expect("the set-aside file");
+    fs::remove_file(&aside).expect("remove");
+    fs::write(&aside, b"somebody else's new file").expect("write");
+
+    let probe = lib.probe_fn();
+    lib.vault().recover(&probe).expect("recover");
+
+    assert_eq!(
+        fs::read(&original).expect("it is back where it was"),
+        b"somebody else's new file"
+    );
+    assert!(
+        !walk(&lib.outside)
+            .iter()
+            .any(|path| path != &original && path != &lib.outside.join("swap.png.link"))
+    );
 }
 
 #[test]
@@ -1010,4 +1249,194 @@ fn trash_round_trip_in_private_home() {
         .scan_source(source, &probe, &Control::new())
         .expect("rescan");
     assert_eq!(rescan.added, 0, "excluded files stay out");
+}
+
+/// A copy of `first` recorded in the catalog, then damaged or taken away.
+fn imported(lib: &Library, name: &str, seed: u8) -> (PathBuf, medianest_core::AssetId) {
+    let original = lib.photo(name, seed);
+    let asset = match lib.import(&original, ImportMode::Copy).expect("copy") {
+        ImportOutcome::Imported { asset, .. } | ImportOutcome::AlreadyInLibrary { asset, .. } => {
+            asset
+        }
+    };
+    (original, asset)
+}
+
+#[test]
+fn a_corrupt_library_copy_is_not_a_duplicate_and_is_replaced_beside_it() {
+    let lib = Library::new();
+    let (original, asset) = imported(&lib, "damaged.png", 40);
+    let copy = lib.managed_files().remove(0);
+    let mut bytes = fs::read(&copy).expect("read");
+    let last = bytes.len() - 1;
+    bytes[last] ^= 0xFF;
+    fs::write(&copy, &bytes).expect("damage");
+
+    let outcome = lib
+        .import(&original, ImportMode::Copy)
+        .expect("import again");
+
+    assert!(
+        matches!(
+            outcome,
+            ImportOutcome::Imported {
+                new_asset: false,
+                ..
+            }
+        ),
+        "{outcome:?}"
+    );
+    assert_eq!(
+        fs::read(&copy).expect("the damaged file is not touched"),
+        bytes
+    );
+    let files = lib.writer.lock().unwrap().files_of(asset).expect("files");
+    assert_eq!(files.len(), 2);
+    assert!(files.iter().any(|f| f.file.status == FileStatus::Changed));
+    let good: Vec<_> = files
+        .iter()
+        .filter(|f| f.file.status == FileStatus::Verified)
+        .collect();
+    assert_eq!(good.len(), 1);
+    assert_eq!(
+        fs::read(good[0].path()).expect("read"),
+        fs::read(&original).expect("read")
+    );
+}
+
+#[test]
+fn a_copy_replaced_by_another_file_is_restored_under_another_name_and_catalogued() {
+    let lib = Library::new();
+    let (original, asset) = imported(&lib, "reused.png", 41);
+    let copy = lib.managed_files().remove(0);
+    fs::remove_file(&copy).expect("delete");
+    fs::write(&copy, b"somebody else's file").expect("reuse the name");
+
+    let outcome = lib
+        .import(&original, ImportMode::Copy)
+        .expect("import again");
+
+    assert!(
+        matches!(
+            outcome,
+            ImportOutcome::Imported {
+                new_asset: false,
+                ..
+            }
+        ),
+        "{outcome:?}"
+    );
+    assert_eq!(fs::read(&copy).expect("kept"), b"somebody else's file");
+    let files = lib.writer.lock().unwrap().files_of(asset).expect("files");
+    assert_eq!(files.len(), 2);
+    assert!(
+        files
+            .iter()
+            .any(|f| f.path() == copy && f.file.status == FileStatus::Changed),
+        "the record of the file standing there now says it changed"
+    );
+    let restored: Vec<_> = files
+        .iter()
+        .filter(|f| f.file.status == FileStatus::Verified)
+        .collect();
+    assert_eq!(restored.len(), 1);
+    assert_ne!(restored[0].path(), copy);
+    assert_eq!(
+        fs::read(restored[0].path()).expect("read"),
+        fs::read(&original).expect("read")
+    );
+}
+
+#[test]
+fn different_content_under_the_name_of_a_deleted_photo_is_not_filed_as_that_photo() {
+    let lib = Library::new();
+    let (_, first) = imported(&lib, "IMG_1.png", 42);
+    let copy = lib.managed_files().remove(0);
+    fs::remove_file(&copy).expect("deleted outside the app");
+    let other = lib.photo("IMG_1.png", 43);
+
+    let outcome = lib.import(&other, ImportMode::Copy).expect("import");
+
+    let ImportOutcome::Imported {
+        asset,
+        new_asset,
+        file,
+        ..
+    } = outcome
+    else {
+        panic!("{outcome:?}");
+    };
+    assert!(new_asset);
+    assert_ne!(asset, first, "a different photograph is a different asset");
+    let writer = lib.writer.lock().unwrap();
+    let theirs = writer.files_of(asset).expect("files");
+    assert_eq!(theirs.len(), 1);
+    assert_eq!(theirs[0].file.id, file);
+    assert_eq!(
+        fs::read(theirs[0].path()).expect("read"),
+        fs::read(&other).expect("read")
+    );
+    let old = writer.files_of(first).expect("files");
+    assert_eq!(old.len(), 1, "the first photo keeps its own record");
+}
+
+#[cfg(unix)]
+mod permissions {
+    use std::os::unix::fs::PermissionsExt;
+
+    use super::*;
+
+    fn set_mode(path: &Path, mode: u32) {
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).expect("chmod");
+    }
+
+    #[test]
+    fn a_library_that_cannot_be_written_fails_the_import_and_keeps_the_original() {
+        let lib = Library::new();
+        let original = lib.photo("ro.png", 50);
+        let bytes = fs::read(&original).expect("read");
+        let media = lib.layout.media();
+        set_mode(&media, 0o555);
+        // Root ignores permissions, and then there is nothing to test.
+        if fs::write(media.join("probe"), b"").is_ok() {
+            set_mode(&media, 0o755);
+            return;
+        }
+
+        let result = lib.import(&original, ImportMode::Move);
+        set_mode(&media, 0o755);
+
+        assert!(result.is_err(), "{result:?}");
+        assert_eq!(fs::read(&original).expect("untouched"), bytes);
+        assert!(lib.managed_files().is_empty());
+        let writer = lib.writer.lock().unwrap();
+        assert!(writer.unfinished_operations().expect("ops").is_empty());
+    }
+
+    #[test]
+    fn an_unreadable_library_copy_is_an_error_not_a_duplicate_and_not_a_deletion() {
+        let lib = Library::new();
+        let original = lib.photo("locked.png", 51);
+        lib.import(&original, ImportMode::Copy).expect("copy");
+        let copy = lib.managed_files().remove(0);
+        // Changed since it was catalogued, and then made unreadable.
+        let file = fs::File::options().write(true).open(&copy).expect("open");
+        file.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(99))
+            .expect("touch");
+        drop(file);
+        set_mode(&copy, 0o000);
+        if fs::read(&copy).is_ok() {
+            set_mode(&copy, 0o644);
+            return;
+        }
+
+        let result = lib.import(&original, ImportMode::Move);
+        set_mode(&copy, 0o644);
+
+        assert!(
+            result.is_err(),
+            "nothing is known, so nothing is decided: {result:?}"
+        );
+        assert!(original.exists(), "the original stays");
+    }
 }

@@ -76,7 +76,7 @@ impl Vault<'_> {
         // duplicate, removed like the original of any other move.
         let existing = self.writer().asset_by_hash(&hash)?;
         if let Some(existing) = existing
-            && self.managed_copy(existing)?.is_some()
+            && self.intact_copy(existing, &hash)?.is_some()
         {
             // The original is removed like any move's: only the kind changes.
             operation.kind = OperationKind::MoveIn;
@@ -99,10 +99,11 @@ impl Vault<'_> {
             .into_iter()
             .find(|candidate| {
                 let path = self.layout.media().join(candidate.as_path());
-                matches!(
+                let free = matches!(
                     fs::symlink_metadata(path),
                     Err(error) if error.kind() == std::io::ErrorKind::NotFound
-                )
+                );
+                free && !self.name_claimed(candidate, &hash).unwrap_or(true)
             });
         let Some(chosen) = chosen else {
             let error = VaultError::Io {
